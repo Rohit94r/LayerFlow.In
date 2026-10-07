@@ -1,0 +1,238 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "LayerFlow Runtime — the spend firewall",
+    "subtitle": "One Hono assembly behind three surfaces, with budget enforcement in front of every provider call",
+    "output": ".archify/architecture-layerflow-runtime-20261007-122127/layerflow-runtime.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Rohit94r/LayerFlow.In.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "fef1c3f305b4fa69629653ffe70a4611d9427d19"
+    },
+    "legend": {
+      "mode": "auto"
+    }
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "AI Client",
+      "sublabel": "OpenAI SDK / Cursor / CI",
+      "pos": [30, 219],
+      "size": [160, 64],
+      "sources": [
+        { "path": "apps/api/src/gateway/router.ts", "line": 202, "end_line": 203, "label": "POST /v1/chat/completions" },
+        { "path": "packages/contracts/src/gateway.ts", "line": 15, "end_line": 31, "label": "shared request schema" }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "Next.js 16 Web",
+      "sublabel": "Vercel — dashboard",
+      "pos": [270, 14],
+      "size": [170, 62],
+      "sources": [
+        { "path": "apps/web/app/api/[[...route]]/route.ts", "line": 14, "end_line": 37, "label": "catch-all mounts Hono" },
+        { "path": "apps/web/lib/server/hono-app.ts", "line": 50, "end_line": 65, "label": "lazy same-origin app" }
+      ]
+    },
+    {
+      "id": "terminal",
+      "type": "frontend",
+      "label": "lf CLI (Go)",
+      "sublabel": "Cobra + Bubble Tea",
+      "pos": [450, 14],
+      "size": [170, 62],
+      "sources": [
+        { "path": "terminal/internal/sync/sync.go", "line": 315, "end_line": 360, "label": "HMAC sync client" },
+        { "path": "apps/api/src/routes/index.ts", "line": 79, "label": "mounted at /api/v1/sync" }
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "frontend",
+      "label": "MCP Server",
+      "sublabel": "JSON-RPC over HTTP",
+      "pos": [630, 14],
+      "size": [170, 62],
+      "sources": [
+        { "path": "apps/api/src/mcp/server.ts", "line": 11, "end_line": 25, "label": "tool subset for agents" },
+        { "path": "apps/api/src/routes/index.ts", "line": 56, "label": "mounted at /api/mcp" }
+      ]
+    },
+    {
+      "id": "hono",
+      "type": "backend",
+      "label": "Hono API",
+      "sublabel": "createApp() — :8787",
+      "pos": [330, 212],
+      "size": [215, 78],
+      "sources": [
+        { "path": "apps/api/src/app.ts", "line": 16, "label": "assembles every route group" },
+        { "path": "apps/api/src/routes/index.ts", "line": 78, "end_line": 80, "label": "gateway + sync mounts" },
+        { "path": "apps/api/src/index.ts", "line": 34, "end_line": 41, "label": "node-server entrypoint" }
+      ]
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "Gateway /v1",
+      "sublabel": "OpenAI-compatible router",
+      "pos": [690, 212],
+      "size": [215, 78],
+      "sources": [
+        { "path": "apps/api/src/gateway/router.ts", "line": 48, "end_line": 60, "label": "API key + kill switch" },
+        { "path": "apps/api/src/gateway/router.ts", "line": 252, "end_line": 273, "label": "prepare call, resolve provider" }
+      ]
+    },
+    {
+      "id": "vendor",
+      "type": "external",
+      "label": "LLM Providers",
+      "sublabel": "OpenAI / Anthropic / …",
+      "pos": [1010, 216],
+      "size": [165, 64],
+      "sources": [
+        { "path": "apps/api/src/gateway/router.ts", "line": 263, "end_line": 273, "label": "adapter from model id" }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "security",
+      "label": "Better Auth",
+      "sublabel": "session / OAuth / device keys",
+      "pos": [30, 430],
+      "size": [165, 62],
+      "sources": [
+        { "path": "apps/api/src/app.ts", "line": 8, "label": "mounted into the Hono app" },
+        { "path": "apps/api/src/middleware/api-key-auth.ts", "line": 10, "label": "requireApiKey" },
+        { "path": "apps/api/src/routes/index.ts", "line": 45, "label": "device auth routes" }
+      ]
+    },
+    {
+      "id": "vault",
+      "type": "security",
+      "label": "Provider-Key Vault",
+      "sublabel": "BYOK — encrypted at rest",
+      "pos": [500, 430],
+      "size": [185, 62],
+      "sources": [
+        { "path": "apps/api/src/services/keys/provider-keys.ts", "line": 89, "end_line": 94, "label": "encryptSecret on create" },
+        { "path": "apps/api/src/services/keys/provider-keys.ts", "line": 170, "end_line": 193, "label": "KEK rotation" }
+      ]
+    },
+    {
+      "id": "budget",
+      "type": "security",
+      "label": "Budget Engine",
+      "sublabel": "reserve → settle",
+      "pos": [693, 428],
+      "size": [215, 70],
+      "sources": [
+        { "path": "apps/api/src/services/budgets/enforce.ts", "line": 205, "end_line": 265, "label": "atomic Lua reserve" },
+        { "path": "apps/api/src/services/budgets/enforce.ts", "line": 282, "end_line": 290, "label": "settle from real usage" }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "Postgres",
+      "sublabel": "Neon + pgvector — truth",
+      "pos": [330, 600],
+      "size": [215, 64],
+      "sources": [
+        { "path": "apps/api/src/db/client.ts", "line": 14, "end_line": 26, "label": "drizzle + Neon pool" },
+        { "path": "apps/api/src/gateway/router.ts", "line": 20, "label": "gatewayLogs schema" }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "counters + job queue",
+      "pos": [720, 600],
+      "size": [200, 64],
+      "sources": [
+        { "path": "apps/api/src/redis/client.ts", "line": 9, "end_line": 30, "label": "shared client, bounded retry" },
+        { "path": "apps/api/src/services/budgets/redis-keys.ts", "line": 3, "end_line": 21, "label": "micro-dollar counter keys" }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "BullMQ Worker",
+      "sublabel": "rollup · alerts · digest",
+      "pos": [720, 770],
+      "size": [215, 64],
+      "sources": [
+        { "path": "apps/api/src/worker.ts", "line": 54, "end_line": 67, "label": "worker, concurrency 5" },
+        { "path": "fly.toml", "line": 30, "end_line": 32, "label": "second process group" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "Provider secrets — ciphertext at rest",
+      "wraps": ["vault"]
+    }
+  ],
+  "connections": [
+    { "id": "client-to-hono", "from": "client", "to": "hono", "label": "chat/completions", "variant": "emphasis" },
+    { "id": "hono-to-gateway", "from": "hono", "to": "gateway", "label": "route /v1", "variant": "default" },
+    { "id": "gateway-to-vendor", "from": "gateway", "to": "vendor", "label": "LLM call", "variant": "emphasis" },
+    { "id": "web-to-hono", "from": "web", "to": "hono", "label": "same-origin /api", "variant": "default" },
+    { "id": "terminal-to-hono", "from": "terminal", "to": "hono", "label": "/api/v1/sync", "variant": "default" },
+    { "id": "mcp-to-hono", "from": "mcp", "to": "hono", "label": "POST /api/mcp", "variant": "default" },
+    { "id": "hono-to-auth", "from": "hono", "to": "auth", "label": "session + API key", "variant": "security" },
+    { "id": "gateway-to-budget", "from": "gateway", "to": "budget", "label": "reserve → settle", "variant": "emphasis" },
+    { "id": "gateway-to-vault", "from": "gateway", "to": "vault", "label": "provider key", "variant": "security" },
+    { "id": "budget-to-redis", "from": "budget", "to": "redis", "label": "Lua counters", "variant": "default" },
+    { "id": "hono-to-pg", "from": "hono", "to": "pg", "label": "Drizzle queries", "variant": "default" },
+    { "id": "redis-to-worker", "from": "redis", "to": "worker", "label": "BullMQ queue", "variant": "dashed" },
+    { "id": "worker-to-pg", "from": "worker", "to": "pg", "label": "rollups", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "One backend, three surfaces",
+      "items": [
+        "createApp() is a single Hono assembly. Next.js mounts it same-origin at /api/* and /v1/*, so a separate API host is optional",
+        "That same assembly also runs as the Fly app group — one image, two process groups (app = :8787, worker = :9091 health)",
+        "lf CLI syncs sessions/messages/memories over POST /api/v1/sync/{handshake,push,pull}; MCP is a single POST /api/mcp JSON-RPC endpoint"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "The spend firewall (the live wedge)",
+      "items": [
+        "Every /v1 call reserves estimated micro-dollars atomically in Redis Lua before the provider is touched, then settles against real token usage",
+        "hardBlock caps return HTTP 402 budget_exceeded; a Redis error fails closed with 503 budget_unavailable; soft budgets fail open and keep the reservation in-process",
+        "Kill switch and a 60 req/min limit run before the handler, so a paused key is rejected even when the exact-match cache would have hit"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Where the $ math comes from",
+      "items": [
+        "@layerflow/model-registry (computeCostMicro) and @layerflow/contracts are build-time workspace packages compiled into web and api — deliberately not drawn as runtime services",
+        "Exact-match response cache short-circuits the provider call; it is skipped for direct per-request keys, and platform quota resolves only after that short-circuit",
+        "Redis also backs fixed-window per-minute rate limiting (INCR); Postgres holds budget limits, gateway logs, the settlement ledger and usage rollups"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Live vs frozen + snapshot caveats",
+      "items": [
+        "Only the wedge routes are live. agents, audio, autosubmit, community, compare, learning, memory, rescue and runs live under routes/legacy + services/legacy and are frozen",
+        "Worker processors for those frozen features are still on disk — only usage-rollup, budget-alerts and weekly-digest run in production",
+        "Evidence is pinned to commit fef1c3f. The worktree was dirty when this was authored (apps/web/.../autosubmit/page.tsx modified, docs/MARKET-VALIDATION-2026.md untracked); neither is cited"
+      ]
+    }
+  ]
+}
