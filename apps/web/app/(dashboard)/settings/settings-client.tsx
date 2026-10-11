@@ -195,10 +195,10 @@ export default function SettingsClient() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={() => window.location.href = "/billing"}>
+                <Button variant="secondary" size="sm" onClick={() => router.push("/billing")}>
                   Compare plans
                 </Button>
-                <Button size="sm" onClick={() => window.location.href = "/billing"}>Upgrade to Starter · $5</Button>
+                <Button size="sm" onClick={() => router.push("/billing")}>Upgrade to Starter · $5</Button>
               </div>
             </div>
           </PanelBody>

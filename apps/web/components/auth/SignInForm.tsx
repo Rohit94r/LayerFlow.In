@@ -201,7 +201,17 @@ export default function SignInForm() {
           return;
         }
         // Success — better-auth auto-signs-in when enabled; redirect.
+        /*
+         * A full page load, deliberately.
+         *
+         * router.push() would navigate client-side, but the session cookie
+         * has only just changed. A client-side transition reuses the React
+         * tree built before sign-in — stale user, stale workspace, and any
+         * server component already fetched pre-auth. Reloading rebuilds
+         * everything from the new cookie.
+         */
         const dest = next.startsWith("/") ? next : "/home";
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = `${window.location.origin}${dest}`;
       } else {
         const result = await signIn.email({
@@ -220,7 +230,17 @@ export default function SignInForm() {
           setLoading(false);
           return;
         }
+        /*
+         * A full page load, deliberately.
+         *
+         * router.push() would navigate client-side, but the session cookie
+         * has only just changed. A client-side transition reuses the React
+         * tree built before sign-in — stale user, stale workspace, and any
+         * server component already fetched pre-auth. Reloading rebuilds
+         * everything from the new cookie.
+         */
         const dest = next.startsWith("/") ? next : "/home";
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = `${window.location.origin}${dest}`;
       }
     } catch (err) {

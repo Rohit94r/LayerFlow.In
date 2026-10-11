@@ -228,7 +228,7 @@ autosubmitRouter.get("/history", async (c) => {
 
 // GET /api/autosubmit/:id - REAL per-submission status (dashboard poll target)
 autosubmitRouter.get("/:id", async (c) => {
-  const userId = c.get("userId");
+  // Scoped by workspace, not user: a submission belongs to the workspace.
   const workspaceId = c.get("workspaceId");
   const { id } = c.req.param();
 

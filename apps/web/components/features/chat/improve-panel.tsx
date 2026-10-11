@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+
 import { useEffect, useState } from "react";
 import type { ImprovePromptResponse } from "@layerflow/contracts";
 import { Check, Copy, Loader2, Sparkles, Wand2, X } from "@/components/ui/icons";
@@ -36,6 +38,7 @@ export function ImprovePanel({
   onRun: (prompt: string) => void;
   onRetry: () => void;
 }) {
+  const router = useRouter();
   const [draft, setDraft] = useState("");
   const { copied, copy } = useCopy();
 
@@ -116,7 +119,7 @@ export function ImprovePanel({
                   size="sm"
                   onClick={() => {
                     onClose();
-                    window.location.href = "/keys";
+                    router.push("/keys");
                   }}
                 >
                   Add an API key

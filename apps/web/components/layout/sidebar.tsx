@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, LogOut, Settings } from "@/components/ui/icons";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -72,6 +74,7 @@ function useIsWide(): boolean {
  * rail on small screens or via the manual toggle (persisted locally).
  */
 export function Sidebar() {
+  const router = useRouter();
   const session = useSession();
   const user = session.data?.user;
   const isWide = useIsWide();
@@ -136,7 +139,7 @@ export function Sidebar() {
               label: "Manage workspaces",
               icon: <Settings className="h-3.5 w-3.5" />,
               onSelect: () => {
-                window.location.href = "/settings";
+                router.push("/settings");
               },
             },
           ]}

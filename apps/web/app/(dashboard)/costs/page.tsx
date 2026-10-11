@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Wallet, PiggyBank, Gauge, BarChart3, AlertTriangle, Loader2 } from "@/components/ui/icons";
@@ -190,6 +192,7 @@ async function fetchCosts(): Promise<CostDashboard> {
 }
 
 export default function CostClient() {
+  const router = useRouter();
   const [data, setData] = useState<CostDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -345,7 +348,7 @@ export default function CostClient() {
           title="No spend yet"
           description="Start chatting with any AI model and your cost breakdown will appear here — per model, per provider, with savings tracking."
           action={
-            <Button onClick={() => window.location.href='/chat'}>Start chatting</Button>
+            <Button onClick={() => router.push('/chat')}>Start chatting</Button>
           }
         />
       </div>

@@ -46,7 +46,6 @@ async function main() {
   let cookie = collectCookies(signup).join("; ");
   check("sign-up returned a session cookie", cookie.length > 0, cookie.split(";")[0]?.slice(0, 44));
 
-  const auth = { cookie, ...origin };
 
   const session = await fetch(`${BASE}/api/auth/get-session`, { headers: { cookie } });
   check("session resolves", session.ok, `HTTP ${session.status}`);
