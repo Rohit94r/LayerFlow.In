@@ -84,9 +84,9 @@ jobs:
     runs-on: ubuntu-latest
     # Only after every image built. A half-deploy is worse than no deploy.
     needs: build
-    if: github.event_name == 'workflow_dispatch'
-      ? contains(fromJSON('["all","api","web"]'), inputs.service)
-      : true
+    # Single-line expression: a multi-line ternary parses as YAML but GitHub
+    # rejects it, and the run fails in 0s with no useful message.
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.service == 'all' || inputs.service == 'api' || inputs.service == 'web') }}
     steps:
       - uses: actions/checkout@v4
 
