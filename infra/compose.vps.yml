@@ -45,6 +45,12 @@ services:
     container_name: lf-web
     restart: unless-stopped
     env_file: .env
+    # `environment` overrides `env_file`, which it must: the shared .env sets
+    # PORT=8787 for the API, and a Next standalone server that inherits it
+    # listens on 8787 instead of 3000 — so the container starts, reports
+    # healthy, and Caddy gets connection-refused on the port it is proxying.
+    environment:
+      PORT: "3000"
     # The Next standalone server. Bound to loopback: Caddy is the only thing
     # that should reach it, so a mistake in the reverse proxy config cannot
     # expose an unconfigured app to the internet.
