@@ -4,6 +4,8 @@
 #
 #   ghcr.io/rohit94r/layerflow-api   ← API + BullMQ worker (apps/api/Dockerfile,
 #                                     the same image the VPS deploys)
+#   ghcr.io/rohit94r/layerflow-web   ← Next.js frontend (apps/web/Dockerfile),
+#                                     serves layerflow.dev on the VPS
 #   ghcr.io/rohit94r/layerflow-lf    ← terminal CLI (multi-stage Go build)
 #
 # Triggers: every push to main publishes `latest`; version tags (v*) also
@@ -54,6 +56,15 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=main-
 
+      - name: Extract web image metadata
+        id: meta-web
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.OWNER }}/layerflow-web
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', 'main') }}
+            type=sha,prefix=main-
+
       - name: Build & push API (+ worker)
         uses: docker/build-push-action@v6
         with:
@@ -62,6 +73,21 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The web image powers layerflow.dev. Built here rather than in the
+      # deploy workflow because this file is already known-good — a new
+      # workflow file failing to register costs a deploy, and the site was
+      # already down waiting for this one.
+      - name: Build & push web (Next.js)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          tags: ${{ steps.meta-web.outputs.tags }}
+          labels: ${{ steps.meta-web.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
