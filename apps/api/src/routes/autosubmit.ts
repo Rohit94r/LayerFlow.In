@@ -1,14 +1,14 @@
 import { Hono } from "hono";
 import { and, desc, eq, lt } from "drizzle-orm";
 import { z } from "zod";
-import { requireAuth } from "../../../middleware/auth";
-import { db } from "../../../db/client";
-import { userProfiles, formSubmissions } from "../../../db/schema/autosubmit";
-import { users } from "../../../db/schema/auth";
-import { deviceCommands } from "../../../db/schema/terminal";
-import { sendAutoSubmitConfirmation } from "../../../services/email/gmail";
-import { AppError } from "../../../middleware/app-error";
-import type { AppEnv } from "../../../types";
+import { requireAuth } from "../middleware/auth";
+import { db } from "../db/client";
+import { userProfiles, formSubmissions } from "../db/schema/autosubmit";
+import { users } from "../db/schema/auth";
+import { deviceCommands } from "../db/schema/terminal";
+import { sendAutoSubmitConfirmation } from "../services/email/gmail";
+import { AppError } from "../middleware/app-error";
+import type { AppEnv } from "../types";
 
 export const autosubmitRouter = new Hono<AppEnv>();
 autosubmitRouter.use(requireAuth);

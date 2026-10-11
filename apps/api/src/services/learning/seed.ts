@@ -1,6 +1,6 @@
-import { logger } from "../../../config/logger";
-import { db } from "../../../db/client";
-import { challenges, learningPaths, lessons } from "../../../db/schema/learning";
+import { logger } from "../../config/logger";
+import { db } from "../../db/client";
+import { challenges, learningPaths, lessons } from "../../db/schema/learning";
 
 /**
  * Idempotent seed of 2 beginner learning paths with a few lessons/challenges.

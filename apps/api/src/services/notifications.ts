@@ -1,5 +1,5 @@
-import { db } from "../../../db/client";
-import { notifications } from "../../../db/schema/community";
+import { db } from "../db/client";
+import { notifications } from "../db/schema/community";
 
 export async function notify(input: {
   userId: string;

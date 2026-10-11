@@ -3,9 +3,9 @@ import {
   updateProfileRequestSchema,
   type ProfileResponse,
 } from "@layerflow/contracts";
-import { requireAuth } from "../../../middleware/auth";
-import { getMyProfile, updateMyProfile } from "../../../services/legacy/community/profiles";
-import type { AppEnv } from "../../../types";
+import { requireAuth } from "../middleware/auth";
+import { getMyProfile, updateMyProfile } from "../services/profiles";
+import type { AppEnv } from "../types";
 
 /**
  * SELF PROFILE ONLY.

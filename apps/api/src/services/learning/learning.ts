@@ -7,14 +7,14 @@ import type {
   PathProgress,
   SubmitChallengeRequest,
 } from "@layerflow/contracts";
-import { db } from "../../../db/client";
+import { db } from "../../db/client";
 import {
   challengeSubmissions,
   challenges,
   learningPaths,
   lessons,
-} from "../../../db/schema/learning";
-import { AppError } from "../../../middleware/app-error";
+} from "../../db/schema/learning";
+import { AppError } from "../../middleware/app-error";
 
 export function toPathDto(
   row: typeof learningPaths.$inferSelect,

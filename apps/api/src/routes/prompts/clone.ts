@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import type { ClonePromptResponse } from "@layerflow/contracts";
-import { requireAuth } from "../../../middleware/auth";
-import { clonePrompt } from "../../../services/legacy/community/clone";
-import type { AppEnv } from "../../../types";
+import { requireAuth } from "../../middleware/auth";
+import { clonePrompt } from "../../services/prompts/clone";
+import type { AppEnv } from "../../types";
 
 /**
  * Mounted at /api/prompts so POST /api/prompts/:id/clone works.

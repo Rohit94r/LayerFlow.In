@@ -1,10 +1,10 @@
 import { and, eq, or } from "drizzle-orm";
 import type { ClonePromptResponse } from "@layerflow/contracts";
-import { db } from "../../../db/client";
-import { collectionItems, collections, promptClones } from "../../../db/schema/community";
-import { prompts, promptTags, promptVersions } from "../../../db/schema/prompts";
-import { AppError } from "../../../middleware/app-error";
-import { notify } from "./notifications";
+import { db } from "../../db/client";
+import { collectionItems, collections, promptClones } from "../../db/schema/community";
+import { prompts, promptTags, promptVersions } from "../../db/schema/prompts";
+import { AppError } from "../../middleware/app-error";
+import { notify } from "../notifications";
 
 /**
  * Clone a prompt into the caller's workspace.

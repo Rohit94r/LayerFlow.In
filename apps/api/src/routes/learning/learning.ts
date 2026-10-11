@@ -9,7 +9,7 @@ import {
   type SubmitChallengeResponse,
 } from "@layerflow/contracts";
 import { z } from "zod";
-import { requireAuth } from "../../../middleware/auth";
+import { requireAuth } from "../../middleware/auth";
 import {
   getLesson,
   getPathDetail,
@@ -17,8 +17,8 @@ import {
   listChallenges,
   listPaths,
   submitChallenge,
-} from "../../../services/legacy/learning/learning";
-import type { AppEnv } from "../../../types";
+} from "../../services/learning/learning";
+import type { AppEnv } from "../../types";
 
 export const learningRouter = new Hono<AppEnv>();
 learningRouter.use(requireAuth);

@@ -16,7 +16,7 @@ describe("memory / search / community integration", () => {
     const { migrate } = await import("drizzle-orm/node-postgres/migrator");
     const { db } = await import("../db/client");
     await migrate(db, { migrationsFolder: "./drizzle" });
-    const { seedLearning } = await import("../services/legacy/learning/seed");
+    const { seedLearning } = await import("../services/learning/seed");
     await seedLearning();
   });
 

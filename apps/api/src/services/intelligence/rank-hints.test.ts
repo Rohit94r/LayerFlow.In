@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeRankHints } from "./rank";
+import { computeRankHints } from "./rank-hints";
 
 describe("computeRankHints", () => {
   it("marks cheapest, fastest, and best among succeeded runs", () => {

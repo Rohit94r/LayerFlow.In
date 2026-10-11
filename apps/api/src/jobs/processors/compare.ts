@@ -4,7 +4,7 @@ import { logger } from "../../config/logger";
 import { db } from "../../db/client";
 import { promptVersions } from "../../db/schema/prompts";
 import { compareJobs, compareResults, runs } from "../../db/schema/runs";
-import { computeRankHints } from "../../services/legacy/compare/rank";
+import { computeRankHints } from "../../services/intelligence/rank-hints";
 import { executeRun, RunExecutionError } from "../../services/runs/execute";
 
 export interface CompareJobPayload {
