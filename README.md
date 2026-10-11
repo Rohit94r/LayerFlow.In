@@ -13,7 +13,7 @@ hard cap per project, and get an audit trail you can check.
 
 | # | Read | What it answers |
 |---|---|---|
-| 1 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | What the pieces are and how they connect |
+| 1 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Processes, folder layout, the invariants, and where things are |
 | 2 | [`infra/README.md`](./infra/README.md) | What is deployed where, and how to deploy it |
 | 3 | [`docs/PHASE6_STATUS_2026-10-11.md`](./docs/PHASE6_STATUS_2026-10-11.md) | What is actually built and verified |
 

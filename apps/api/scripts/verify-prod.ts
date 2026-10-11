@@ -9,6 +9,9 @@
  */
 const BASE = process.env.VERIFY_BASE ?? "https://layerflow.dev";
 
+// Module, not a global script — see the note by `collectCookies` below.
+export {};
+
 let failures = 0;
 function check(name: string, ok: boolean, detail = "") {
   if (!ok) failures += 1;
