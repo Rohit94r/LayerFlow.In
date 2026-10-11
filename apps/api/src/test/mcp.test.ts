@@ -143,6 +143,13 @@ describe("LayerFlow MCP server", () => {
     const { rpc, read, session } = await createKeyAndClient();
     const { usageLedger } = await import("../db/schema/cost");
     const { db } = await import("../db/client");
+
+    // Pin the ledger row to a fixed timestamp and query a window around it.
+    // This test previously hardcoded { from: 2026-09-01, to: 2026-09-30 }
+    // while the inserted row used the createdAt default (now), so it passed
+    // in September and failed from October onwards. Deriving the window from
+    // the row's own date makes it independent of when the suite runs.
+    const occurredAt = new Date("2026-09-15T12:00:00.000Z");
     await db.insert(usageLedger).values({
       workspaceId: session.workspaceId,
       projectId: session.workspaceId,
@@ -153,15 +160,17 @@ describe("LayerFlow MCP server", () => {
       inputTokens: 1000,
       outputTokens: 500,
       costMicro: 1000,
+      createdAt: occurredAt,
     });
 
+    const day = occurredAt.toISOString().slice(0, 10);
     const res = await rpc({
       jsonrpc: "2.0",
       id: 6,
       method: "tools/call",
       params: {
         name: "layerflow_get_spend_summary",
-        arguments: { from: "2026-09-01", to: "2026-09-30", groupBy: "model" },
+        arguments: { from: day, to: day, groupBy: "model" },
       },
     });
     const body = await read(res);

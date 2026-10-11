@@ -41,6 +41,9 @@ export function toSessionDto(
   return {
     id: row.id,
     workspaceId: row.workspaceId,
+    // Phase 2: the client dispatches work into this job so an agent run
+    // started from the thread joins the same timeline.
+    jobId: row.jobId ?? null,
     title: row.title,
     source: row.source as ChatSession["source"],
     rescueReportId: row.rescueReportId ?? null,
@@ -69,11 +72,22 @@ export interface CreateChatSessionInput {
 }
 
 export async function createChatSession(input: CreateChatSessionInput): Promise<AiChatSessionRow> {
+  // Phase 2: every chat thread gets a job. This is what makes a conversation
+  // continuable from the terminal and cost-attributable as one number.
+  const { createJob } = await import("../jobs/jobs");
+  const job = await createJob(input.workspaceId, input.userId, {
+    origin: "chat",
+    title: input.title,
+    // The opening message is the objective. Filled in on first send when we
+    // know what was actually asked.
+  });
+
   const [row] = await db
     .insert(aiChatSessions)
     .values({
       workspaceId: input.workspaceId,
       userId: input.userId,
+      jobId: job.id,
       title: input.title,
       source: input.source,
       rescueReportId: input.rescueReportId ?? null,

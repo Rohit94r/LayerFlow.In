@@ -23,6 +23,14 @@ export const aiChatSessions = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     projectId: text("project_id"),
+    /**
+     * Unified job this thread belongs to (Phase 2).
+     *
+     * A chat session IS a job. Setting this is what lets a conversation
+     * started in the browser be continued in the terminal and show up as one
+     * timeline with one cost total.
+     */
+    jobId: text("job_id"),
     title: text("title").notNull().default("New chat"),
     source: text("source").$type<"new" | "rescue">().notNull().default("new"),
     rescueReportId: text("rescue_report_id").references(() => rescueReports.id, { onDelete: "set null" }),
@@ -34,7 +42,11 @@ export const aiChatSessions = pgTable(
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("ai_chat_sessions_workspace_idx").on(t.workspaceId, t.updatedAt)],
+  (t) => [
+    index("ai_chat_sessions_workspace_idx").on(t.workspaceId, t.updatedAt),
+    // Phase 2: lookup by job when the terminal picks up a browser thread.
+    index("ai_chat_sessions_job_id_idx").on(t.jobId),
+  ],
 );
 
 export type AiChatSessionRow = typeof aiChatSessions.$inferSelect;

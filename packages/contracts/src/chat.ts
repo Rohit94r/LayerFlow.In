@@ -41,6 +41,14 @@ export type ChatMessageRecord = z.infer<typeof chatMessageRecordSchema>;
 export const chatSessionSchema = z.object({
   id: idSchema,
   workspaceId: idSchema,
+  /**
+   * Unified job backing this thread (Phase 2).
+   *
+   * The client needs it to dispatch work into the same job — an agent run
+   * started from this conversation should join the timeline rather than open
+   * a parallel one. Absent only on threads created before the migration.
+   */
+  jobId: idSchema.nullish(),
   title: z.string(),
   source: z.enum(["new", "rescue"]),
   rescueReportId: idSchema.nullish(),

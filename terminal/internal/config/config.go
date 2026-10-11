@@ -19,6 +19,10 @@ type Config struct {
 	Provider string `yaml:"provider"`
 	// Scope defines the permission scope (e.g. "project", "global").
 	Scope string `yaml:"scope"`
+	// JobID pins every call to one unified job (Phase 2). Set it to keep
+	// spending on a specific piece of work; leave empty and `lf` attaches to
+	// the workspace's open job automatically.
+	JobID string `yaml:"job_id"`
 	// Permissions maps tool keys to their default decisions.
 	Permissions map[string]string `yaml:"permissions"`
 	// Memory enables or disables the memory subsystem.
@@ -180,6 +184,9 @@ func applyOverride(base, override *Config) {
 	}
 	if override.Scope != "" {
 		base.Scope = override.Scope
+	}
+	if override.JobID != "" {
+		base.JobID = override.JobID
 	}
 	if len(override.Permissions) > 0 {
 		for k, v := range override.Permissions {

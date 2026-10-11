@@ -77,6 +77,14 @@ function Review({ t, i }: { t: Testimonial; i: number }) {
 }
 
 export default function Testimonials() {
+  // SAFETY: renders nothing unless there are real, named, permissioned
+  // testimonials. The six entries that used to live in lib/data/marketing.ts
+  // were fabricated (invented people, invented quotes) and were deleted.
+  //
+  // This guard exists so the section can never show an empty grid. If you
+  // add testimonials, they must be real users who agreed to be named.
+  if (!TESTIMONIALS.length) return null;
+
   return (
     <section id="testimonials" className="relative overflow-hidden py-24 sm:py-32">
       <div className="absolute inset-0 bg-gradient-to-b from-transparent via-brand/[0.02] to-transparent" aria-hidden />

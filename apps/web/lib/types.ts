@@ -15,7 +15,13 @@ export type AiTool =
   | "perplexity"
   | "generic";
 
-export type PlanId = "free" | "pro";
+// Plan ids come from the shared contracts module so the pricing page can
+// never list a plan the API does not enforce.
+import type { PlanId as ContractPlanId } from "@layerflow/contracts";
+
+type PlanId = ContractPlanId;
+
+export type { PlanId };
 
 // ── Rescue Context ───────────────────────────────────────────
 

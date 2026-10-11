@@ -23,7 +23,7 @@ import { estimateTokens } from "../intelligence/analyze";
 import { buildMessages } from "./context";
 import { normalizeMarkdown } from "./markdown";
 import { defaultTemperature } from "./prompts";
-import { budgetRelease, budgetReserve, budgetSettle } from "../legacy/runs/budget-hook";
+import { budgetRelease, budgetReserve, budgetSettle } from "../runs/budget-hook";
 import {
   isKeyUsable,
   listKeyHealth,
@@ -320,6 +320,18 @@ export async function runChatMessage(input: {
     title: count === 0 ? content.slice(0, 48) : undefined,
   });
 
+  // Phase 2: the first user message is the job's objective. Every later turn
+  // in the same thread shares that job, so the timeline reads as one piece of
+  // work rather than a sequence of unrelated prompts.
+  if (session.jobId && count === 0 && !isExactRetry) {
+    try {
+      const { setJobObjective } = await import("../jobs/jobs");
+      await setJobObjective(workspaceId, session.jobId, content);
+    } catch (err) {
+      logger.warn({ err, sessionId }, "could not set job objective");
+    }
+  }
+
   const autoSwitch = input.autoSwitch ?? session.autoSwitch;
   const chosenModel = await pickChatModel(workspaceId, {
     userModel: input.userModel,
@@ -505,6 +517,9 @@ export async function runChatMessage(input: {
             source: "chat",
             inputTokens: result.inputTokens,
             outputTokens: result.outputTokens,
+            // Phase 2: the session's job, so this message's cost lands on the
+            // unified timeline rather than only the workspace total.
+            jobId: session.jobId ?? null,
           });
         } catch (err) {
           logger.error(

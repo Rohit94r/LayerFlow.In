@@ -10,6 +10,29 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+// homePlaceholders in descending length. The composer picks the longest that
+// fits the available text width, because a placeholder clipped mid-word
+// ("Ask anything about your code,") reads as a rendering bug rather than as a
+// short prompt — and that is exactly what happened at 40 columns.
+var homePlaceholders = []string{
+	"Ask anything about your code, startup, docs",
+	"Ask anything about your code",
+	"Ask about your code",
+	"Ask a question",
+}
+
+// homePlaceholder returns the longest prompt that fits w cells, always
+// returning something so the composer is never blank.
+func homePlaceholder(w int) string {
+	for _, p := range homePlaceholders {
+		// +1 leaves room for the textarea cursor that sits after the text.
+		if lipgloss.Width(p)+1 <= w {
+			return p
+		}
+	}
+	return "Ask a question"
+}
+
 // homeInput is the chat entry field on the home screen.
 type homeInput struct {
 	textarea.Model
@@ -88,36 +111,79 @@ func (a *App) renderHome() string {
 	boxW := homeComposerBoxWidth(a.width)
 	inputBox := a.renderHomeInputBox(boxW)
 	hints := renderHomeHints(a.width, a.st.Authenticated)
-	tip := renderTip(a.width, a.st.Authenticated)
 	status := a.renderStatusBar()
 
-	mainContent := lipgloss.JoinVertical(lipgloss.Center,
-		brand,
-		"",
-		inputBox,
-		"",
-		hints,
-		"  ",
-		tip,
-	)
+	// Fit before centring.
+	//
+	// The home screen stacks brand → composer → hints → tip. On a short
+	// terminal that stack is taller than the window, and the bottom — the tip
+	// row and part of the hints — falls off the edge with no way to scroll to
+	// it. That reads as a broken UI even though nothing is technically wrong.
+	//
+	// So the decorative rows yield first: the tip goes, then the gap above it.
+	// The composer and its hints are never dropped, because those are the only
+	// two things the user can actually act on.
+	tip := renderTip(a.width, a.st.Authenticated)
+	spacer := "  "
 
-	// Reserve the status bar at the bottom, then center the remaining content
-	// vertically so the whitespace above and below the logo/composer block is
-	// balanced — no lopsided "dead zone" at the bottom.
 	availableH := a.height - lipgloss.Height(status)
-	contentH := lipgloss.Height(mainContent)
-	top := (availableH - contentH) / 2
-	if top < 1 {
-		top = 1
+
+	assemble := func(blocks ...string) string {
+		return lipgloss.JoinVertical(lipgloss.Center, blocks...)
 	}
 
-	centered := lipgloss.NewStyle().
-		Align(lipgloss.Center).
-		Width(a.width).
-		MarginTop(top).
-		Render(mainContent)
+	candidate := assemble(brand, "", inputBox, "", hints, spacer, tip)
+	if lipgloss.Height(candidate) > availableH {
+		candidate = assemble(brand, "", inputBox, "", hints)
+	}
+	if lipgloss.Height(candidate) > availableH {
+		// Still too tall: drop the tagline half of the brand and the gap.
+		compactBrand := lipgloss.NewStyle().
+			Align(lipgloss.Center).
+			Width(a.width).
+			Render(renderWordmarkInline())
+		candidate = assemble(compactBrand, inputBox, hints)
+	}
 
-	return lipgloss.JoinVertical(lipgloss.Left, centered, status)
+	mainContent := candidate
+
+	// Fill the space the status bar leaves, then position inside it.
+	//
+	// Two bugs live here. The original computed a MarginTop and rendered a
+	// block shorter than the window, which left a 6-line dead zone at the top
+	// of an 80x24 terminal with the content shoved against the status bar.
+	// Fixing that with plain vertical centring is still wrong: it parks the
+	// composer dead centre with a large void beneath it.
+	//
+	// The composer is the primary action, so it belongs BELOW centre — that is
+	// where the eye settles and where the user's hands already are. Splitting
+	// the slack 55/45 puts the block slightly low without tipping it into the
+	// status bar.
+	bodyH := availableH
+	contentH := lipgloss.Height(mainContent)
+	slack := bodyH - contentH
+
+	above, below := 0, 0
+	if slack > 0 {
+		above = slack * 55 / 100
+		below = slack - above
+	}
+
+	// A Height(0) block still renders its one empty content line, so padding
+	// must be skipped entirely when there is none — otherwise a full-height
+	// stack gains two phantom lines and overflows the terminal it just fit.
+	blocks := make([]string, 0, 3)
+	if above > 0 {
+		blocks = append(blocks, lipgloss.NewStyle().Height(above).Render(""))
+	}
+	blocks = append(blocks,
+		lipgloss.NewStyle().Align(lipgloss.Center).Width(a.width).Render(mainContent),
+	)
+	if below > 0 {
+		blocks = append(blocks, lipgloss.NewStyle().Height(below).Render(""))
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left, lipgloss.JoinVertical(lipgloss.Center, blocks...), status)
 }
 
 // homeComposerBoxWidth returns the total width (borders + padding included) of
@@ -145,6 +211,7 @@ func (a *App) renderHomeInputBox(w int) string {
 		textW = 10
 	}
 	a.home.SetWidth(textW)
+	a.home.Placeholder = homePlaceholder(textW)
 
 	style := inputBoxStyle
 	if a.homeFocused {

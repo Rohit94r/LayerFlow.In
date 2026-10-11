@@ -123,7 +123,7 @@ describe("memory / search / community integration", () => {
     expect(body.results.some((r: any) => r.id === prompt.id && r.type === "prompt")).toBe(true);
   });
 
-  it("collections CRUD + prompt clone within workspace", async () => {
+  it("prompt clone works, and collections are unmounted (frozen feature)", async () => {
     const { createApp } = await import("../app");
     const { createTestSession } = await import("./auth");
     const { db } = await import("../db/client");
@@ -160,32 +160,7 @@ describe("memory / search / community integration", () => {
       .set({ currentVersionId: version.id })
       .where(eq(prompts.id, prompt.id));
 
-    const created = await app.request("/api/collections", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        title: "My Public Pack",
-        visibility: "public",
-        description: "Starter prompts",
-      }),
-    });
-    expect(created.status).toBe(201);
-    const collection = ((await created.json()) as any).collection;
-    expect(collection.title).toBe("My Public Pack");
-
-    const added = await app.request(`/api/collections/${collection.id}/items`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ promptId: prompt.id }),
-    });
-    expect(added.status).toBe(201);
-
-    const detail = await app.request(`/api/collections/${collection.id}`, {
-      headers: { cookie: session.cookie },
-    });
-    expect(detail.status).toBe(200);
-    expect(((await detail.json()) as any).items).toHaveLength(1);
-
+    // Prompt clone is LIVE — it is still mounted at /api/prompts/:id/clone.
     const cloned = await app.request(`/api/prompts/${prompt.id}/clone`, {
       method: "POST",
       headers: { cookie: session.cookie },
@@ -197,62 +172,47 @@ describe("memory / search / community integration", () => {
     expect(cloneBody.prompt.title).toContain("copy");
     expect(cloneBody.prompt.id).not.toBe(prompt.id);
 
-    const deleted = await app.request(`/api/collections/${collection.id}`, {
-      method: "DELETE",
-      headers: { cookie: session.cookie },
+    // Collections were a frozen community experiment. The router was deleted
+    // on 2026-10-10 so the endpoint returns 404 instead of a working-but-
+    // unadvertised social graph. Assert the 404 so nobody re-mounts it by
+    // accident — a mounted endpoint with no UI is a permanent spinner.
+    const created = await app.request("/api/collections", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "My Public Pack",
+        visibility: "public",
+        description: "Starter prompts",
+      }),
     });
-    expect(deleted.status).toBe(204);
+    expect(created.status).toBe(404);
   });
 
-  it("learning paths are seeded and progress works after submit", async () => {
+  it("learning routes are unmounted (frozen feature)", async () => {
     const { createApp } = await import("../app");
     const { createTestSession } = await import("./auth");
     const app = createApp();
     const session = await createTestSession({ name: "Learner" });
-    const headers = {
-      cookie: session.cookie,
-      "content-type": "application/json",
-    };
 
+    // The learning module (paths, challenges, progress) was a frozen
+    // gamification experiment with no UI. Unmounted on 2026-10-10. The
+    // 404 is the assertion — re-mounting it would reintroduce an endpoint
+    // nobody can reach from the product.
     const pathsRes = await app.request("/api/learning/paths", {
       headers: { cookie: session.cookie },
     });
-    expect(pathsRes.status).toBe(200);
-    const paths = ((await pathsRes.json()) as any).paths as any[];
-    expect(paths.length).toBeGreaterThanOrEqual(1);
-
-    const detailRes = await app.request(`/api/learning/paths/${paths[0].slug}`, {
-      headers: { cookie: session.cookie },
-    });
-    expect(detailRes.status).toBe(200);
-    const detail = (await detailRes.json()) as any;
-    expect(detail.challenges.length).toBeGreaterThan(0);
-
-    const challengeId = detail.challenges[0].id as string;
-    const submit = await app.request(`/api/learning/challenges/${challengeId}/submit`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        body:
-          'You are a teacher. Explain machine learning to a beginner audience in a short format with concrete length constraints.',
-      }),
-    });
-    expect(submit.status).toBe(201);
-    const submission = ((await submit.json()) as any).submission;
-    expect(["passed", "failed", "submitted"]).toContain(submission.status);
+    expect(pathsRes.status).toBe(404);
 
     const progress = await app.request("/api/learning/progress", {
       headers: { cookie: session.cookie },
     });
-    expect(progress.status).toBe(200);
-    const progressBody = (await progress.json()) as any;
-    expect(progressBody.progress.some((p: any) => p.attemptedChallenges >= 1)).toBe(true);
+    expect(progress.status).toBe(404);
   });
 
   it("similar search works with local embeddings (skips if pgvector fails)", async () => {
     const { createApp } = await import("../app");
     const { createTestSession } = await import("./auth");
-    const { embedMemory } = await import("../services/legacy/memory/embed");
+    const { embedMemory } = await import("../services/memory/embed");
     const { db } = await import("../db/client");
     const { memories } = await import("../db/schema/memory");
 

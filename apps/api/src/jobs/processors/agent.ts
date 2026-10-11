@@ -18,7 +18,7 @@ import {
   type AgentRow,
   type AgentRunRow,
 } from "../../db/schema/agents";
-import { executeRun } from "../../services/legacy/runs/execute";
+import { executeRun } from "../../services/runs/execute";
 import { hasUsableProviderKey } from "../../services/chat/health";
 import { recordActivity } from "../../services/workspace/activity";
 import { createNotification } from "../../services/notifications/notifications";
@@ -29,15 +29,15 @@ import {
   executeTool,
   type ToolContext,
   type ToolInput,
-} from "../../services/legacy/agents/tools";
+} from "../../services/tools";
 import {
   AgentStateMachine,
   agentStartedEvent,
   agentCompletedEvent,
   agentFailedEvent,
-} from "../../services/legacy/agents/state-machine";
+} from "../../services/agents/state-machine";
 import { broadcastEvent } from "../../routes/ws/ws";
-import { checkToolPermission } from "../../services/legacy/agents/permissions";
+import { checkToolPermission } from "../../services/agents/permissions";
 
 export interface AgentJobPayload {
   agentRunId: string;
@@ -153,7 +153,12 @@ const AGENT_MODEL_PRIORITY: { model: string; provider: string }[] = [
   { model: "kimi-k2", provider: "kimi" },
 ];
 
-async function pickAgentModel(workspaceId: string, modelId?: string | null): Promise<string> {
+/**
+ * Choose a model for an agent run. Exported so the orchestrator's adapter
+ * makes the SAME choice — a second, slightly different priority list would
+ * mean an agent behaves differently depending on who launched it.
+ */
+export async function pickAgentModel(workspaceId: string, modelId?: string | null): Promise<string> {
   if (modelId && getModel(modelId)) return modelId;
   for (const candidate of AGENT_MODEL_PRIORITY) {
     if (await hasUsableProviderKey(workspaceId, candidate.provider as never)) {
@@ -180,8 +185,11 @@ function mergeMetrics(current: unknown, patch: Partial<AgentMetricsJson>): Agent
  * Parse tool calls from an AI response string.
  * Looks for patterns like: TOOL_CALL: toolName({"arg": "value"})
  * or structured JSON tool call blocks.
+ *
+ * Exported because the orchestrator's adapter needs the SAME parser. Two
+ * parsers means an agent behaves differently depending on who launched it.
  */
-function parseToolCallsFromOutput(output: string): ToolInput[] {
+export function parseToolCallsFromOutput(output: string): ToolInput[] {
   const tools: ToolInput[] = [];
   // Match TOOL_CALL: name({"arg": "value", ...}) patterns
   const regex = /TOOL_CALL:\s*(\w+)\s*\(\s*(\{.*?\})\s*\)/gs;
@@ -370,6 +378,10 @@ async function processJobApplyingAgent(input: {
       ],
       routingReason: "agent",
       allowRouting: false,
+      // Phase 2: charge this call to the run's job and, when present, its
+      // participant — so "which agent is expensive?" has a real answer.
+      jobId: run.jobId ?? null,
+      jobAgentId: run.jobAgentId ?? null,
     });
     if (result.run.status !== "succeeded" || !result.run.output) {
       throw new Error(result.run.errorMessage ?? "Agent run did not produce output");
@@ -472,6 +484,28 @@ async function processJobApplyingAgent(input: {
         completedAt: new Date(),
       })
       .where(eq(agentRuns.id, run.id));
+
+    // Phase 2: close out this participant and, if it was the only one, the
+    // job too. Best-effort — a job-lifecycle failure must not fail a run that
+    // already produced a good result.
+    try {
+      const { setJobAgentStatus, recordTransition } = await import("../../services/jobs/jobs");
+      if (run.jobId) {
+        if (run.jobAgentId) {
+          await setJobAgentStatus(workspaceId, run.jobId, run.jobAgentId, "completed");
+        }
+        await recordTransition(run.jobId, {
+          subjectId: run.jobAgentId ?? null,
+          toState: "completed",
+          costMicro: executed.costMicro ?? 0,
+          reason: `agent_run:${run.id}`,
+          detail: { agentId: agent.id },
+        });
+      }
+    } catch (err) {
+      logger.warn({ err, runId: run.id }, "job close-out failed after agent success");
+    }
+
     await notifyRunFinished({
       runId: run.id,
       agentId: agent.id,
@@ -690,7 +724,19 @@ async function pendingApprovalCount(workspaceId: string, agentId: string): Promi
  * (with a clear message) when the provider call errors.
  */
 export async function processAgent(job: Job<AgentJobPayload>): Promise<void> {
-  const { agentRunId, agentId, workspaceId, userId } = job.data;
+  return runAgent(job.data);
+}
+
+/**
+ * Run one agent from its payload, with no BullMQ `Job` wrapper.
+ *
+ * The queue is the normal path (see `enqueue("agent", ...)`). This entry
+ * point exists for callers that already hold a run row and want execution
+ * without fabricating a Job object — e.g. the in-process fallback when no
+ * worker is running in local dev.
+ */
+export async function runAgent(payload: AgentJobPayload): Promise<void> {
+  const { agentRunId, agentId, workspaceId, userId } = payload;
 
   const run = await db.query.agentRuns.findFirst({
     where: and(eq(agentRuns.id, agentRunId), eq(agentRuns.workspaceId, workspaceId)),
@@ -787,6 +833,10 @@ export async function processAgent(job: Job<AgentJobPayload>): Promise<void> {
         messages: conversationHistory,
         routingReason: "agent",
         allowRouting: false,
+        // Same job/participant as the opening call — a multi-step agent run is
+        // one participant's work, not many.
+        jobId: run.jobId ?? null,
+        jobAgentId: run.jobAgentId ?? null,
       });
 
       totalInputTokens += executed.inputTokens ?? 0;

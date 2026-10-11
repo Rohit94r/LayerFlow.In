@@ -1,0 +1,121 @@
+# Deploy topology — ONE box, everything.
+#
+# This file is the map. Read it before changing anything about deployment,
+# because the previous split (Fly + Vercel + Neon + Upstash) made it unclear
+# which box owned what.
+#
+# ┌──────────────────────────── VPS ────────────────────────────┐
+# │                                                                │
+# │   :80/:443  Caddy  (reverse proxy + automatic TLS)           │
+# │      │                                                         │
+# │      ├── layerflow.dev      → 127.0.0.1:3000   (web, Next)   │
+# │      └── api.layerflow.dev → 127.0.0.1:3100   (api + worker) │
+# │                                                                │
+# │   Docker (user-level, no sudo required)                       │
+# │      ├── lf-web     Next.js standalone server                 │
+# │      ├── lf-api     Hono API                                  │
+# │      ├── lf-worker  BullMQ worker                             │
+# │      └── lf-redis   job queue + budget state                  │
+# │                                                                │
+# └────────────────────────────────────────────────────────────────┘
+#
+#                      │ outbound only
+#                      ▼
+#              Neon PostgreSQL (managed)
+#
+# WHY REDIS IS ON THE BOX AND POSTGRES IS NOT
+#
+# Redis holds queues and in-flight budget reservations — state that is
+# worthless a second after a restart. Self-hosting it removes a network hop
+# on every job dispatch and a paid dependency for a 6-user test.
+#
+# Postgres holds the actual product. Neon gives us backups, point-in-time
+# restore and failover for free, and losing it would mean losing the company.
+# That asymmetry is the whole reason the two are treated differently.
+#
+# WHAT IS NOT HERE ON PURPOSE
+#
+# No Postgres container. An earlier config ran one; it held 76 tables and zero
+# rows after the Neon switch, and a second database on the box is a trap for
+# whoever works on this next — it will look authoritative and be stale.
+
+services:
+  web:
+    image: layerflow/web:latest
+    container_name: lf-web
+    restart: unless-stopped
+    env_file: .env
+    # The Next standalone server. Bound to loopback: Caddy is the only thing
+    # that should reach it, so a mistake in the reverse proxy config cannot
+    # expose an unconfigured app to the internet.
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 768m
+    mem_reservation: 384m
+    cpus: 1.0
+    networks:
+      - lf-net
+
+  api:
+    image: layerflow/api:latest
+    container_name: lf-api
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:3100:8787"
+    depends_on:
+      redis:
+        condition: service_healthy
+    mem_limit: 512m
+    mem_reservation: 256m
+    cpus: 1.0
+    networks:
+      - lf-net
+
+  worker:
+    image: layerflow/worker:latest
+    container_name: lf-worker
+    restart: unless-stopped
+    env_file: .env
+    command: ["node", "--max-old-space-size=256", "dist/worker.js"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    # The image HEALTHCHECK probes 8787, which the worker never listens on, so
+    # it reports unhealthy forever. Disabled rather than left lying.
+    healthcheck:
+      disable: true
+    mem_limit: 384m
+    mem_reservation: 192m
+    cpus: 0.5
+    networks:
+      - lf-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: lf-redis
+    restart: unless-stopped
+    # appendonly so a queue survives a restart. Without it every reboot drops
+    # pending agent runs and in-flight budget reservations.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - lf-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 384m
+    networks:
+      - lf-net
+
+networks:
+  lf-net:
+    name: layerflow_lf-net
+    external: true
+
+volumes:
+  lf-redisdata:
+    name: layerflow_lf-redisdata

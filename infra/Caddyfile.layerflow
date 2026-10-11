@@ -1,0 +1,70 @@
+# Caddy routing for LayerFlow.
+#
+# THIS FILE IS A SNIPPET. It must be merged into /etc/caddy/Caddyfile, which is
+# root-owned. The `rohit` user has no sudo on this box, so applying it needs
+# one command run by someone with root — see infra/README.md.
+#
+# Why Caddy and not nginx: Caddy obtains and renews TLS certificates on its
+# own. On a shared box that is the difference between a five-minute setup and
+# a certbot cron renewal that silently stops working.
+#
+# ── WHY LOOPBACK BINDING IS THE POINT ──
+#
+# Both upstreams are bound to 127.0.0.1 in compose.vps.yml, so nothing reaches
+# them except Caddy. If a proxy config is ever wrong, the failure is "the site
+# is down", not "the site is up but unprotected". Fail closed.
+
+layerflow.dev {
+	encode zstd gzip
+
+	# HSTS. Only meaningful once TLS is confirmed working, which is why it is
+	# not on the first line of the file — enable it after `caddy validate`
+	# passes and the certificate actually issues.
+	# header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# The web app serves everything; /api/* is proxied so the browser only ever
+	# talks to one origin. Cookies stay first-party and SameSite stops being a
+	# cross-site question.
+	handle {
+		@api path /api/* /v1/*
+		handle @api {
+			reverse_proxy 127.0.0.1:3100 {
+				# The API streams chat responses. Without flushing every
+				# chunk, Caddy buffers the whole response and token-by-token
+				# streaming arrives as one lump at the end — which looks
+				# exactly like a broken backend.
+				flush_interval -1
+			}
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:3000
+		}
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/layerflow.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}
+
+api.layerflow.dev {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:3100 {
+		flush_interval -1
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}

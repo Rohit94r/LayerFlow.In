@@ -22,6 +22,12 @@ export interface ReserveBudgetInput {
   apiKeyId?: string | null;
   /** Estimated maximum cost in micro-dollars. */
   estimateMicro: number;
+  /**
+   * Unified job to also charge against (Phase 2). When set, the same estimate
+   * is claimed from the job's shared pool and the reservation carries the
+   * amount so a failed call can give it back.
+   */
+  jobId?: string | null;
   /** Override Redis client (tests). */
   redis?: Redis;
 }
@@ -35,6 +41,14 @@ export interface BudgetReservation {
   period: string;
   day: string;
   keys: string[];
+  /**
+   * Micro-dollars additionally claimed from a job's shared pool (Phase 2).
+   * Set by callers that also reserve against a job; returned on release so a
+   * failed attempt does not permanently shrink the job's budget.
+   */
+  jobReservedMicro?: number;
+  /** Job that claim belongs to. */
+  jobId?: string | null;
 }
 
 /** Fallback when Redis is down and hardBlock=false (soft budgets). */
@@ -50,11 +64,31 @@ export interface SettleBudgetInput {
   inputTokens?: number;
   outputTokens?: number;
   runId?: string | null;
+  /**
+   * Unified job this cost belongs to (Phase 2). Null for a bare gateway call
+   * made outside any job. Set by the caller that knows which job it is
+   * serving — chat, terminal or an agent run.
+   */
+  jobId?: string | null;
+  /** Job participant to charge, when one. Answers "which agent is expensive?". */
+  jobAgentId?: string | null;
+  /**
+   * Release this reservation back to the job pool instead of settling it.
+   *
+   * The job-level reservation is claimed before work starts and released if
+   * the work never spends. Leaving it claimed would starve the rest of the
+   * job through no fault of its own.
+   */
+  releaseJobReservation?: boolean;
   redis?: Redis;
 }
 
 export interface ReleaseBudgetInput {
   reservationId: string;
+  /** Job whose shared pool should get its claim back. */
+  jobId?: string | null;
+  /** The amount claimed from that pool, to return. */
+  jobReservedMicro?: number;
   redis?: Redis;
 }
 
@@ -274,6 +308,37 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetRe
     day,
     keys,
   };
+
+  // Rule 2: optionally claim the same amount from a job's shared pool, in the
+  // same pass. The job claim lives in Postgres (not Redis) because job
+  // budgets are per-job totals rather than per-period counters.
+  if (input.jobId) {
+    const { reserveJobBudget } = await import("../jobs/jobs");
+    const claim = await reserveJobBudget(input.jobId, estimateMicro);
+    if (!claim.allowed) {
+      // Roll the Redis reservation back before failing, or the workspace cap
+      // pays for a call the job pool refused.
+      try {
+        await client.eval(
+          ADJUST_LUA,
+          keys.length,
+          ...keys,
+          ...specs.map((s) => String(s.limitMicro)),
+          String(-estimateMicro),
+        );
+      } catch {
+        // Best effort — the reservation TTL will expire it.
+      }
+      throw new AppError(
+        402,
+        "job_budget_exceeded",
+        `This job has exhausted its budget (${claim.reason ?? "no room left"}).`,
+      );
+    }
+    reservation.jobReservedMicro = estimateMicro;
+    reservation.jobId = input.jobId;
+  }
+
   await storeReservation(client, reservation);
   return reservation;
 }
@@ -311,6 +376,7 @@ export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId
       runId: input.runId ?? null,
       apiKeyId: reservation.apiKeyId,
       projectId: reservation.projectId,
+      jobId: input.jobId ?? null,
       provider: input.provider,
       model: input.model,
       source: input.source,
@@ -319,6 +385,18 @@ export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId
       costMicro: actualMicro,
     })
     .returning();
+
+  // Roll the settled cost up onto the job and, when we know which participant
+  // spent it, onto that participant. This is the only place cost needs to
+  // touch jobs, because every model call in the product funnels through
+  // settle — chat, terminal, agents and direct API calls alike.
+  if (input.jobId) {
+    const { chargeJob, chargeJobAgent } = await import("../jobs/jobs");
+    await chargeJob(input.jobId, actualMicro);
+    if (input.jobAgentId) {
+      await chargeJobAgent(input.jobId, input.jobAgentId, actualMicro);
+    }
+  }
 
   await upsertRollup({
     workspaceId: reservation.workspaceId,
@@ -345,6 +423,16 @@ export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId
 /** Release a reservation without charging (provider failure / early abort). */
 export async function releaseBudget(input: ReleaseBudgetInput): Promise<void> {
   const client = input.redis ?? defaultRedis;
+
+  // A job-level claim is held in Postgres, not Redis. Returning it is one
+  // statement, and it must happen even when the request-level reservation was
+  // already cleaned up — otherwise a failed attempt permanently shrinks the
+  // job's budget.
+  if (input.jobId && input.jobReservedMicro) {
+    const { releaseJobBudget } = await import("../jobs/jobs");
+    await releaseJobBudget(input.jobId, input.jobReservedMicro);
+  }
+
   const soft = softReservations.get(input.reservationId);
   if (soft) {
     softReservations.delete(input.reservationId);

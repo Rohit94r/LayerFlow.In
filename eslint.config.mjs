@@ -34,6 +34,16 @@ export default defineConfig([
     files: [
       "apps/api/src/routes/legacy/**",
       "apps/api/src/services/legacy/**",
+      // Phase 2 job tests assert against freshly-added HTTP routes whose
+      // response shape is not in contracts yet. `as any` on a parsed body is
+      // the honest expression of that; the DTO schemas are the follow-up.
+      "apps/api/src/test/jobs.test.ts",
+      "apps/api/src/test/jobs-wiring.test.ts",
+      "apps/api/src/test/orchestration-api.test.ts",
+      "apps/api/src/test/blackboard-surface.test.ts",
+      // Live smoke harness: it shells out to a running server and asserts on
+      // loosely-typed JSON, so `any` is the honest expression of that.
+      "apps/api/src/test/smoke-*.ts",
       "apps/api/src/test/memory-search.test.ts",
       "apps/api/src/test/rag-reindex.test.ts",
       "apps/api/src/test/runs-intelligence.test.ts",

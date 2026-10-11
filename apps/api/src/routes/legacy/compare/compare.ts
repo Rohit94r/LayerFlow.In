@@ -13,7 +13,7 @@ import { enqueue } from "../../../jobs/queues";
 import { requireAuth } from "../../../middleware/auth";
 import { AppError } from "../../../middleware/app-error";
 import { rateLimit } from "../../../middleware/rate-limit";
-import { toRunDetailDto } from "../../../services/legacy/runs/dto";
+import { toRunDetailDto } from "../../../services/runs/dto";
 import type { AppEnv } from "../../../types";
 
 export const compareRouter = new Hono<AppEnv>();

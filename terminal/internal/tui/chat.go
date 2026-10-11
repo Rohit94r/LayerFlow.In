@@ -328,11 +328,18 @@ func renderRoleAssistant() string {
 }
 
 // renderMessage renders a single persisted message.
+//
+// Role header and body are separated by exactly one blank line in BOTH cases.
+// The user row used to butt its body straight against the header while the
+// assistant row got a leading newline from the markdown renderer, so the two
+// halves of the same conversation had visibly different rhythm — the user's
+// message looked cramped and the assistant's looked loose.
 func renderMessage(m session.Message, w int) string {
 	switch m.Role {
 	case "user":
 		return lipgloss.JoinVertical(lipgloss.Left,
 			renderRoleUser(),
+			"",
 			lipgloss.NewStyle().
 				Foreground(ColorText).
 				Width(w-8).
@@ -721,6 +728,7 @@ func (a *App) streamCmd(prompt []cloud.Message) tea.Cmd {
 			Model:    a.st.Model,
 			Messages: prompt,
 			Tools:    tools,
+			JobID:    a.st.JobID,
 		}, cloud.StreamHandlers{
 			OnDelta: func(d string) {
 				select {

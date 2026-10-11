@@ -1,6 +1,10 @@
 .git
 .gitignore
+# pnpm's virtual store must never enter the build context — it is larger than
+# the source and Docker would ship a copy of it into the builder layer.
 node_modules
+**/node_modules
+.pnpm-store
 .next
 .env
 .env.local
@@ -10,6 +14,9 @@ node_modules
 .DS_Store
 *.test.ts
 apps/api/node_modules
+apps/web/e2e
 docs
 scripts
 content
+terminal
+infra

@@ -4,32 +4,27 @@ import type { AppEnv } from "../types";
 import { mcpRouter } from "../mcp/server";
 import { budgetsRouter } from "./budgets/budgets";
 import { savingsRouter, usageRouter } from "./budgets/usage";
-import { collectionsRouter } from "./legacy/community/collections";
 import { promptCloneRouter } from "./legacy/community/clone";
 import { reportsRouter } from "./report/report";
-import { followsRouter, profilesRouter } from "./legacy/community/profiles";
-import { commentsRouter, likesRouter } from "./legacy/community/social";
-import { compareRouter } from "./legacy/compare/compare";
+import { profilesRouter } from "./legacy/community/profiles";
 import { filesRouter } from "./files/files";
 import { intelligenceRouter } from "./intelligence/intelligence";
 import { routingRulesRouter } from "./intelligence/routing-rules";
 import { settingsRouter } from "./intelligence/settings";
 import { apiKeysRouter } from "./keys/api-keys";
 import { providerKeysRouter } from "./keys/provider-keys";
-import { learningRouter } from "./legacy/learning/learning";
-import { memoryRouter } from "./legacy/memory/memories";
+import { memoryRouter } from "./memory/memories";
 import { notificationsRouter } from "./notifications/notifications";
 import { promptsRouter } from "./prompts/prompts";
-import { rescueRouter } from "./legacy/rescue/rescue";
+import { rescueRouter } from "./rescue/rescue";
 import { improveRouter } from "./improve/improve";
-import { agentsRouter } from "./legacy/agents/agents";
-import { builderRouter } from "./legacy/agents/builder";
+import { agentsRouter } from "./agents/agents";
+import { builderRouter } from "./agents/builder";
 import { chatRouter } from "./chat/chat";
 import { modelsRouter } from "./models/models";
-import { runsRouter } from "./legacy/runs/runs";
+import { runsRouter } from "./runs/runs";
 import { searchRouter, similarRouter } from "./search/search";
 import { sessionsRouter } from "./sessions/sessions";
-import { audioRouter } from "./legacy/audio/audio";
 import { billingRouter } from "./billing/billing";
 import { activityRouter } from "./workspace/activity";
 import { domainsRouter } from "./workspace/domains";
@@ -43,7 +38,11 @@ import { adminRouter } from "./admin/analytics";
 import { adminSecurityRouter } from "./admin/security";
 import { wsRouter } from "./ws/ws";
 import { deviceAuthRouter } from "./auth/device";
-import { autosubmitRouter } from "./legacy/autosubmit/autosubmit";
+import { waitlistRouter } from "./waitlist/waitlist";
+import { jobsRouter } from "./jobs/jobs";
+import { orchestrationRouter } from "./jobs/orchestration";
+import { businessRouter } from "./business/business";
+import { approvalsRouter } from "./jobs/approvals";
 
 /**
  * Route registration. Add new feature routers here:
@@ -51,7 +50,17 @@ import { autosubmitRouter } from "./legacy/autosubmit/autosubmit";
 export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/admin", adminRouter);
   app.route("/api/admin", adminSecurityRouter);
-  app.route("/api/autosubmit", autosubmitRouter);
+  app.route("/api/waitlist", waitlistRouter);
+  // Registered BEFORE jobsRouter, and before its siblings, so the literal
+  // "/active" and "/approvals" segments are matched before ":jobId" can
+  // swallow them. Hono matches in registration order.
+  app.route("/api/jobs", orchestrationRouter);
+  app.route("/api/jobs", approvalsRouter);
+  app.route("/api/jobs", jobsRouter);
+  // Business agents. Mounted on /api so the routes carry their own full path
+  // (/api/seo/*, /api/blueprints) — a bare "/api/business" prefix would force
+  // every caller to know the internal folder layout.
+  app.route("/api", businessRouter);
   app.route("/api/report", reportsRouter);
   app.route("/api/mcp", mcpRouter);
   app.route("/api/workspaces", workspacesRouter);
@@ -64,9 +73,7 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/sessions", sessionsRouter);
   app.route("/api/files", filesRouter);
   app.route("/api/runs", runsRouter);
-  app.route("/api/audio", audioRouter);
   app.route("/api/billing", billingRouter);
-  app.route("/api/compare", compareRouter);
   app.route("/api/intelligence", intelligenceRouter);
   app.route("/api/workspace/settings", settingsRouter);
   app.route("/api/routing-rules", routingRulesRouter);
@@ -82,18 +89,13 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/memory", memoryRouter);
   app.route("/api/search", searchRouter);
   app.route("/api/similar", similarRouter);
-  app.route("/api/learning", learningRouter);
   app.route("/api/rescue", rescueRouter);
   app.route("/api/improve", improveRouter);
   app.route("/api/agents", agentsRouter);
   app.route("/api/agents/builder", builderRouter);
   app.route("/api/models", modelsRouter);
   app.route("/api/chat", chatRouter);
-  app.route("/api/collections", collectionsRouter);
   app.route("/api/profiles", profilesRouter);
-  app.route("/api/follows", followsRouter);
-  app.route("/api/likes", likesRouter);
-  app.route("/api/comments", commentsRouter);
   app.route("/api/notifications", notificationsRouter);
   app.route("/api/team", teamRouter);
   app.route("/api/ws", wsRouter);

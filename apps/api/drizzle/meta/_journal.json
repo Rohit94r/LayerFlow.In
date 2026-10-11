@@ -162,6 +162,76 @@
       "when": 1790400000000,
       "tag": "0022_security_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1790400001000,
+      "tag": "0023_waitlist_signups",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1790400002000,
+      "tag": "0024_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1790400003000,
+      "tag": "0025_job_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1790400004000,
+      "tag": "0026_job_dependencies",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1790400005000,
+      "tag": "0027_job_blackboard",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1790400006000,
+      "tag": "0028_job_handoffs",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1790400007000,
+      "tag": "0029_job_transitions",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1790400008000,
+      "tag": "0030_job_wiring",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1790400009000,
+      "tag": "0031_job_agent_position",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1790400010000,
+      "tag": "0032_job_approvals",
+      "breakpoints": true
     }
   ]
 }

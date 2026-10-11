@@ -44,6 +44,12 @@ const nextConfig = {
     "/install.sh": ["../../terminal/scripts/install.sh"],
     "/install.ps1": ["../../terminal/scripts/install.ps1"],
   },
+  // `standalone` is opt-in via env rather than hardcoded. It makes `next build`
+  // emit a self-contained server (the container needs it), but it also changes
+  // the shape of `.next`, which breaks local dev workflows that expect a
+  // normal build. Defaulting it OFF keeps `pnpm build` on a laptop behaving the
+  // way it always has; the Dockerfile sets NEXT_OUTPUT=standalone.
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" } : {}),
 };
 
 export default nextConfig;

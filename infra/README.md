@@ -1,0 +1,148 @@
+# Deployment (VPS)
+
+Everything runs on ONE box: web, API, worker, Redis. Postgres stays on Neon.
+
+> **Read `compose.vps.yml` first.** It has the topology diagram and explains
+> why Redis is on the box and Postgres is not.
+
+---
+
+## What lives where
+
+| Piece | Where | Runs as |
+|---|---|---|
+| Web | VPS | `lf-web` container → `127.0.0.1:3000` |
+| API | VPS | `lf-api` container → `127.0.0.1:3100` |
+| Worker | VPS | `lf-worker` container (no port) |
+| Redis | VPS | `lf-redis` container |
+| Postgres | **Neon** (managed) | `DATABASE_URL` |
+| TLS | Caddy on the host | automatic, no certbot |
+
+---
+
+## One-time setup
+
+### 1. Point DNS at the box
+
+```
+layerflow.dev      A   <VPS_IP>
+api.layerflow.dev  A   <VPS_IP>
+```
+
+Both must resolve before Caddy can issue a certificate.
+
+### 2. Merge the Caddy config
+
+`/etc/caddy/Caddyfile` is root-owned and the `rohit` user has **no sudo**.
+Someone with root runs:
+
+```bash
+# back up first — this file also serves other apps on the box
+sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak
+
+sudo cat infra/Caddyfile.layerflow >> /etc/caddy/Caddyfile
+
+# validate BEFORE reloading. A bad config stops Caddy entirely.
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl reload caddy
+```
+
+> ⚠️ **This box is shared.** The Caddyfile also serves other people's apps.
+> *Append* only — never overwrite it. Validate before reloading.
+
+### 3. Put the environment on the box
+
+```bash
+cd ~/apps/layerflow
+cp .env.example .env      # then fill it in
+chmod 600 .env
+```
+
+Required, and the two marked ⚠️ must be **identical** to whatever the web app
+uses, or sessions break between the two containers:
+
+| Variable | Notes |
+|---|---|
+| `DATABASE_URL` | Neon. Must end `?sslmode=require` |
+| `REDIS_URL` | `redis://redis:6379` — the service name, not localhost |
+| `BETTER_AUTH_SECRET` | ⚠️ must match between web and api |
+| `PROVIDER_KEYS_KEK` | ⚠️ must match — BYOK keys will not decrypt otherwise |
+| `BETTER_AUTH_URL` | ⚠️ must equal `WEB_URL` (`https://layerflow.dev`) |
+| `WEB_URL` | `https://layerflow.dev` |
+| `CORS_ORIGINS` | `https://layerflow.dev,https://api.layerflow.dev` |
+| `WORKER_HEALTH_PORT` | `9091` (optional; the worker has no public port) |
+
+> **`BETTER_AUTH_URL` must be `WEB_URL`, not `api.layerflow.dev`.** This is the
+> single most common cause of "logged in on the page but every API call 401s".
+> Cookies are issued for one origin.
+
+---
+
+## Deploying
+
+Push to `main`. GitHub Actions builds, pushes images over SSH, and restarts
+the containers. See `.github/workflows/deploy-vps.yml`.
+
+To deploy by hand:
+
+```bash
+pnpm deploy:vps
+```
+
+---
+
+## Checking it is actually up
+
+```bash
+pnpm check:vps        # health of web, api, worker from the VPS
+```
+
+Health from anywhere:
+
+```bash
+curl -s https://api.layerflow.dev/health          # {"status":"ok",...}
+curl -sI https://layerflow.dev | head -1          # HTTP/2 200
+```
+
+**A container being `Up` is not proof the worker works.** The worker's
+healthcheck is disabled because it probes a port it does not listen on — so it
+will show `Up` forever even if the BullMQ consumer died. Check the worker
+separately:
+
+```bash
+docker logs --tail 50 lf-worker
+docker exec lf-redis redis-cli LLEN bullmq:orchestrate:wait
+```
+
+---
+
+## Migrations
+
+Migrations do **not** run automatically on deploy. They are run deliberately:
+
+```bash
+cd ~/apps/layerflow
+pnpm --filter @layerflow/api db:migrate
+```
+
+This is on purpose. A migration that runs as part of a deploy can take the site
+down at the worst moment and leaves no clean point to roll back to. Run it
+first, confirm, then deploy the code that needs it.
+
+---
+
+## Things that will bite you
+
+**Memory.** The box has 7.8 GB shared with other apps. Limits in
+`compose.vps.yml` total ~2 GB. If the API starts returning 502s under load,
+check `docker stats` before anything else.
+
+**Redis eviction is off** (`--maxmemory-policy noeviction`). That is correct:
+silently evicting a job queue is worse than failing a write. A full Redis will
+error loudly instead.
+
+**Port 3100 is taken.** The API has been on 3100 for weeks; 3000 is the web app.
+Do not "tidy" these numbers without checking what is listening.
+
+**Shared box.** Other people's services run here. Never `docker system prune -a`,
+never touch a container without a `lf-` prefix.

@@ -78,26 +78,28 @@ describe("production hardening", () => {
     });
   });
 
-  describe("audio (optional ElevenLabs)", () => {
-    it("reports disabled and returns 503 audio_disabled without a platform key", async () => {
+  describe("audio (frozen — unmounted)", () => {
+    it("returns 404 because the audio router was removed", async () => {
       const { createApp } = await import("../app");
       const { createTestSession } = await import("./auth");
       const app = createApp();
       const session = await createTestSession();
 
+      // ElevenLabs text-to-speech was a frozen experiment with no UI. The
+      // router was unmounted on 2026-10-10. Before that it returned 503
+      // audio_disabled when no platform key was configured — which looked
+      // like a feature that was broken rather than absent.
       const status = await app.request("/api/audio/status", {
         headers: { cookie: session.cookie },
       });
-      expect(status.status).toBe(200);
-      expect((await status.json() as { enabled: boolean }).enabled).toBe(false);
+      expect(status.status).toBe(404);
 
       const speech = await app.request("/api/audio/speech", {
         method: "POST",
         headers: { cookie: session.cookie, "content-type": "application/json" },
         body: JSON.stringify({ text: "hello world" }),
       });
-      expect(speech.status).toBe(503);
-      expect((await speech.json() as { error: { code: string } }).error.code).toBe("audio_disabled");
+      expect(speech.status).toBe(404);
     });
   });
 

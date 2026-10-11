@@ -2,27 +2,25 @@
   "name": "layerflow",
   "version": "1.0.0",
   "private": true,
-  "description": "LayerFlow monorepo — browser app (apps/web), Hono API + worker (apps/api), shared packages, and the `lf` terminal agent (terminal/, Go).",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
+  "description": "LayerFlow monorepo \u2014 browser app (apps/web), Hono API + worker (apps/api), shared packages, and the `lf` terminal agent (terminal/, Go).",
   "scripts": {
-    "dev": "concurrently -k -n web,api,worker -c cyan,magenta,yellow \"npm run dev:web\" \"npm run dev:api\" \"npm run dev:worker\"",
-    "dev:web": "npm run dev --workspace @layerflow/web",
-    "dev:api": "npm run dev --workspace @layerflow/api",
-    "dev:worker": "npm run worker --workspace @layerflow/api",
-    "build": "npm run build --workspace @layerflow/web",
-    "start": "npm run start --workspace @layerflow/web",
+    "dev": "concurrently -k -n web,api,worker -c cyan,magenta,yellow \"pnpm dev:web\" \"pnpm dev:api\" \"pnpm dev:worker\"",
+    "dev:web": "pnpm --filter @layerflow/web dev",
+    "dev:api": "pnpm --filter @layerflow/api dev",
+    "dev:worker": "pnpm --filter @layerflow/api worker",
+    "build": "pnpm --filter @layerflow/web build",
+    "start": "pnpm --filter @layerflow/web start",
     "lint": "eslint .",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspace @layerflow/web",
-    "test:api": "npm run test --workspace @layerflow/api",
-    "test:registry": "npm run test --workspace @layerflow/model-registry",
-    "test:e2e": "npm run test:e2e --workspace @layerflow/web",
-    "check:prod": "bash scripts/check-production.sh",
-    "preflight:prod": "bash scripts/preflight-prod.sh",
-    "deploy:api": "bash scripts/deploy-api-prod.sh"
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm --filter @layerflow/web test",
+    "test:api": "pnpm --filter @layerflow/api test",
+    "test:registry": "pnpm --filter @layerflow/model-registry test",
+    "test:e2e": "pnpm --filter @layerflow/web test:e2e",
+    "test:all": "pnpm -r --if-present test",
+    "clean": "node scripts/clean.mjs",
+    "check:vps": "bash scripts/check-vps.sh",
+    "deploy:vps": "bash scripts/deploy-vps.sh",
+    "check:prod": "bash scripts/check-vps.sh"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
@@ -30,5 +28,9 @@
     "eslint": "^9.18.0",
     "eslint-config-next": "^16.2.10",
     "typescript": "^5.7.3"
+  },
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=20"
   }
 }

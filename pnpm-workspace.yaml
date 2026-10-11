@@ -1,0 +1,37 @@
+# pnpm workspace definition.
+#
+# npm read `workspaces` from package.json; pnpm does not. This file is what
+# makes `pnpm install` link @layerflow/contracts and friends into the apps
+# that depend on them, and it is the first thing to look at when a new
+# workspace package is added and mysteriously not linked.
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Internal packages are referenced as `workspace:*` in every package.json, so
+# pnpm links the local copy and never resolves one from the registry. This is
+# the difference between "you are testing a published 0.0.1 that is three
+# weeks stale" and "you are testing what is in this repo".
+linkWorkspacePackages: true
+
+# pnpm 10 blocks dependency lifecycle scripts by default. These are the ones
+# this repo actually needs, declared here rather than approved interactively so
+# the list is reviewable in a diff.
+#
+#   esbuild                 - binary used by vite/vitest and the Next build. Without
+#                             its postinstall, tests fail with a confusing
+#                             "esbuild: Failed to install correctly" rather than a
+#                             build error.
+#   unrs-resolver           - the eslint import resolver; ships a native binary.
+#   msgpackr-extract        - faster msgpack for the Redis client. Optional, but
+#                             silently falling back to the JS path costs latency
+#                             on every queue round trip.
+#   @playwright/browser-chromium - the only browser the e2e suite uses.
+#                             playwright.config.ts declares no `projects`, so
+#                             it defaults to chromium. Adding firefox/webkit
+#                             here cost ~200MB of downloads for nothing.
+onlyBuiltDependencies:
+  - esbuild
+  - unrs-resolver
+  - msgpackr-extract
+  - "@playwright/browser-chromium"

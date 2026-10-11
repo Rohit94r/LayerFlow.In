@@ -16,6 +16,8 @@ import {
   CreditCard,
   Settings,
   Zap,
+  Layers,
+  Search,
 } from "@/components/ui/icons";
 import type { LucideIcon } from "@/components/ui/icons";
 
@@ -51,12 +53,15 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Build",
     items: [
       { href: "/agents", label: "Agents", description: "Hire a digital worker", icon: Bot },
+      { href: "/seo", label: "Competitor audit", description: "Measured SEO gap report", icon: Search },
+      { href: "/pipelines", label: "Pipelines", description: "Run an agent pipeline", icon: Zap },
       { href: "/terminal", label: "Terminal", description: "AI terminal + remote commands", icon: TerminalSquare },
     ],
   },
   {
     label: "Spend",
     items: [
+      { href: "/jobs", label: "Jobs", description: "Every job, one timeline", icon: Layers },
       { href: "/costs", label: "Costs", description: "Spend, budgets and alerts", icon: BarChart3 },
       { href: "/history", label: "Usage History", description: "Request and usage history", icon: History },
     ],

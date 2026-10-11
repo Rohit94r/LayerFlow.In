@@ -22,24 +22,27 @@ export default function PublicBand() {
           control every single penny.
         </p>
 
+        {/* Every number below is enforced by code, not measured by a stopwatch.
+            "< 0.8s" and "0 lost chats" were removed: nothing in our tooling
+            measured either, and check:prod only curls health endpoints. */}
         <div className="stat-row">
           <div className="stat rv">
             <div className="n" style={{ color: "#fff" }}>
-              &lt; 0.8<em>s</em>
+              100% <em>BYOK</em>
             </div>
-            <div className="l">prompt refinement &amp; context cut</div>
+            <div className="l">your keys, your providers, your data</div>
           </div>
           <div className="stat rv rv-d1">
             <div className="n" style={{ color: "#fdba74" }}>
               $0.00 <em>markup</em>
             </div>
-            <div className="l">direct provider billing with BYOK</div>
+            <div className="l">direct provider billing — we never resell tokens</div>
           </div>
           <div className="stat rv rv-d2">
             <div className="n" style={{ color: "#fff" }}>
-              0 <em>lost chats</em>
+              402 <em>at cap</em>
             </div>
-            <div className="l">instant rescue into Continue Packs</div>
+            <div className="l">requests hard-blocked, never silently over budget</div>
           </div>
         </div>
 

@@ -1,19 +1,18 @@
 import { AppError } from "../../middleware/app-error";
 import { getEnv } from "../../config/env";
+import {
+  PLAN_IDS,
+  PLAN_LABELS,
+  PLAN_PRICES,
+  type PlanId,
+} from "@layerflow/contracts";
 
 /**
- * Paid plans billed through Dodo Payments. The `free` plan is not in this list —
- * there is nothing to charge for it.
- *
- * Pricing is deliberately simple: **Free ₹0 / Pro $9/mo**. One paid plan, one
- * Dodo product. Prices / ids are wired up via env vars so they can change
- * without deployments (test ₹ pricing uses a second product set during the
- * Dodo test-checkout run — flip DODO_BILLING_CURRENCY to test it).
- *
- * Each paid plan maps to a Dodo product id. Products are created in the
- * dashboard (app.dodopayments.com → Products → Add Product).
+ * Plans are defined ONCE in @layerflow/contracts/src/plans.ts and re-exported
+ * here. Do not re-declare prices, labels or features in this file — that is
+ * how we ended up with three price sheets that disagreed.
  */
-export type BillingPlanId = "pro";
+export type BillingPlanId = Extract<PlanId, "pro">;
 
 export interface BillingPlan {
   id: BillingPlanId;
@@ -21,27 +20,12 @@ export interface BillingPlan {
   priceLabel: string;
 }
 
-export const BILLING_PLANS: BillingPlan[] = [
-  { id: "pro", name: "Pro", priceLabel: "$9/mo" },
-];
-
-/** Feature bullets shown on the Billing page for the Pro plan. */
-export const PLAN_FEATURES: Record<BillingPlanId, string[]> = {
-  pro: [
-    "Unlimited gateway requests (no demo cap)",
-    "BYOK vault — provider keys + custom base URLs",
-    "Per-project spend with a single header",
-    "Hard budget caps + email alerts at 50/80/100%",
-    "Usage history + CSV / JSON / PDF cost reports",
-    "lf CLI direct mode + lf config",
-    "Loose-key mode — keys never stored or logged",
-  ],
-};
-
-/** Human-friendly blurb per plan for the Billing page cards. */
-export const PLAN_DESCRIPTIONS: Record<BillingPlanId, string> = {
-  pro: "For solo devs and freelancers who want real AI spend control without markup.",
-};
+/** Self-serve paid plans. Team is sales-led and has no Dodo product. */
+export const BILLING_PLANS: BillingPlan[] = (["pro"] as const).map((id) => ({
+  id,
+  name: PLAN_LABELS[id],
+  priceLabel: `$${PLAN_PRICES[id]}/mo`,
+}));
 
 export function getBillingPlan(id: string): BillingPlan {
   const plan = BILLING_PLANS.find((p) => p.id === id);
@@ -49,7 +33,18 @@ export function getBillingPlan(id: string): BillingPlan {
   return plan;
 }
 
-/** Dodo product id for a plan; throws 503 until the admin wires it up in env. */
+/** Every plan id the API accepts. Free is legitimate; it just isn't chargeable. */
+export const VALID_PLAN_IDS = PLAN_IDS;
+
+/** True when the id names a plan we actually sell. */
+export function isKnownPlan(id: string): id is PlanId {
+  return (PLAN_IDS as readonly string[]).includes(id);
+}
+
+/**
+ * Map a paid plan to its Dodo product id. Throws 503 until the admin wires it
+ * up in env — deliberately loud, so we never silently charge the wrong amount.
+ */
 export function getPlanProductId(plan: BillingPlanId | string): string {
   const env = getEnv();
   const ids: Record<BillingPlanId, string | undefined> = {

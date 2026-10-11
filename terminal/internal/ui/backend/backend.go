@@ -66,6 +66,7 @@ func NewApp(st *State) *uiapp.App {
 		permissions: perms,
 		client:      st.Client,
 		cfg:         cfg,
+		jobID:       cfg.JobID,
 		project:     st.Project,
 		lspClients:  lspClients,
 		prog:        nil, // set after program created
@@ -534,8 +535,21 @@ type agentService struct {
 	lspClients  map[string]*uilsp.Client
 	prog        *tea.Program
 
+	// jobID attributes this agent's calls to a unified job (Phase 2). Empty
+	// means the app session is not pinned to a job.
+	jobID string
+
 	active sync.Map // sessionID → context.CancelFunc
 	busy   atomic.Bool
+}
+
+// currentJobID returns the unified job id for this agent, tolerating a nil
+// receiver so callers do not need a nil check on the hot path.
+func (a *agentService) currentJobID() string {
+	if a == nil {
+		return ""
+	}
+	return a.jobID
 }
 
 func (a *agentService) Model() uimodels.Model {
@@ -652,6 +666,9 @@ func (a *agentService) runLoop(ctx context.Context, sessionID string, assistantM
 			resp, err := a.client.ChatStreamFull(reqCtx, cloud.ChatOptions{
 				Model:    modelID,
 				Messages: cloudMessages,
+				// Phase 2: attribute this exchange to the unified job so the
+				// browser and the app share one timeline and one cost total.
+				JobID: a.currentJobID(),
 			}, cloud.StreamHandlers{
 				OnDelta: func(delta string) {
 					assistantMsg.AppendContent(delta)

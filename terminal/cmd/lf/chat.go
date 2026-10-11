@@ -81,7 +81,9 @@ func runTask(task string, maxSteps int, model, provider string) error {
 		return fmt.Errorf("create session: %w", err)
 	}
 
-	runner := &chatRunner{db: db, store: store, client: client, model: m, cwd: dir, policy: toolsPkg.PolicyFromConfig(cfg.Permissions), maxToolRounds: maxSteps}
+	jobID := attachJob(ctx, client, cfg.JobID)
+
+	runner := &chatRunner{db: db, store: store, client: client, model: m, cwd: dir, policy: toolsPkg.PolicyFromConfig(cfg.Permissions), maxToolRounds: maxSteps, jobID: jobID}
 
 	fmt.Printf("Running task with %s (max %d steps, single-shot)\n", m, maxSteps)
 
@@ -128,6 +130,33 @@ type chatRunner struct {
 	policy toolsPkg.PolicyMap
 	// interactive enables stdin prompting for permission decisions.
 	interactive bool
+
+	// jobID attributes every call in this session to a unified job (Phase 2).
+	// Set when the user continues work started in the browser, or when a new
+	// session opens one. Empty means workspace-only accounting.
+	jobID string
+}
+
+// attachJob resolves which unified job this session belongs to.
+//
+// Order: an explicit --job wins; otherwise we pick up the workspace's open
+// job so `lf` continues the thread the user was reading in the browser rather
+// than starting a parallel one. A failure here is never fatal — losing job
+// attribution is strictly better than losing the user's ability to chat.
+func attachJob(ctx context.Context, c *cloud.Client, explicit string) string {
+	id := strings.TrimSpace(explicit)
+	if id != "" {
+		return id
+	}
+	job, err := c.GetActiveJob(ctx)
+	if err != nil || job == nil || strings.TrimSpace(job.ID) == "" {
+		return ""
+	}
+	// Claim it so the timeline records that work moved to the terminal.
+	if _, err := c.ClaimJob(ctx, job.ID); err != nil {
+		return job.ID
+	}
+	return job.ID
 }
 
 func runChat(opts chatOptions) error {
@@ -195,7 +224,9 @@ func runChat(opts chatOptions) error {
 		}
 	}
 
-	runner := &chatRunner{db: db, store: store, client: client, model: model, cwd: dir, ToolsEnabled: true, policy: toolsPkg.PolicyFromConfig(cfg.Permissions), interactive: opts.interactive}
+	jobID := attachJob(ctx, client, cfg.JobID)
+
+	runner := &chatRunner{db: db, store: store, client: client, model: model, cwd: dir, ToolsEnabled: true, policy: toolsPkg.PolicyFromConfig(cfg.Permissions), interactive: opts.interactive, jobID: jobID}
 
 	if q := strings.TrimSpace(opts.query); q != "" {
 		if sess.Title == "" || sess.Title == "lf chat" {
@@ -280,6 +311,7 @@ func (r *chatRunner) exchange(ctx context.Context, sess *session.Session, text s
 			Model:    r.model,
 			Messages: prompt,
 			Tools:    tools,
+			JobID:    r.jobID,
 		}, cloud.StreamHandlers{
 			OnDelta: func(d string) {
 				out.WriteString(d)

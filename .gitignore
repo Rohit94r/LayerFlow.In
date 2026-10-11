@@ -1,12 +1,9 @@
-# dependencies
+# dependencies — pnpm (npm/yarn are not used in this repo)
 node_modules/
-.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
+.pnpm-store/
+
+# Next.js standalone build output carries a copy of node_modules
+.next/standalone/node_modules/
 
 # next.js
 .next/
@@ -22,6 +19,7 @@ dist/
 build/
 
 # misc
+*.log
 .DS_Store
 **/.DS_Store
 *.pem
@@ -55,6 +53,13 @@ next-env.d.ts
 *.swp
 *.swo
 Thumbs.db
+
+# deployment secrets. `.env.example` files ARE committed — they are the
+# documentation of what each service needs.
+*.env
+!.env.example
+.vercel.env
+fly.env
 
 # local reference only (do not commit)
 images/

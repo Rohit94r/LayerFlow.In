@@ -59,6 +59,9 @@ type Config struct {
 	ContextPaths []string                          `json:"contextPaths,omitempty"`
 	TUI          TUIConfig                         `json:"tui"`
 	AutoCompact  bool                              `json:"autoCompact,omitempty"`
+	// JobID pins this app session to one unified job (Phase 2). Empty means
+	// the session is not attributed to a job.
+	JobID string `json:"jobId,omitempty"`
 }
 
 var current *Config

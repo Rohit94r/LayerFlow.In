@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -613,6 +614,24 @@ func Run(version string) error {
 
 	prog := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	app.prog = prog
+
+	// A panic anywhere in Update or View kills the whole program, leaving the
+	// terminal in alt-screen with no way back except killing the process from
+	// another window. That is the single worst failure mode a TUI has, and it
+	// usually comes from a layout edge case on an unusual terminal size.
+	//
+	// Recover here so the UI unwinds cleanly and returns an actionable error
+	// instead of a garbled screen.
+	defer func() {
+		if r := recover(); r != nil {
+			// Leave alt-screen before anything is printed to stdout, or the
+			// message is swallowed by the alternate buffer.
+			fmt.Fprintf(os.Stderr, "\nlf: internal error: %v\n", r)
+			fmt.Fprintln(os.Stderr, "If this keeps happening, please report it with the model and terminal size above.")
+			prog.Quit()
+		}
+	}()
+
 	_, err = prog.Run()
 	return err
 }

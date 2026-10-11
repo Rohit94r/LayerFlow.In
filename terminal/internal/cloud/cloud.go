@@ -103,6 +103,47 @@ type ChatOptions struct {
 	MaxTokens *int
 	Stream    bool
 	Tools     []Tool
+	// JobID attributes this call to a unified job (Phase 2) via the
+	// `x-lf-job` header. Set it to continue work started in the browser and
+	// have the cost land on that job's budget instead of only the workspace
+	// cap. Empty means "workspace only".
+	JobID string
+}
+
+// Job mirrors the server's /api/jobs job record.
+type Job struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Objective string `json:"objective"`
+	State     string `json:"state"`
+	Origin    string `json:"origin"`
+	BudgetMi  int64  `json:"budgetMicro"`
+	SpentMi   int64  `json:"spentMicro"`
+}
+
+// JobContext is what the terminal needs to continue a job without
+// re-explaining anything: the shared blackboard plus the budget position.
+type JobContext struct {
+	Job        Job            `json:"job"`
+	Blackboard []BlackboardEntry `json:"blackboard"`
+	Budget     JobBudget      `json:"budget"`
+}
+
+// BlackboardEntry is one versioned shared-state record.
+type BlackboardEntry struct {
+	Key       string                 `json:"key"`
+	Type      string                 `json:"type"`
+	Version   int                    `json:"version"`
+	WrittenBy string                 `json:"writtenBy"`
+	Payload   map[string]any `json:"payload"`
+}
+
+// JobBudget is the shared pool position for a job.
+type JobBudget struct {
+	BudgetMicro    int64 `json:"budgetMicro"`
+	ReservedMicro  int64 `json:"reservedMicro"`
+	SpentMicro     int64 `json:"spentMicro"`
+	RemainingMicro *int64 `json:"remainingMicro"`
 }
 
 // ChatResponse is the OpenAI-shaped non-streamed completion response.
@@ -129,6 +170,105 @@ type Model struct {
 	Object    string `json:"object"`
 	OwnedBy   string `json:"owned_by"`
 	Available bool   `json:"available"`
+}
+
+// job attaches the job attribution header to a request when set. This is the
+// single place the terminal opts a call into unified job accounting — every
+// request that passes through it gets consistent attribution.
+func (c *Client) job(jobID string) func(*http.Request) {
+	return func(req *http.Request) {
+		if jobID != "" {
+			req.Header.Set("x-lf-job", jobID)
+		}
+	}
+}
+
+// GetActiveJob returns the workspace's most recent open job, so `lf` can pick
+// up the thread the user was already reading in the browser. Returns nil when
+// there is nothing open — not an error, that is the normal first-run case.
+func (c *Client) GetActiveJob(ctx context.Context) (*Job, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/jobs/active", nil)
+	if err != nil {
+		return nil, err
+	}
+	c.auth(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("get active job: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrInvalidKey
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("get active job failed (%d)", resp.StatusCode)
+	}
+
+	var out struct {
+		Job *Job `json:"job"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode active job: %w", err)
+	}
+	return out.Job, nil
+}
+
+// GetJobContext returns a job plus its shared blackboard and budget position.
+func (c *Client) GetJobContext(ctx context.Context, jobID string) (*JobContext, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/jobs/"+jobID+"/context", nil)
+	if err != nil {
+		return nil, err
+	}
+	c.auth(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("get job context: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrInvalidKey
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("get job context failed (%d)", resp.StatusCode)
+	}
+
+	var out JobContext
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode job context: %w", err)
+	}
+	return &out, nil
+}
+
+// ClaimJob marks a job as terminal-driven and moves it to running, so the
+// timeline records where the work moved to.
+func (c *Client) ClaimJob(ctx context.Context, jobID string) (*Job, error) {
+	req, err := c.post(ctx, "/api/jobs/"+jobID+"/claim", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("claim job: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("claim job failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var out struct {
+		Job Job `json:"job"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode claimed job: %w", err)
+	}
+	return &out.Job, nil
 }
 
 // Client is the LayerFlow cloud API client.
@@ -199,7 +339,7 @@ func (c *Client) Chat(ctx context.Context, opts ChatOptions) (*ChatResponse, err
 		opts.Model = DefaultModel
 	}
 
-	req, err := c.post(ctx, "/v1/chat/completions", opts.requestBody())
+	req, err := c.postWith(ctx, "/v1/chat/completions", opts.requestBody(), c.job(opts.JobID))
 	if err != nil {
 		return nil, err
 	}
@@ -405,6 +545,17 @@ func (o ChatOptions) requestBody() map[string]any {
 }
 
 func (c *Client) post(ctx context.Context, path string, body any) (*http.Request, error) {
+	return c.postWith(ctx, path, body)
+}
+
+// postWith is post plus a hook to add headers after auth is applied. Used by
+// the job-attributed calls; ordinary callers keep using post.
+func (c *Client) postWith(
+	ctx context.Context,
+	path string,
+	body any,
+	decorate ...func(*http.Request),
+) (*http.Request, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
@@ -416,6 +567,11 @@ func (c *Client) post(ctx context.Context, path string, body any) (*http.Request
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "lf-cli")
 	c.auth(req)
+	for _, fn := range decorate {
+		if fn != nil {
+			fn(req)
+		}
+	}
 	return req, nil
 }
 

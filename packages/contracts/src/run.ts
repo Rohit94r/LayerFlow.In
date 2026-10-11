@@ -77,6 +77,14 @@ export const createRunRequestSchema = z
     content: z.string().min(1).optional(),
     messages: z.array(runMessageSchema).min(1).optional(),
     source: z.enum(["playground", "compare", "gateway"]).default("playground"),
+    /**
+     * Unified job this run serves (Phase 2).
+     *
+     * `lf run --job <id>` and the terminal surface send this so work started
+     * in one place continues in another and costs to one number. Omit it and
+     * the run is attributed to the workspace only.
+     */
+    jobId: idSchema.optional(),
   })
   .refine((d) => d.messages || d.content || d.promptVersionId || d.promptId, {
     message: "one of messages, content, promptVersionId, or promptId is required",

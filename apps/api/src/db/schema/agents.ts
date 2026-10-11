@@ -134,6 +134,18 @@ export const agentRuns = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
+    /**
+     * Unified job this run serves (Phase 2). Set when the run is dispatched.
+     *
+     * A scheduled agent with no human present opens its own job, so every run
+     * is attributable and budgeted even when nobody is watching — which is
+     * precisely the case the kill switch exists for.
+     */
+    jobId: text("job_id"),
+    /** Job participant row, for per-agent cost attribution. */
+    jobAgentId: text("job_agent_id"),
+    /** Chat session this run continues, when it was started from a thread. */
+    sessionId: text("session_id"),
     input: text("input").notNull(),
     output: text("output"),
     status: text("status")
@@ -155,6 +167,8 @@ export const agentRuns = pgTable(
     index("ai_agent_runs_agent_id_idx").on(t.agentId),
     index("ai_agent_runs_workspace_id_idx").on(t.workspaceId),
     index("ai_agent_runs_status_idx").on(t.status),
+    // Phase 2: "show me everything this job did", across all participants.
+    index("ai_agent_runs_job_id_idx").on(t.jobId),
   ],
 );
 

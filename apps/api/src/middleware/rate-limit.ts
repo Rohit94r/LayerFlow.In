@@ -1,4 +1,4 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { getRedisDownMode } from "../config/env";
 import { logger } from "../config/logger";
 import { redis } from "../redis/client";
@@ -17,8 +17,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 export interface RateLimitOptions {
   requestsPerMinute: number;
-  /** Redis key suffix; defaults to apiKeyId or workspaceId from context. */
-  keyFn?: (c: { get: (k: keyof AppEnv["Variables"]) => unknown }) => string;
+  /**
+   * Redis key suffix; defaults to apiKeyId or workspaceId from context.
+   *
+   * Receives the full Hono context so unauthenticated routes (e.g. the
+   * public waitlist) can scope by client IP instead — those have no
+   * apiKeyId or workspaceId to key on.
+   */
+  keyFn?: (c: Context<AppEnv>) => string;
 }
 
 /**

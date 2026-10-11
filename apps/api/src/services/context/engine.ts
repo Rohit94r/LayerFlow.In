@@ -171,7 +171,7 @@ export function createMemoryContextProvider(): ContextProvider {
     priority: 80,
     async fetch(request: ContextRequest): Promise<ContextSource[]> {
       try {
-        const { searchMemories } = await import("../legacy/memory/memory");
+        const { searchMemories } = await import("../memory/memory");
         const { results } = await searchMemories(request.workspaceId, request.query, 10);
         return results.map((hit) => ({
           id: `memory:${hit.memory.id}`,

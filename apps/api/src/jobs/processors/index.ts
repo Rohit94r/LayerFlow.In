@@ -9,6 +9,7 @@ import { processEmbeddings } from "./embed";
 import { processEmbeddingsBackfill } from "./embed-backfill";
 import { processExample } from "./example";
 import { processMemoryExtract } from "./memory-extract";
+import { processOrchestrate } from "./orchestrate";
 import { processRescue } from "./rescue";
 import { processUsageRollup } from "./usage-rollup";
 import { processWeeklyDigest } from "./weekly-digest";
@@ -29,4 +30,5 @@ export const processors: Partial<Record<JobName, JobProcessor>> = {
   "agent-maintenance": processAgentMaintenance,
   "agent-scheduled": processAgentScheduled,
   "embeddings-backfill": processEmbeddingsBackfill,
+  orchestrate: processOrchestrate,
 };

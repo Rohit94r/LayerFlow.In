@@ -1,26 +1,27 @@
 name: CI
 
 # No repository secrets are required. Backend tests run against in-memory
-# Postgres (PGlite) and mocked Redis; the frontend builds against real API
-# service modules (no live backend needed at build time).
+# Postgres; Redis is a service container.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
+# A second push to the same branch cancels the first. On a monorepo the queue
+# behind a busy branch is pure wasted minutes.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  node:
     name: typecheck · verify · test · build
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       REDIS_URL: redis://localhost:6379
+      CI: "true"
     services:
       redis:
         image: redis:7-alpine
@@ -35,52 +36,54 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        # No `version` here on purpose. It is read from the `packageManager`
+        # field in package.json, so the version lives in exactly one place and
+        # CI cannot silently drift from local.
+
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
+          # Caches the pnpm store, not node_modules. Restoring node_modules
+          # would fight pnpm's symlinked layout and produce a tree that looks
+          # installed but is not.
+          cache: "pnpm"
 
+      # --frozen-lockfile is the point of having a lockfile: it fails if
+      # package.json and pnpm-lock.yaml disagree, instead of quietly resolving
+      # something nobody committed.
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Typecheck — contracts
-        run: npm run typecheck --workspace @layerflow/contracts
+      # Lint and typecheck run BEFORE the slow tests. A whitespace error
+      # should not cost four minutes to discover.
+      - name: Lint (eslint)
+        run: pnpm lint
 
-      - name: Typecheck — model-registry
-        run: npm run typecheck --workspace @layerflow/model-registry
-
-      - name: Typecheck — api
-        run: npm run typecheck --workspace @layerflow/api
+      - name: Typecheck
+        run: pnpm typecheck
 
       - name: Verify DB migrations (in-memory Postgres)
-        run: npm run db:verify --workspace @layerflow/api
+        run: pnpm --filter @layerflow/api db:verify
 
       - name: API tests
-        run: npm test --workspace @layerflow/api
+        run: pnpm --filter @layerflow/api test
 
       - name: Web unit tests
-        run: npm run test --workspace @layerflow/web
-
-      - name: Lint (eslint)
-        run: npm run lint
+        run: pnpm --filter @layerflow/web test
 
       - name: Build API bundle (tsup)
-        run: npm run build --workspace @layerflow/api
+        run: pnpm --filter @layerflow/api build
 
       - name: Build frontend (Next.js)
-        run: npm run build --workspace @layerflow/web
-
-      - name: Typecheck — web
-        run: npm run typecheck --workspace @layerflow/web
+        run: pnpm --filter @layerflow/web build
 
   go-cli:
     name: Go CLI build · vet · test
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: terminal
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,17 +91,20 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: terminal/go.mod
-          cache-dependency-path: terminal/go.sum
+          go-version: "1.23"
 
       - name: Build
         run: go build ./...
+        working-directory: terminal
 
       - name: Vet
         run: go vet ./...
+        working-directory: terminal
 
       - name: Test
         run: go test ./...
+        working-directory: terminal
 
-      - name: Test with race detector
+      - name: Test (race)
         run: go test -race ./...
+        working-directory: terminal

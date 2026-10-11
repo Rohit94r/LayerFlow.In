@@ -1,5 +1,11 @@
-import type { Plan, Testimonial, FaqItem, RoadmapPhase, UseCase } from "@/lib/types";
-import { doodleForName } from "@/lib/doodles";
+import type { Plan, PlanId, Testimonial, FaqItem, RoadmapPhase, UseCase } from "@/lib/types";
+import {
+  PLAN_IDS,
+  PLAN_LABELS,
+  PLAN_PRICES,
+  PLAN_DESCRIPTIONS,
+  PLAN_FEATURES,
+} from "@layerflow/contracts";
 
 export const site = {
   name: "LayerFlow",
@@ -10,113 +16,55 @@ export const site = {
 };
 
 // ── Pricing ──────────────────────────────────────────────────
+// Prices, labels and features come from @layerflow/contracts — the same
+// module the API enforces plan gates with. Do not hand-write a price here;
+// that is how the site and the server ended up quoting different numbers.
 
-export const PLANS: Plan[] = [
-  {
-    id: "free",
-    name: "Free",
-    price: "₹0",
-    period: "/month",
-    description: "Cap spend and route through LayerFlow. No card required.",
-    features: [
-      "OpenAI-compatible gateway",
-      "BYOK — your provider keys",
-      "20 gateway messages/day (hard-capped)",
-      "Hard budget caps + 50/80/100% alerts",
-      "Usage history",
-      "Community support",
-    ],
-    cta: "Start free",
-    href: "/sign-in",
-    highlighted: false,
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    price: "$9",
-    period: "/month",
-    description: "For solo devs and freelancers who want real AI spend control without markup.",
-    features: [
-      "Unlimited gateway requests (no daily cap)",
-      "BYOK vault — provider keys + custom base URLs",
-      "Per-project spend with a single header",
-      "Hard budget caps + email alerts at 50/80/100%",
-      "Usage history — model, tokens, project, cost",
-      "Usage history exports (CSV / JSON / PDF)",
-      "lf CLI direct mode + lf config",
-      "Loose-key mode — keys never stored or logged",
-    ],
+const PRICING_META: Record<
+  PlanId,
+  { cta: string; href: string; highlighted: boolean; badge?: string }
+> = {
+  free: { cta: "Start free", href: "/sign-in", highlighted: false },
+  pro: {
     cta: "Go Pro",
     href: "/sign-in",
     highlighted: true,
     badge: "Most popular",
   },
-];
+  team: { cta: "Talk to us", href: "/sign-in", highlighted: false },
+};
 
-// ── Testimonials (mock) ──────────────────────────────────────
+export const PLANS: Plan[] = PLAN_IDS.map((id) => ({
+  id: id as PlanId,
+  name: PLAN_LABELS[id],
+  price: id === "team" ? "Custom" : `$${PLAN_PRICES[id]}`,
+  period: id === "team" ? "" : "/month",
+  description: PLAN_DESCRIPTIONS[id],
+  features: [...PLAN_FEATURES[id]],
+  ...PRICING_META[id],
+}));
 
-export const TESTIMONIALS: Testimonial[] = [
-  {
-    quote:
-      "Claude hit its limit while I was writing a design document. LayerFlow rebuilt everything in seconds.",
-    name: "Alfonso Roa Redondo",
-    role: "Full-stack developer",
-    initials: "AR",
-    color: "#f59e0b",
-    photo: doodleForName("Alfonso Roa Redondo"),
-    highlights: ["rebuilt everything in seconds"],
-  },
-  {
-    quote:
-      "I switched from GPT to Gemini without losing any project context.",
-    name: "Hadil Affes",
-    role: "Frontend engineer",
-    initials: "HA",
-    color: "#44edbc",
-    photo: doodleForName("Hadil Affes"),
-    highlights: ["without losing any project context"],
-  },
-  {
-    quote:
-      "My AI costs dropped because LayerFlow recommended the cheapest model.",
-    name: "Alvin Rindra Fazrie",
-    role: "Indie hacker",
-    initials: "AF",
-    color: "#8b7cf8",
-    photo: doodleForName("Alvin Rindra Fazrie"),
-    highlights: ["recommended the cheapest model"],
-  },
-  {
-    quote:
-      "I stopped storing prompts everywhere — Notion, ChatGPT, random files. Now everything lives in LayerFlow.",
-    name: "Imen Selmi",
-    role: "AI tinkerer",
-    initials: "IS",
-    color: "#f472b6",
-    photo: doodleForName("Imen Selmi"),
-    highlights: ["stopped storing prompts everywhere"],
-  },
-  {
-    quote:
-      "Half my work happens at 1am across three AIs. LayerFlow keeps the thread intact between all of them.",
-    name: "Aman Kumar",
-    role: "Founder",
-    initials: "AK",
-    color: "#38bdf8",
-    photo: doodleForName("Aman Kumar"),
-    highlights: ["keeps the thread intact"],
-  },
-  {
-    quote:
-      "My teammate picked up my entire project from one AI summary — zero re-explaining.",
-    name: "Hamza usman ghani",
-    role: "Freelance developer",
-    initials: "HG",
-    color: "#a3e635",
-    photo: doodleForName("Hamza usman ghani"),
-    highlights: ["zero re-explaining"],
-  },
-];
+// ── Testimonials ─────────────────────────────────────────────
+// NOTE (2026-10-10): the six entries below were FABRICATED — named people
+// with invented quotes. They are deleted, not hidden. Do not re-add them.
+// Real testimonials must come from a real user with permission to be named.
+//
+// export const TESTIMONIALS: Testimonial[] = [];
+//
+// Original fake entries removed: Alfonso Roa Redondo, Hadil Affes, and 4 others.
+//
+// ── Customer logos ───────────────────────────────────────────
+// NOTE (2026-10-10): 15 real company logos (Framer, Budbee, Voi, Instabox,
+// Juni, Alloy, Hairburst, Voyado, Philadelphia, Monta, Veo, Bounce,
+// OnceUpon, Goals, Bydbee) sat in public/landing/images/customers/logos/.
+// They are real companies but were never customers. Assets removed from
+// public/. Do not re-add real brand marks as customer logos.
+//
+// ── END removed block ────────────────────────────────────────
+
+// All six were fabricated. Deleted rather than commented out, so there is
+// zero chance a stray import ships them again. See note above.
+export const TESTIMONIALS: Testimonial[] = [];
 
 // ── FAQ ──────────────────────────────────────────────────────
 

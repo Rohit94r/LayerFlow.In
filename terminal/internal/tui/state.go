@@ -41,6 +41,9 @@ type State struct {
 	Provider      string
 	Authenticated bool
 	ApiKey        string
+	// JobID is the unified job this TUI session is working on (Phase 2).
+	// Empty means the session is not attributed to a job yet.
+	JobID string
 }
 
 // NewState initializes config, storage, cloud client, search, and git state.
@@ -141,6 +144,7 @@ func NewState(version string) (*State, error) {
 		Provider:      provider,
 		Authenticated: authenticated,
 		ApiKey:        key,
+		JobID:         cfg.JobID,
 	}, nil
 }
 

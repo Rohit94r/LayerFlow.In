@@ -1,0 +1,85 @@
+# syntax=docker/dockerfile:1
+#
+# Production image for the LayerFlow web app (apps/web) — Next.js.
+#
+#   docker build -f apps/web/Dockerfile -t layerflow/web:latest .   # from repo root
+#
+# ── WHY standalone ──
+#
+# A normal `next build` leaves a node_modules next to the app and expects it to
+# be installed at runtime. `output: "standalone"` emits a self-contained server
+# with only the files actually imported, which is typically 5-10× smaller and
+# starts faster. The setting is applied via an env var here rather than by
+# editing next.config.mjs, so a plain `pnpm build` on a laptop still produces
+# the usual `.next` for local use.
+
+# ---------- 1. deps ----------
+FROM node:22-slim AS deps
+WORKDIR /app
+
+RUN corepack enable
+
+# Same requirement as the API image: a pnpm install needs BOTH the workspace
+# definition and the lockfile, or `@layerflow/*` resolves from the registry.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json ./apps/web/
+COPY apps/api/package.json ./apps/api/
+COPY packages/contracts/package.json ./packages/contracts/
+COPY packages/model-registry/package.json ./packages/model-registry/
+
+# web depends on @layerflow/api (it mounts the Hono app same-origin), so the
+# whole workspace has to be installed even though only some of it ships.
+RUN pnpm install --frozen-lockfile
+
+# ---------- 2. build ----------
+FROM node:22-slim AS builder
+WORKDIR /app
+
+RUN corepack enable
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages ./packages
+COPY apps/web ./apps/web
+COPY apps/api ./apps/api
+
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_OUTPUT=standalone
+
+RUN pnpm --filter @layerflow/web build
+
+# ---------- 3. runtime ----------
+FROM node:22-slim AS runtime
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+WORKDIR /app
+
+# curl is here for the healthcheck below. The slim image does not ship it, and
+# adding it costs one layer — cheaper than a Node one-liner that reimplements
+# an HTTP client badly.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 1001 nodejs \
+ && useradd --system --uid 1001 --gid nodejs nextjs
+
+# Next writes its cache under .next; both must be owned by the runtime user or
+# the first request after a cold start fails on a permission error.
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
+# Public assets (favicon, og image, install scripts) are not part of
+# `standalone`, and forgetting them produces a site that loads but 404s on
+# every icon and social card.
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
+
+USER nextjs
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT}/" >/dev/null || exit 1
+
+CMD ["node", "apps/web/server.js"]

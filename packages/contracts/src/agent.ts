@@ -117,6 +117,15 @@ export const agentRunSchema = z.object({
   id: idSchema,
   agentId: idSchema,
   workspaceId: idSchema,
+  /**
+   * Unified job this run serves (Phase 2). Present on every run — a
+   * background agent with nobody watching still has to be attributable.
+   */
+  jobId: idSchema.nullish(),
+  /** Job participant row, for per-agent cost attribution. */
+  jobAgentId: idSchema.nullish(),
+  /** Chat session this run continues, when started from a thread. */
+  sessionId: idSchema.nullish(),
   input: z.string(),
   output: z.string().nullish(),
   status: agentRunStatusSchema,
@@ -361,6 +370,14 @@ export type DeleteAgentResponse = z.infer<typeof deleteAgentResponseSchema>;
 /** POST /api/agents/:id/start and POST /api/agents/:id/runs */
 export const createAgentRunRequestSchema = z.object({
   input: z.string().min(1).max(24_000),
+  /**
+   * Run inside an existing job (Phase 2).
+   *
+   * The Agents dashboard sends this so a run started from a chat thread or a
+   * terminal session joins that timeline instead of opening a disconnected
+   * container. Omit it and the run gets its own job.
+   */
+  jobId: z.string().min(1).optional(),
 });
 export type CreateAgentRunRequest = z.infer<typeof createAgentRunRequestSchema>;
 

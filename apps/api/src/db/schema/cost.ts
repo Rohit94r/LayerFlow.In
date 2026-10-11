@@ -71,6 +71,14 @@ export const usageLedger = pgTable(
     runId: text("run_id"),
     apiKeyId: text("api_key_id"),
     projectId: text("project_id"),
+    /**
+     * Unified job this call belongs to (Phase 2). Null for calls made outside
+     * any job — e.g. a bare gateway call from curl.
+     *
+     * Set by the single settle path, so cost lands on a job no matter which
+     * surface spent it: chat, terminal, agents or a direct API call.
+     */
+    jobId: text("job_id"),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     source: text("source").notNull(),
@@ -83,6 +91,8 @@ export const usageLedger = pgTable(
     index("usage_ledger_workspace_created_idx").on(t.workspaceId, t.createdAt),
     // rollupUsageForDay scans the ledger by created-at range only (no workspace filter).
     index("usage_ledger_created_idx").on(t.createdAt),
+    // Phase 2: "what did this job cost, across every surface".
+    index("usage_ledger_job_id_idx").on(t.jobId),
   ],
 );
 

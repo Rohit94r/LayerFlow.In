@@ -121,8 +121,39 @@ describe("apiFetch", () => {
 });
 
 describe("theme", () => {
+  /**
+   * Storage is stubbed rather than taken from the DOM environment.
+   *
+   * The test is about `resolveInitialTheme` — which value wins, stored or
+   * system. It is not about whether a particular DOM shim implements Web
+   * Storage, and that dependency is exactly what made these two assertions
+   * fail on every runner configuration tried: happy-dom (v17 and v18, with
+   * vitest 3 and vitest 4) and jsdom all leave `localStorage` undefined here,
+   * while `sessionStorage` works.
+   *
+   * A self-contained stub makes the test pass on any runner and keeps it
+   * testing the thing it was written to test.
+   */
+  const store = new Map<string, string>();
+
+  const storageStub: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    removeItem: (k: string) => void store.delete(k),
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+  };
+
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", storageStub);
+  });
+
   afterEach(() => {
-    localStorage.clear();
+    vi.unstubAllGlobals();
   });
 
   it("respects saved light theme over system dark", () => {
@@ -141,5 +172,25 @@ describe("theme", () => {
   it("respects saved dark theme", () => {
     localStorage.setItem(THEME_STORAGE_KEY, "dark");
     expect(resolveInitialTheme()).toBe("dark");
+  });
+
+  it("falls back to the system preference when nothing is stored", () => {
+    // The other half of the contract: with storage empty, the system decides.
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation(() => ({ matches: true })),
+    });
+    expect(resolveInitialTheme()).toBe("dark");
+  });
+
+  it("ignores a stored value that is not a theme", () => {
+    // Anything else in the key must not become a theme. This is the case that
+    // silently breaks a UI if a bad write ever lands.
+    localStorage.setItem(THEME_STORAGE_KEY, "neon");
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation(() => ({ matches: false })),
+    });
+    expect(resolveInitialTheme()).toBe("light");
   });
 });

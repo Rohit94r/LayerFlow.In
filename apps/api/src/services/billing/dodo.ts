@@ -7,12 +7,16 @@ import { getEnv } from "../../config/env";
 import { logger } from "../../config/logger";
 import {
   BILLING_PLANS,
-  PLAN_DESCRIPTIONS,
-  PLAN_FEATURES,
   getBillingPlan,
   getPlanProductId,
   type BillingPlanId,
 } from "./plans";
+// Plan copy/features live in contracts so the pricing page renders the exact
+// same list the API enforces. Re-exported here to keep this import site stable.
+import {
+  PLAN_DESCRIPTIONS,
+  PLAN_FEATURES,
+} from "@layerflow/contracts";
 
 /** The unexported types above come straight off the SDK client instance so
  * they can never drift from the installed version. */
@@ -160,7 +164,8 @@ export interface BillingPlanDisplay {
   name: string;
   priceLabel: string;
   description: string;
-  features: string[];
+  /** Widened from string[] — PLAN_FEATURES is a readonly tuple in contracts. */
+  features: readonly string[];
   highlighted: boolean;
   trialPeriodDays?: number;
 }

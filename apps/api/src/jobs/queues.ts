@@ -24,7 +24,10 @@ export type JobName =
   | "agent"
   | "agent-maintenance"
   | "agent-scheduled"
-  | "embeddings-backfill";
+  | "embeddings-backfill"
+  // Multi-agent orchestration. Runs on the worker because a graph can take
+  // minutes; the HTTP route only enqueues.
+  | "orchestrate";
 
 let queue: Queue | undefined;
 

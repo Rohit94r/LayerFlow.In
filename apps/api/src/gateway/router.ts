@@ -7,6 +7,7 @@ import {
 import { MODELS, PROVIDERS, type Provider } from "@layerflow/model-registry";
 import { Hono } from "hono";
 import { z } from "zod";
+import { and, eq } from "drizzle-orm";
 import { getExactCache, hashExactCacheKey, setExactCache } from "../cache/exact";
 import { getEnv } from "../config/env";
 import {
@@ -213,6 +214,29 @@ gatewayRouter.post("/chat/completions", async (c) => {
   // adapter. Budget caps still apply on the cost declared from real usage.
   const direct = Boolean(c.req.header("x-lf-provider-key"));
 
+  /**
+ * Unified job attribution (Phase 2).
+ *
+ * A client sends `x-lf-job` to say which job this call belongs to — that is
+ * how `lf` continues a thread started in the browser and still gets one cost
+ * total rather than two. Deliberately a header rather than a body field: the
+ * gateway body is OpenAI-shaped and we do not want to fork it.
+ *
+ * Verified against the workspace so a client cannot attribute cost to someone
+ * else's job. An unknown or foreign id is ignored rather than rejected — a
+ * stale id from a long-lived `lf` session must not break a working call.
+ */
+  const jobRef = c.req.header("x-lf-job");
+  let jobId: string | null = null;
+  if (jobRef) {
+    const { jobs } = await import("../db/schema/jobs");
+    const found = await db.query.jobs.findFirst({
+      where: and(eq(jobs.id, jobRef), eq(jobs.workspaceId, workspaceId)),
+      columns: { id: true },
+    });
+    jobId = found?.id ?? null;
+  }
+
   const projectRef = c.req.header("x-lf-project");
   const projectId =
     body.project_id ??
@@ -346,15 +370,22 @@ gatewayRouter.post("/chat/completions", async (c) => {
 
   let reservation;
   try {
+    // Rule 2: passing jobId makes this also claim from the job's shared pool,
+    // inside the same reserve. A terminal call attributed to a job counts
+    // against that job's budget, not only the workspace cap.
     reservation = await reserveBudget({
       workspaceId,
       projectId,
       apiKeyId,
       estimateMicro,
+      jobId,
     });
   } catch (err) {
-    const hardBlock = err instanceof AppError && err.code === "budget_exceeded";
-    // A hard budget hit is worth knowing about in analytics.
+    // Both codes are hard blocks, and both are worth recording: the workspace
+    // cap and the job's own pool are different budgets with different owners.
+    const hardBlock =
+      err instanceof AppError &&
+      (err.code === "budget_exceeded" || err.code === "job_budget_exceeded");
     if (hardBlock) {
       trackEvent({
         distinctId: workspaceId,
@@ -451,6 +482,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
                 source: "gateway",
                 inputTokens: result.inputTokens,
                 outputTokens: result.outputTokens,
+                jobId,
               });
             }
             settled = true;
@@ -492,9 +524,12 @@ gatewayRouter.post("/chat/completions", async (c) => {
             });
           } catch (err) {
             if (!settled && reservation) {
-              await releaseBudget({ reservationId: reservation.reservationId }).catch(
-                () => undefined,
-              );
+              await releaseBudget({
+                reservationId: reservation.reservationId,
+                // Return the job's claim too — a failed call must not shrink it.
+                jobId: reservation.jobId ?? null,
+                jobReservedMicro: reservation.jobReservedMicro ?? 0,
+              }).catch(() => undefined);
             }
             const code = err instanceof AppError ? err.code : "provider_error";
             const message = err instanceof Error ? err.message : "stream failed";
@@ -558,7 +593,16 @@ gatewayRouter.post("/chat/completions", async (c) => {
         source: "gateway",
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
+        jobId,
       });
+
+      // Return the unused part of the job claim so `reserved` reflects
+      // in-flight work only.
+      if (jobId && reservation.jobReservedMicro) {
+        const { releaseJobBudget } = await import("../services/jobs/jobs");
+        const unused = Math.max(0, reservation.jobReservedMicro - actualMicro);
+        if (unused > 0) await releaseJobBudget(jobId, unused);
+      }
     }
 
     trackGatewayRequest({
@@ -621,7 +665,11 @@ gatewayRouter.post("/chat/completions", async (c) => {
     return c.json(completion);
   } catch (err) {
     if (reservation) {
-      await releaseBudget({ reservationId: reservation.reservationId });
+      await releaseBudget({
+        reservationId: reservation.reservationId,
+        jobId: reservation.jobId ?? null,
+        jobReservedMicro: reservation.jobReservedMicro ?? 0,
+      });
     }
     const status = err instanceof AppError ? err.status : 502;
     const code = err instanceof AppError ? err.code : "provider_error";
