@@ -55,7 +55,7 @@ ROUTES_PATH = "/config/apps/http/servers/srv0/routes"
 #   API  -> 127.0.0.1:3100  (lf-api)
 #   WEB  -> 127.0.0.1:3000  (lf-web)
 API_UPSTREAM = "localhost:3100"
-WEB_UPSTREAM = "localhost:3000"
+WEB_UPSTREAM = "localhost:3200"
 OUR_HOSTS = ["layerflow.dev", "www.layerflow.dev"]
 
 

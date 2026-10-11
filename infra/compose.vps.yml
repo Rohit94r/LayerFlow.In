@@ -8,7 +8,7 @@
 # │                                                                │
 # │   :80/:443  Caddy  (reverse proxy + automatic TLS)           │
 # │      │                                                         │
-# │      ├── layerflow.dev      → 127.0.0.1:3000   (web, Next)   │
+# │      ├── layerflow.dev      → 127.0.0.1:3200   (web, Next)   │
 # │      └── api.layerflow.dev → 127.0.0.1:3100   (api + worker) │
 # │                                                                │
 # │   Docker (user-level, no sudo required)                       │
@@ -49,7 +49,7 @@ services:
     # that should reach it, so a mistake in the reverse proxy config cannot
     # expose an unconfigured app to the internet.
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3200:3000"
     mem_limit: 768m
     mem_reservation: 384m
     cpus: 1.0

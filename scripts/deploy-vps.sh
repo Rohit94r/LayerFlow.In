@@ -111,7 +111,7 @@ else
 fi
 
 if [ "$ONLY" = "all" ] || [ "$ONLY" = "web" ]; then
-  if ssh "$HOST" "curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/" | grep -qE '2[0-9][0-9]|3[0-9][0-9]'; then
+  if ssh "$HOST" "curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3200/" | grep -qE '2[0-9][0-9]|3[0-9][0-9]'; then
     echo "  ✓ web responding"
   else
     echo "  ✗ web NOT responding — recent logs:"

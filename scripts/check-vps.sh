@@ -27,9 +27,9 @@ if [ "$LOCAL" = "1" ]; then
     | grep -q '"status":"ok"' \
     && ok "api responds on :3100" || bad "api not responding on :3100"
 
-  ssh "$HOST" "curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/" 2>/dev/null \
+  ssh "$HOST" "curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3200/" 2>/dev/null \
     | grep -qE '^[23][0-9][0-9]$' \
-    && ok "web responds on :3000" || bad "web not responding on :3000"
+    && ok "web responds on :3200" || bad "web not responding on :3000"
 
   # ── containers running ──
   for c in lf-api lf-worker lf-web lf-redis; do

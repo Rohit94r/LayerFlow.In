@@ -11,7 +11,7 @@ Everything runs on ONE box: web, API, worker, Redis. Postgres stays on Neon.
 
 | Piece | Where | Runs as |
 |---|---|---|
-| Web | VPS | `lf-web` container → `127.0.0.1:3000` |
+| Web | VPS | `lf-web` container → `127.0.0.1:3200` |
 | API | VPS | `lf-api` container → `127.0.0.1:3100` |
 | Worker | VPS | `lf-worker` container (no port) |
 | Redis | VPS | `lf-redis` container |
