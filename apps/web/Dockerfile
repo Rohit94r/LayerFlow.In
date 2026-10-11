@@ -37,8 +37,19 @@ WORKDIR /app
 
 RUN corepack enable
 
+# EVERY workspace's node_modules, not just web's.
+#
+# pnpm uses an isolated layout: a package's dependencies live in its OWN
+# node_modules, not hoisted to the root. web depends on @layerflow/api, which
+# imports drizzle-orm, pg, @aws-sdk/* and the rest, and it compiles that code
+# into the bundle. Copying only apps/web/node_modules made all 245 of those
+# imports unresolvable at build time.
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
+COPY --from=deps /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=deps /app/packages/contracts/node_modules ./packages/contracts/node_modules
+COPY --from=deps /app/packages/model-registry/node_modules ./packages/model-registry/node_modules
+
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages ./packages
 COPY apps/web ./apps/web
