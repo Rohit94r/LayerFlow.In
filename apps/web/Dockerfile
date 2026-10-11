@@ -65,6 +65,10 @@ FROM node:22-slim AS runtime
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
+# Next's standalone server binds to $HOSTNAME. Docker sets that to the
+# container ID, so without this it listens on a single interface and a
+# loopback healthcheck fails while the container is serving perfectly.
+ENV HOSTNAME=0.0.0.0
 WORKDIR /app
 
 # curl is here for the healthcheck below. The slim image does not ship it, and

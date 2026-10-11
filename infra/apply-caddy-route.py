@@ -51,10 +51,15 @@ import urllib.request
 ADMIN = "http://127.0.0.1:2019"
 ROUTES_PATH = "/config/apps/http/servers/srv0/routes"
 
-# Must match infra/compose.vps.yml:
-#   API  -> 127.0.0.1:3100  (lf-api)
-#   WEB  -> 127.0.0.1:3000  (lf-web)
-API_UPSTREAM = "localhost:3100"
+# Must match infra/compose.vps.yml.
+#
+# WEB is the only upstream for layerflow.dev: Next serves the pages AND the
+# routes it owns (Better Auth at /api/auth/*, admin analytics,
+# /api/lf-health), and proxies the remaining /api/* to the shared Hono app
+# in-process via app/api/[[...route]]. The API is reached through that proxy.
+#
+# api.layerflow.dev is a separate host that points straight at lf-api, and is
+# already configured in Caddy — that is the direct-access escape hatch.
 WEB_UPSTREAM = "localhost:3200"
 OUR_HOSTS = ["layerflow.dev", "www.layerflow.dev"]
 
@@ -77,39 +82,28 @@ def hosts_in(routes):
 
 def our_route():
     """
-    The frontend route.
+    Everything goes to the web container. ONE upstream, no path split.
 
-    /api/* and /v1/* go to the API so the browser only ever talks to one
-    origin — cookies stay first-party and SameSite stops being a question.
+    Next owns part of /api/* — Better Auth at /api/auth/*, the admin
+    analytics route, and /api/lf-health, which the sign-in page polls and
+    renders as "Backend health check failed" when it 404s. Next forwards
+    everything else to the shared Hono app in-process via its
+    app/api/[[...route]] catch-all.
 
-    flush_interval -1 on the API hop matters: without it Caddy buffers the
-    whole response and token-by-token streaming arrives as one lump at the
-    end, which looks exactly like a broken backend.
+    Splitting /api/* out to the API container looks tidier and breaks exactly
+    those three routes, because they are served by Next and not by Hono. The
+    browser only ever talks to one origin either way.
+
+    flush_interval -1 matters: without it Caddy buffers whole responses and
+    token-by-token streaming arrives as one lump at the end, which looks
+    exactly like a broken backend.
     """
     return {
         "handle": [
             {
-                "handler": "subroute",
-                "routes": [
-                    {
-                        "match": [{"path": ["/api/*", "/v1/*"]}],
-                        "handle": [
-                            {
-                                "handler": "reverse_proxy",
-                                "upstreams": [{"dial": API_UPSTREAM}],
-                                "flush_interval": -1,
-                            }
-                        ],
-                    },
-                    {
-                        "handle": [
-                            {
-                                "handler": "reverse_proxy",
-                                "upstreams": [{"dial": WEB_UPSTREAM}],
-                            }
-                        ]
-                    },
-                ],
+                "handler": "reverse_proxy",
+                "upstreams": [{"dial": WEB_UPSTREAM}],
+                "flush_interval": -1,
             }
         ],
         "match": [{"host": OUR_HOSTS}],

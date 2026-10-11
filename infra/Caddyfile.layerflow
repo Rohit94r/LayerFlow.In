@@ -25,20 +25,18 @@ layerflow.dev {
 	# The web app serves everything; /api/* is proxied so the browser only ever
 	# talks to one origin. Cookies stay first-party and SameSite stops being a
 	# cross-site question.
+	# Everything goes to Next. Next owns Better Auth (/api/auth/*), the admin
+	# analytics route and /api/lf-health, and proxies the rest of /api/* to the
+	# shared Hono app in-process. Sending /api/* straight to the API container
+	# 404s those three, and the sign-in page then tells users the backend is
+	# down.
+	#
+	# flush_interval -1: without it Caddy buffers the whole response and
+	# token-by-token streaming arrives as one lump at the end, which looks
+	# exactly like a broken backend.
 	handle {
-		@api path /api/* /v1/*
-		handle @api {
-			reverse_proxy 127.0.0.1:3100 {
-				# The API streams chat responses. Without flushing every
-				# chunk, Caddy buffers the whole response and token-by-token
-				# streaming arrives as one lump at the end — which looks
-				# exactly like a broken backend.
-				flush_interval -1
-			}
-		}
-
-		handle {
-			reverse_proxy 127.0.0.1:3200
+		reverse_proxy 127.0.0.1:3200 {
+			flush_interval -1
 		}
 	}
 

@@ -51,6 +51,11 @@ services:
     # healthy, and Caddy gets connection-refused on the port it is proxying.
     environment:
       PORT: "3000"
+      # Next's standalone server binds to $HOSTNAME, and Docker sets that to
+      # the container ID. It then listens only on that one interface, so a
+      # loopback healthcheck gets connection-refused and the container reports
+      # unhealthy while serving traffic perfectly well.
+      HOSTNAME: "0.0.0.0"
     # The Next standalone server. Bound to loopback: Caddy is the only thing
     # that should reach it, so a mistake in the reverse proxy config cannot
     # expose an unconfigured app to the internet.
