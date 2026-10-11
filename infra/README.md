@@ -22,35 +22,71 @@ Everything runs on ONE box: web, API, worker, Redis. Postgres stays on Neon.
 
 ## One-time setup
 
-### 1. Point DNS at the box
-
-```
-layerflow.dev      A   <VPS_IP>
-api.layerflow.dev  A   <VPS_IP>
-```
-
-Both must resolve before Caddy can issue a certificate.
-
-### 2. Merge the Caddy config
-
-`/etc/caddy/Caddyfile` is root-owned and the `rohit` user has **no sudo**.
-Someone with root runs:
+### 1. Confirm you can reach the box
 
 ```bash
-# back up first — this file also serves other apps on the box
+ssh lf-vps 'docker ps --filter name=lf- --format "{{.Names}} {{.Status}}"'
+```
+
+### 2. Route the frontend
+
+**No root required, and nobody else has to be involved.**
+
+Caddy is already on this box — it is serving nine other people's sites plus
+`api.layerflow.dev`. We are not installing anything and taking nothing away.
+
+Caddy exposes an admin API on `127.0.0.1:2019`, reachable by any local user.
+Applying a route there reconfigures the running server immediately:
+
+```bash
+python3 infra/apply-caddy-route.py     # idempotent; safe to re-run
+```
+
+That appends one route: `layerflow.dev` → `:3000`, with `/api/*` and `/v1/*`
+forwarded to the API on `:3100` so the browser only talks to one origin.
+
+**The one caveat:** the admin API changes runtime state only. A Caddy restart
+rebuilds from `/etc/caddy/Caddyfile`, which `rohit` cannot write, and the route
+is lost. Two ways to close that:
+
+**A. A cron entry — works today, no root**
+
+```bash
+bash infra/install-caddy-cron.sh          # re-applies within 5 min of a restart
+bash infra/install-caddy-cron.sh --remove # undo, once you use option B
+```
+
+**B. Make it permanent — one time, needs root**
+
+Worth doing on a server you own. Delete the cron afterwards.
+
+```bash
 sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak
-
 sudo cat infra/Caddyfile.layerflow >> /etc/caddy/Caddyfile
-
-# validate BEFORE reloading. A bad config stops Caddy entirely.
 sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo systemctl reload caddy
 ```
 
 > ⚠️ **This box is shared.** The Caddyfile also serves other people's apps.
-> *Append* only — never overwrite it. Validate before reloading.
+> *Append* only — never overwrite. Validate before reloading: a bad config
+> stops Caddy entirely.
 
-### 3. Put the environment on the box
+### 3. Point DNS at the box
+
+**This is the only thing left, and it is yours to do** — at your domain
+registrar, no server access needed.
+
+```
+layerflow.dev      A   72.60.99.68     ← currently 216.198.79.1 (Vercel)
+www.layerflow.dev  A   72.60.99.68     ← currently Vercel
+api.layerflow.dev  A   72.60.99.68     ← already correct
+```
+
+Until the apex points here, the route sits idle and `layerflow.dev` keeps
+serving the Vercel deployment. TLS cannot complete either: Caddy cannot obtain
+a certificate for a domain that does not resolve to it.
+
+### 4. Put the environment on the box
 
 ```bash
 cd ~/apps/layerflow
