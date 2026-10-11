@@ -3,7 +3,7 @@
 # extra secrets required, so it works from GitHub's hosted runners.
 #
 #   ghcr.io/rohit94r/layerflow-api   ← API + BullMQ worker (apps/api/Dockerfile,
-#                                     the same image fly.toml deploys to Fly)
+#                                     the same image the VPS deploys)
 #   ghcr.io/rohit94r/layerflow-lf    ← terminal CLI (multi-stage Go build)
 #
 # Triggers: every push to main publishes `latest`; version tags (v*) also
