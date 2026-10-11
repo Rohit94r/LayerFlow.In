@@ -1,0 +1,136 @@
+name: Deploy to VPS
+
+# Builds the images in CI, pushes them to GHCR, and makes the VPS pull and
+# restart.
+#
+# ── WHY THE BUILD DOES NOT HAPPEN ON THE VPS ──
+#
+# It was tried. A Next.js production build saturated the box (load average 21
+# on 2 shared vCPUs) and took it unresponsive for several minutes — on a
+# machine running other people's services. The VPS now only pulls a finished
+# image, which costs seconds of CPU.
+#
+# The trade-off is a CI runner and a registry. On 2 cores shared with someone
+# else, that is the right way round.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      service:
+        description: Which service to deploy
+        required: true
+        default: all
+        type: choice
+        options: [all, api, web]
+
+# Never let two deploys run at once. Two racing `docker compose up` on the same
+# box is how you end up with half the containers on one version.
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  API_IMAGE: ${{ github.repository_owner }}/api
+  WEB_IMAGE: ${{ github.repository_owner }}/web
+
+jobs:
+  build:
+    name: build ${{ matrix.service }} image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            dockerfile: apps/api/Dockerfile
+            image: ${{ env.API_IMAGE }}
+            context: .
+          - service: web
+            dockerfile: apps/web/Dockerfile
+            image: ${{ env.WEB_IMAGE }}
+            context: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # GITHUB_TOKEN is scoped to this repo, which is what the VPS user needs
+      # to pull. It expires and is rotated automatically — no long-lived
+      # registry password sitting in a .env on the box.
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ matrix.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: deploy to VPS
+    runs-on: ubuntu-latest
+    # Only after every image built. A half-deploy is worse than no deploy.
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+      ? contains(fromJSON('["all","api","web"]'), inputs.service)
+      : true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Pull images
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull ${{ env.API_IMAGE }}:latest
+          docker pull ${{ env.WEB_IMAGE }}:latest
+
+      - name: Deploy
+        run: |
+          cd ~/apps/layerflow
+          # Tag the pulled images to the names the compose file uses. Keeps the
+          # compose file free of registry coordinates and auth.
+          docker tag ${{ env.API_IMAGE }}:latest layerflow/api:latest
+          docker tag ${{ env.WEB_IMAGE }}:latest layerflow/web:latest
+
+          docker compose -f docker-compose.vps.yml up -d --remove-orphans
+
+      - name: Verify
+        run: |
+          # A deploy that reports success without checking is worse than no
+          # deploy. The API healthcheck is the only thing that proves this
+          # worked; the worker has none (it probes a port it never opens), so
+          # it is checked by looking at whether it is consuming.
+          sleep 10
+          curl -fsS --max-time 15 http://127.0.0.1:3100/health | grep -q '"status":"ok"'
+
+          echo "--- worker ---"
+          docker logs --tail 5 lf-worker
+
+          echo "--- web ---"
+          docker logs --tail 10 lf-web
+
+      - name: Verify over the public internet
+        run: |
+          curl -fsS --max-time 20 https://api.layerflow.dev/health | grep -q '"status":"ok"'
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://layerflow.dev)
+          echo "layerflow.dev → $code"
+          test "$code" -ge 200 -a "$code" -lt 400

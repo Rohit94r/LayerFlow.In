@@ -80,14 +80,44 @@ uses, or sessions break between the two containers:
 
 ## Deploying
 
-Push to `main`. GitHub Actions builds, pushes images over SSH, and restarts
-the containers. See `.github/workflows/deploy-vps.yml`.
+Push to `main`. GitHub Actions builds both images, pushes them to GHCR, and
+makes the box pull and restart. See `.github/workflows/deploy-vps.yml`.
+
+**The image is always built in CI, never on the VPS.** This is not a
+preference — it was tried and it took the box down: a Next.js production build
+saturates the CPUs (load average hit 21 on 2 vCPUs) and left the machine
+unresponsive for minutes. That matters more than usual here, because the box
+also runs other people's services. The VPS now only pulls a finished image,
+which costs seconds.
 
 To deploy by hand:
 
 ```bash
 pnpm deploy:vps
 ```
+
+### One-time GitHub setup
+
+Three repository secrets are required (`Settings → Secrets and variables →
+Actions`):
+
+| Secret | Value |
+|---|---|
+| `VPS_HOST` | `72.60.99.68` |
+| `VPS_USER` | `rohit` |
+| `VPS_SSH_KEY` | the PRIVATE key of the deploy key |
+
+Generate a **deploy key**, not your personal key:
+
+```bash
+ssh-keygen -t ed25519 -C "github-deploy-vps" -f ~/.ssh/lf_deploy -N ""
+cat ~/.ssh/lf_deploy.pub    # → add to the VPS authorized_keys
+cat ~/.ssh/lf_deploy       # → paste the PRIVATE key into VPS_SSH_KEY
+ssh-copy-id -i ~/.ssh/lf_deploy.pub lf-vps
+```
+
+GHCR needs no extra setup — `GITHUB_TOKEN` is scoped to this repo and the VPS
+user already belongs to it.
 
 ---
 
