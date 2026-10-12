@@ -19,6 +19,9 @@ hard cap per project, and get an audit trail you can check.
 
 **Looking for something specific?**
 
+**Learning the tools?** [`docs/learning/github-learn.md`](./docs/learning/github-learn.md)
+covers `gh`, `git`, and the handful of tools actually worth installing.
+
 | I want to… | Go to |
 |---|---|
 | Change an API route | `apps/api/src/routes/` |

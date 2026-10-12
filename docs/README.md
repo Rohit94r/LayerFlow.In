@@ -9,11 +9,16 @@ docs. Historical planning notes and one-off audit snapshots live in
 1. **[../README.md](../README.md)** — what LayerFlow is, repo map, getting started.
 2. **[../ARCHITECTURE.md](../ARCHITECTURE.md)** — the full "where is what" code map. Start here when you don't know where something lives.
 3. **[PRODUCT-STATUS.md](PRODUCT-STATUS.md)** — honest snapshot: every feature, what works, what's left, scores. Read this before touching anything.
-4. **[DEPLOYMENT.md](DEPLOYMENT.md)** — Fly.io + Docker, zero to production.
+4. **[learning/github-learn.md](learning/github-learn.md)** — `gh`, `git`, and the tools worth installing.
+
+> **Deployment moved.** This project runs on a single VPS (Caddy + Docker),
+> not Fly.io. Use [`../infra/README.md`](../infra/README.md). `DEPLOYMENT.md`
+> below is the old Fly-era reference.
 
 ## Sub-folders
 
-- `ops/` — ops runbooks (deployment commands now live in `DEPLOYMENT.md`).
+- `learning/` — reference notes: tooling, commands, conventions.
+  Start with [`learning/github-learn.md`](learning/github-learn.md).
 
 ## Reference
 
