@@ -13,14 +13,19 @@ in nine files that disagreed with each other. `git log` has them all.
 4. **[../infra/README.md](../infra/README.md)** — what runs where, and how to
    deploy it.
 
+To learn the codebase rather than look things up, read
+**[learning/stack.md](learning/stack.md)** — the whole stack in four chapters,
+frontend through deployment.
+
 ## Engineering
 
 | Doc | When to read |
 |---|---|
 | [STATUS.md](STATUS.md) | What exists and what state it is in |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | The stack reference, then how to deploy and debug it |
 | [API.md](API.md) | Adding or changing an API route or SSE event |
 | [SECURITY.md](SECURITY.md) | Touching auth, keys, encryption, webhooks |
-| [BUG_LOG.md](BUG_LOG.md) | A bug you have seen before and its resolution |
+| [learning/stack.md](learning/stack.md) | **Learning the codebase.** Frontend, backend, database, deployment |
 | [learning/github-learn.md](learning/github-learn.md) | `gh`, `git`, and the tools worth installing |
 
 ## Product and strategy
@@ -38,13 +43,10 @@ you want to know *why*, not *how*.
 
 ## Superseded — do not follow
 
-Both describe a Fly.io + Vercel + Upstash setup that no longer exists. Kept
-only because deleting them loses the reasoning behind current decisions.
-
-- `DEPLOYMENT.md` — Fly-era deploy reference.
-- `PRODUCTION-GO.md` — the Fly-era go-live runbook.
-
-The real runbook is [`../infra/README.md`](../infra/README.md).
+`PRODUCTION-GO.md` describes a Fly.io + Vercel + Upstash setup that no longer
+exists. It is kept only because deleting it loses the go-live reasoning. The
+current runbook is [`../infra/README.md`](../infra/README.md); the current
+deployment reference is [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Deeper detail, per package
 

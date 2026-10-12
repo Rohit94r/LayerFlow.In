@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Deploy LayerFlow to the VPS.
 #
-# This is the MANUAL path. CI (.github/workflows/deploy-vps.yml) does the same
-# thing automatically on push — keep the two in step, or CI will happily
-# overwrite a hotfix with whatever is on main.
+# This is the MANUAL path, and currently the only one. docker.yml builds the
+# images and pushes them to GHCR on every push to main, but nothing deploys
+# them automatically — you run this after CI goes green.
 #
-#   ./scripts/deploy-vps.sh              # build + push + restart
+# This script builds locally and ships over SSH rather than pulling from GHCR.
+# Both produce the same result; this one does not need registry credentials.
+# If you deploy often enough to want a registry-backed deploy instead, see
+# infra/README.md.
+#
+#   ./scripts/deploy-vps.sh              # build + ship + restart
 #   ./scripts/deploy-vps.sh --migrate    # run migrations first
 #   ./scripts/deploy-vps.sh --web-only   # restart just the frontend
 #
@@ -59,12 +64,9 @@ if [ "$ONLY" = "all" ] || [ "$ONLY" = "web" ]; then
 fi
 
 # ── ship ────────────────────────────────────────────────────────────
-# The images are saved and streamed rather than pushed to a registry. One box
-# does not need a registry, and this removes a whole class of "works locally,
-# 404 from the registry" failure.
-#
-# NOTE: this step is slow. If deploys become frequent, set up GHCR and push
-# instead — see infra/README.md.
+# The images are saved and streamed rather than pulled from GHCR, so this path
+# needs no registry credentials. docker.yml already publishes both images, so
+# if you would rather pull than stream, that is a small change.
 
 if [ "$ONLY" = "all" ] || [ "$ONLY" = "api" ]; then
   log "Shipping API image"

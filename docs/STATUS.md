@@ -176,8 +176,9 @@ does not work in this repo; use `pnpm --filter`.
 | How is this laid out? | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | How do I deploy? | [`infra/README.md`](../infra/README.md) |
 | What are the endpoints? | [`API.md`](API.md) |
-| What did we find and fix? | [`SECURITY.md`](SECURITY.md), [`BUG_LOG.md`](BUG_LOG.md) |
+| What did we find and fix? | [`SECURITY.md`](SECURITY.md) |
 | What tooling should I learn? | [`learning/github-learn.md`](learning/github-learn.md) |
+| I want to learn the codebase | [`learning/stack.md`](learning/stack.md) — 4 chapters, frontend → deployment |
 | Repo map and commands | [`../README.md`](../README.md) |
 
 Per-phase history is in `git log`. It was deleted from `docs/` on purpose:

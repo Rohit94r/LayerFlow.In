@@ -93,6 +93,10 @@ batch-14.log
 .mv1.log
 mv1.log
 
+# Python bytecode (infra/apply-caddy-route.py)
+__pycache__/
+*.pyc
+
 # macOS
 .DS_Store
 

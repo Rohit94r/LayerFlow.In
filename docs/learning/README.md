@@ -7,6 +7,7 @@ enough to finish.
 
 | Document | What it covers |
 |---|---|
+| [`stack.md`](./stack.md) | **Start here.** The whole stack in 4 chapters — frontend, backend, database, deployment. Teaches the codebase you built. |
 | [`github-learn.md`](./github-learn.md) | `gh`, `git`, and the tools worth installing |
 
 ## Conventions in this folder

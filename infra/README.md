@@ -90,9 +90,13 @@ a certificate for a domain that does not resolve to it.
 
 ```bash
 cd ~/apps/layerflow
-cp .env.example .env      # then fill it in
+cp apps/api/.env.example .env      # then fill it in
 chmod 600 .env
 ```
+
+The templates live per-app (`apps/api/.env.example`, `apps/web/.env.example`);
+compose reads the single root `.env` through `env_file` and shares it with both
+the web and api containers.
 
 Required, and the two marked ⚠️ must be **identical** to whatever the web app
 uses, or sessions break between the two containers:
@@ -116,8 +120,9 @@ uses, or sessions break between the two containers:
 
 ## Deploying
 
-Push to `main`. GitHub Actions builds both images, pushes them to GHCR, and
-makes the box pull and restart. See `.github/workflows/deploy-vps.yml`.
+Push to `main` and GitHub Actions builds the images and pushes them to GHCR.
+**It does not deploy** — there is no auto-deploy workflow. Run `pnpm deploy:vps`
+by hand once the build is green.
 
 **The image is always built in CI, never on the VPS.** This is not a
 preference — it was tried and it took the box down: a Next.js production build
@@ -177,7 +182,7 @@ separately:
 
 ```bash
 docker logs --tail 50 lf-worker
-docker exec lf-redis redis-cli LLEN bullmq:orchestrate:wait
+docker exec lf-redis redis-cli LLEN bull:layerflow:wait
 ```
 
 ---
@@ -207,8 +212,10 @@ check `docker stats` before anything else.
 silently evicting a job queue is worse than failing a write. A full Redis will
 error loudly instead.
 
-**Port 3100 is taken.** The API has been on 3100 for weeks; 3000 is the web app.
-Do not "tidy" these numbers without checking what is listening.
+**Ports 3200 and 3100 are LayerFlow's; 3000 belongs to someone else.** The web
+is published on `127.0.0.1:3200` and the API on `127.0.0.1:3100`. Host port 3000
+is another person's app on this box. Do not "tidy" these numbers without
+checking what is listening.
 
 **Shared box.** Other people's services run here. Never `docker system prune -a`,
 never touch a container without a `lf-` prefix.

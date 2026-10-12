@@ -1,301 +1,622 @@
+# Deployment — LayerFlow
 
-<!--
-SUPERSEDED. This file documents the old Fly.io + Vercel + Upstash setup.
-LayerFlow now runs on a single VPS. The current runbook is infra/README.md.
-Kept only for the reasoning behind current decisions. Do not follow it.
--->
-# LayerFlow — Zero-to-Production Deployment (Fly.io + Docker)
+How this project is built, and how it reaches production. Replaces the old
+Fly.io + Vercel + Upstash era; LayerFlow runs on one VPS and has since.
 
-**Goal:** API + BullMQ worker running on **Fly.io** (built from the Docker
-image), web + auth same-origin on **Vercel**, DB on Neon, Redis on Upstash.
-
-> **Run it live:** the ordered, copy-paste runbook (auth → preflight → deploy →
-> DNS → Vercel → prove it → uptime monitors) is **`docs/PRODUCTION-GO.md`**.
-> This file is the reference; that file is the checklist.
-
-**Deployment model (one image, two processes):**
-
-| Part | Where | Notes |
-|---|---|---|
-| Web app | Vercel → `layerflow.dev` | Next.js; mounts the shared Hono app same-origin (`/api/*`, `/v1/*`) |
-| API | Fly app `layerflow-api` → process `app` | Hono on `:8787` |
-| Worker | Fly app `layerflow-api` → process `worker` | BullMQ on `:9091` (health) |
-| Postgres | Neon (us-east-1) | `DATABASE_URL` + pgvector |
-| Redis | Upstash | `REDIS_URL` — job queue, exact cache, budgets |
-
-`fly.toml` (repo root) defines both process groups from one image built by
-`apps/api/Dockerfile` (repo root = build context). Deploys are fully scripted:
+**The short version**
 
 ```bash
-npm run deploy:api        # sets secrets, builds Docker image, deploys, scales app=1 worker=1
-npm run check:prod        # verifies frontend, DNS, API + worker health
+pnpm install
+pnpm typecheck && pnpm lint && pnpm test:api && pnpm test
+pnpm deploy:vps --migrate        # or: --migrate on the box first, then deploy
+pnpm check:vps
+cd apps/api && npx tsx scripts/smoke-product.ts
 ```
 
-Local dev uses `docker-compose.yml` (Postgres + Redis only).
+The operational runbook — box access, DNS, secrets — is
+[`infra/README.md`](../infra/README.md). This document is the *what and why*:
+what stack this is, how the pieces fit, and how a change reaches the server.
 
 ---
 
-## 0. Prerequisites
+# Part 1 — The stack
 
-| Thing | Where | Notes |
-|---|---|---|
-| Repo | `github.com/Rohit94r/LayerFlow.In` | |
-| `flyctl` | https://fly.io/docs/hands-on/install-flyctl/ | `flyctl auth login` once |
-| Docker | Docker Desktop / docker CLI | needed for the image build |
-| Neon PostgreSQL (+pgvector) | console.neon.tech | `DATABASE_URL` — add `?sslmode=require` |
-| Upstash Redis | console.upstash.com | `REDIS_URL` — `rediss://…` (TLS) |
-| Secrets file | local gitignored `.vercel.env` | source of truth for env vars; `fly.env` is the byte-identical Fly copy |
+Everything LayerFlow is, and why it is that.
 
-**Golden rule:** `BETTER_AUTH_SECRET` and `PROVIDER_KEYS_KEK` must be
-**identical** on Vercel and Fly — sessions and BYOK keys decrypt only with the
-same values. And `BETTER_AUTH_URL` must always **equal** `WEB_URL`
-(`https://layerflow.dev`) — never `api.layerflow.dev`.
+## 1.1 Languages
 
----
-
-## 1. Deploy the API + Worker (Fly)
-
-```bash
-npm run deploy:api
-```
-
-The script (`scripts/deploy-api-prod.sh`):
-1. Creates the `layerflow-api` app if needed.
-2. Sets **required** secrets → fails fast if missing: `DATABASE_URL`,
-   `REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`,
-   `GOOGLE_CLIENT_SECRET`, `PROVIDER_KEYS_KEK`, `WEB_URL`, `API_URL`,
-   `CORS_ORIGINS`.
-3. Sets **optional** secrets when present: `GROQ_*`, `GEMINI_*`,
-   `DEEPSEEK_*`, `KIMI_*`, `XAI_*`, `ELEVENLABS_*`, `RESEND_API_KEY`,
-   `FROM_EMAIL`, `SENTRY_DSN`, `COOKIE_DOMAIN`, `ADMIN_EMAILS`,
-   `DODO_PAYMENTS_*`, `DODO_PRODUCT_*`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`,
-   `R2_*`.
-4. Runs `flyctl deploy` → builds `apps/api/Dockerfile`, runs the DB migration
-   as the release command, then starts the machines.
-5. Scales **both process groups**: `fly scale count app=1 worker=1`.
-
-First deploy takes ~5–10 min (Docker build + install). Verify:
-
-```bash
-curl -s https://layerflow-api.fly.dev/health            # {"status":"ok",...}
-curl -s https://layerflow-api.fly.dev:9091/health       # worker alive
-# worker log should include: "worker health endpoint started" and
-# smoothWorker startup with registered repeatable jobs.
-```
-
-## 2. Connect `api.layerflow.dev`
-
-1. At your registrar: add **CNAME** `api` → `layerflow-api.fly.dev`.
-2. Then:
-   ```bash
-   flyctl certs add api.layerflow.dev --app layerflow-api
-   flyctl certs show api.layerflow.dev --app layerflow-api   # to confirm
-   ```
-3. Verify: `curl https://api.layerflow.dev/health` → `{"status":"ok"}`
-
-`api.layerflow.dev` is the API/worker host only — it is **never** used for the
-browser auth session (see below).
-
-## 3. Web + auth run same-origin on `layerflow.dev`
-
-Better Auth + the Hono API are mounted on the Next.js host
-(`layerflow.dev/api/auth/*`), so the web project must **not** point at
-`api.layerflow.dev`:
-
-1. Vercel → LayerFlow project → Settings → Environment Variables (Production):
-   - `BETTER_AUTH_URL=https://layerflow.dev` — **never** `api.layerflow.dev`
-   - `WEB_URL=https://layerflow.dev`, `API_URL=https://layerflow.dev`
-   - `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_SECRET`, `PROVIDER_KEYS_KEK` —
-     **identical** to Fly
-   - `NEXT_PUBLIC_API_URL=https://layerflow.dev` (browser always uses current origin)
-2. **Redeploy Vercel** (env changes apply only to new deployments).
-3. Google Cloud Console → OAuth credentials
-   (`928766099149-…apps.googleusercontent.com`) → Authorized redirect URIs:
-   ```
-   https://layerflow.dev/api/auth/callback/google
-   ```
-   (exact — no trailing slash, no `api.` prefix). `api.layerflow.dev` must not
-   be registered; it is never used for the browser OAuth flow.
-4. Verify: `curl https://layerflow.dev/api/auth-config` → JSON must show
-   `"authBaseUrl":"https://layerflow.dev"` and
-   `"googleRedirectUri":"https://layerflow.dev/api/auth/callback/google"`.
-
-## 4. Provider keys (the "free first month")
-
-Ship `GROQ_*` + `GEMINI_*` platform keys and a brand-new user can
-`lf login` (paste a platform key, or `lf login --browser`) and chat
-immediately — managed use is metered and plan-capped:
-
-- **Free plan** → `groq` + `google` managed only. BYOK always allowed.
-- **Starter $5** → adds `deepseek`, `kimi`, `xai` managed.
-- **Pro $14** → adds `openai`, `anthropic`, `openrouter` managed.
-
-Add DeepSeek/Kimi/xAI keys to your secrets file and re-run
-`npm run deploy:api` to push them (they are already in the optional list).
-While billing (Dodo) is unconfigured the system runs in **beta mode** = all
-platform keys allowed.
-
-## 5. Post-deploy verification (run ALL — the proof it's real)
-
-```bash
-npm run check:prod          # site, DNS, API health, worker health, lf-health
-```
-
-Then, manually, the five "worker unblocked" features:
-1. Sign in at `layerflow.dev` → **Rescue** → paste a dead chat → report
-   completes (not stuck on "queued").
-2. **Compare** → run a prompt across models → results + ranking appear.
-3. **Agents** → run a template agent → steps + progress update live.
-4. Set a $1 budget → burn past it → next request is **blocked**.
-5. `lf sync` from the terminal → operations appear in the dashboard → devices
-   list shows your CLI.
-
-Gateway + terminal:
-```bash
-curl https://api.layerflow.dev/v1/models -H "Authorization: Bearer lf_live_..."
-lf login            # paste platform key (or lf login --browser for device flow)
-lf chat "hello"     # streams via the gateway
-lf cost             # workspace budget cap + progress bar + plan status
-```
-
-## 6. Launch billing (Dodo Payments)
-
-1. https://app.dodopayments.com → create products:
-   - "LayerFlow Starter" — $5/mo recurring → copy product ID
-   - "LayerFlow Pro" — $14/mo recurring → copy product ID
-2. Add to `.vercel.env` + re-run `npm run deploy:api`: `DODO_PRODUCT_STARTER`,
-   `DODO_PRODUCT_PRO`, `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_WEBHOOK_KEY`,
-   `DODO_PAYMENTS_ENVIRONMENT=live_mode` (Vercel env too).
-3. Dodo dashboard → Webhooks → add `https://api.layerflow.dev/api/billing/webhook`.
-4. Test-purchase in Dodo **test mode** → webhook fires →
-   `GET /api/billing/status` shows `starter`.
-5. Flip to live + real card.
-
-Once billing is configured, beta mode ends and plan-limit enforcement is live.
-
-## 7. Release the terminal (optional)
-
-Device-flow login + brand cleanup need a new public binary:
-```bash
-cd terminal
-git tag v0.2.21 && git push origin v0.2.21
-# .github/workflows/release.yml → goreleaser publishes binaries + Homebrew formula
-```
-Users update with `lf upgrade`. Source stays private.
-
----
-
-## Environment variable matrix
-
-`S` = secret, never browser. Source of truth: your local `.vercel.env` =
-`fly.env` (byte-identical + `fly secrets import < fly.env` works too).
-
-| Variable | Vercel (web) | Fly (API/worker) | Notes |
+| Language | Version | Where | Why this one |
 |---|---|---|---|
-| `NEXT_PUBLIC_API_URL` | `https://layerflow.dev` | — | browser always uses same origin |
-| `DATABASE_URL` | ✅ | ✅ | Neon, `?sslmode=require` |
-| `REDIS_URL` | ✅ | ✅ | Upstash `rediss://` |
-| `BETTER_AUTH_SECRET` | ✅ | ✅ | **identical everywhere** |
-| `BETTER_AUTH_URL` | ✅ `https://layerflow.dev` | ✅ | **== WEB_URL**; never `api.` |
-| `WEB_URL` | ✅ `https://layerflow.dev` | ✅ | |
-| `API_URL` | ✅ `https://layerflow.dev` | ✅ | CLI/links; not for OAuth |
-| `CORS_ORIGINS` | ✅ | ✅ | `https://layerflow.dev` only |
-| `PROVIDER_KEYS_KEK` | ✅ | ✅ | **identical** — BYOK decryption |
-| `GOOGLE_CLIENT_ID/SECRET` | ✅ | ✅ | redirect `https://layerflow.dev/api/auth/callback/google` |
-| `GROQ_*` / `GEMINI_*` | ✅ | ✅ | free-tier platform providers |
-| `DEEPSEEK_*` / `KIMI_*` / `XAI_*` | optional | optional | add when ready |
-| `RESEND_API_KEY` / `FROM_EMAIL` | ✅ | ✅ | alerts + digests |
-| `DODO_PAYMENTS_*` / `DODO_PRODUCT_*` | ✅ | ✅ | when launching billing |
-| `SENTRY_DSN` | ✅ | ✅ | |
-| `COOKIE_DOMAIN` | ✅ `.layerflow.dev` | ✅ | |
-| `ADMIN_EMAILS` | ✅ | ✅ | admin gating |
-| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | — | ✅ | AutoSubmit email |
-| `R2_*` | — | ✅ | file storage |
+| **TypeScript** | 5.7+ | `apps/`, `packages/` | One type system across the browser and the server. A Zod schema in `packages/contracts` is the same type on both sides of the wire — impossible to drift. |
+| **Go** | 1.25 | `terminal/` | The `lf` CLI. Ships as a single static binary users install with one command. Startup time and binary size are the product; Go gets both for free and Node gets neither. |
+| **SQL** | Postgres 15+ | `apps/api/drizzle/*.sql` | The schema is readable SQL, not an ORM's invention. When you need a window function you write it. |
+| **Bash / Python** | — | `scripts/`, `infra/` | Deploy and Caddy-routing glue. Short, single-purpose, run by a human under pressure. |
 
-Only `NEXT_PUBLIC_*` ever reaches the browser. Changing Vercel env vars requires
-a redeploy. Never commit real values.
+There is no fourth language. A config file is not a language.
 
----
+## 1.2 Frontend — Next.js 16, React 19
 
-## Everyday commands & troubleshooting
+`apps/web`
 
-**Local dev (per process):** `npm run dev:web` (:3000) · `npm run dev:api`
-(:8787) · `npm run dev:worker`. Want a clean local DB? `docker compose down -v
-&& docker compose up -d`. Health locally:
-```bash
-curl http://localhost:8787/health/live     # {"status":"ok"}
-curl http://localhost:3000/api/lf-health   # full same-origin check
-```
-
-**Point local dev at Neon + Upstash** (no local Docker needed): set
-`DATABASE_URL=<Neon>` and `REDIS_URL=<Upstash rediss://>` in `apps/api/.env`,
-then `npm run dev`.
-
-**Inspect the database:**
-```bash
-psql "<NEON_DATABASE_URL>" -c "\dt"                                  # tables
-psql "<NEON_DATABASE_URL>" -c "SELECT count(*) FROM users;"          # any query
-psql "<NEON_DATABASE_URL>" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"   # table count
-```
-
-**Manual Fly operations (the script does these automatically):**
-```bash
-flyctl logs -a layerflow-api                          # API + worker logs
-flyctl scale count app=1 worker=1 -a layerflow-api    # machines per process
-flyctl secrets list -a layerflow-api                  # confirm secrets
-flyctl certs add api.layerflow.dev -a layerflow-api   # custom domain cert
-curl -s https://layerflow-api.fly.dev:9091/health     # worker health
-```
-
-**Terminal (`lf`) quick commands:**
-```bash
-cd terminal
-./lf doctor      # diagnostics — all PASS except config/auth on first run
-./lf login       # paste a platform key (or --browser for device flow)
-./lf models      # list available models
-./lf chat        # ask questions in the terminal
-./lf cost        # token + cost usage
-./lf logout      # revoke + purge credentials
-```
-
-| Symptom | Fix |
+| | |
 |---|---|
-| `lf login` fails with 500 once | cold-start race — retry; 2nd attempt works |
-| `ECONNREFUSED 5432/6379` locally | `docker compose up -d` or point `.env` at Neon/Upstash |
-| API 500 on a DB route | check migrations applied to Neon (`drizzle-kit migrate`) |
-| Vercel deploy fails | run `npm run build` locally first — it must pass |
-| Need a fresh local DB | `docker compose down -v && docker compose up -d` |
+| Framework | **Next.js 16** (App Router, Turbopack) |
+| UI | **React 19** |
+| Styling | **Tailwind CSS 4** |
+| Animation | **Framer Motion 11** |
+| Fonts | **Geist** |
+| Validation | **Zod 4** (shared with the API) |
+| Icons | **Hugeicons** + **DiceBear** (avatars) |
+| Auth | **Better Auth 1.6** |
+| Tests | **Vitest 3** + **Playwright** (e2e) |
 
----
+### Why Next owns the API too
 
-**Fly deploy (`npm run deploy:api`) → DNS `api.layerflow.dev` + cert → Vercel
-env flip + redeploy → Google OAuth redirect URI → verify E2E (5 features) →
-billing → release terminal**
+The single most important decision in this codebase:
 
-## Rollback & backup
+```
+Browser ──▶ Caddy ──▶ Next (lf-web)
+                         ├─ /api/auth/*          handled here (Better Auth)
+                         ├─ /api/admin/analytics handled here
+                         ├─ /api/lf-health       handled here
+                         └─ /api/* (everything else)
+                                    └─▶ Hono, in the same process
+```
 
-- **Fly rollback:** each deploy keeps the previous image — `flyctl deploy
-  --image <previous>` or `fly rollback` inside the dashboard.
-- **DB:** Neon PITR on paid plans; snapshot a branch before each migration
-  (`neon branches create`).
-- **Migrations:** drizzle generates the down path in git history — review
-  before prod; never hand-edit prod tables.
-- **Secrets:** `.vercel.env` is the only backup — keep a second encrypted copy
-  in a password manager. If lost, rotate everything.
-- **Terminal releases:** immutable binaries; a bad release = ship `v0.2.22`
-  (never edit a published tag).
+Next mounts the Hono app in-process via `app/api/[[...route]]/route.ts`.
+There is **one origin**, so:
 
----
+- one session cookie, first-party, `SameSite` never becomes a cross-site question
+- no CORS configuration to get wrong
+- **no `BETTER_AUTH_SECRET` to keep identical in two places**
 
-## Failure testing (run once after deploy)
+That last one is not theoretical. When the API and web were on separate hosts,
+the secret had to match byte-for-byte across both, and any drift produced
+"logged in on the page but every API call 401s". One origin makes that class of
+bug unrepresentable.
 
-| Failure | Expect |
+Caddy sends **all** traffic to Next with no path split. Splitting `/api/*` at the
+proxy would 404 the three routes Next owns, and the sign-in page would then tell
+users the backend is down.
+
+### Route groups
+
+```
+apps/web/app/
+├── (marketing)/   public — no auth
+├── (auth)/        sign in, sign up
+├── (dashboard)/   signed in — home, chat, jobs, models, billing, team…
+├── api/           the catch-all above
+└── v1/            OpenAI-compatible gateway
+```
+
+The parentheses are route groups: they organise files without affecting the URL.
+`(dashboard)/home/page.tsx` serves `/home`.
+
+### The three Next-owned API routes
+
+| Route | Why Next, not Hono |
 |---|---|
-| Kill worker | chat still works; jobs queue; recovery processes backlog |
-| Bad provider key | clear 4xx, model-switch suggestion |
-| Redis down | API degrades gracefully (budgets fail-closed), health red |
-| DB down | `/health` 503, sign-in shows offline |
-| Budget exceeded | request blocked **before** the provider call |
-| Dodo webhook replay | idempotent (signed + deduped) |
+| `/api/auth/*` | Better Auth needs the same session context as the pages rendering the session |
+| `/api/admin/analytics` | Reads server-side state the browser already has a session for |
+| `/api/lf-health` | The sign-in page polls it before offering to sign in |
 
-*That's the whole deployment. Once the worker is live, LayerFlow is real.*
+## 1.3 Backend — Hono 4, one image, three processes
+
+`apps/api`
+
+| | |
+|---|---|
+| HTTP framework | **Hono 4** on `@hono/node-server` |
+| Language | TypeScript, built with **tsup** → `dist/` |
+| Queue | **BullMQ 5** on **ioredis** |
+| Validation | **Zod 4** |
+| Logging | **Pino 10** (`pino-pretty` in dev) |
+| Errors | **Sentry** (`@sentry/node`) |
+| Email | **Nodemailer 10** |
+| Billing | **Dodo Payments** (Stripe keys also supported) |
+| Objects | **AWS S3 SDK** — pre-signed uploads |
+| Tests | **Vitest 4**, **PGlite** (in-process Postgres), `ioredis-mock` |
+
+### Hono, not Express or Fastify
+
+Hono is small, typed end to end, and runs on every runtime. For a service whose
+main job is streaming LLM tokens to a browser, the routing layer should not be
+the heaviest thing in the process.
+
+### One image, three processes
+
+`apps/api/Dockerfile` builds once. The same artifact runs three ways:
+
+| Process | Command | Job |
+|---|---|---|
+| API | `node apps/api/dist/index.js` | HTTP on `:8787` |
+| Worker | `node dist/worker.js` | Consumes the BullMQ queue, runs agent steps |
+
+Plus Redis. Three containers from one build — no chance of the API and worker
+disagreeing about what version they are.
+
+### The structure
+
+```
+apps/api/src/
+├── index.ts        entry: build app, mount routes, listen
+├── worker.ts       entry: consume BullMQ, dispatch by job name
+├── routes/         HTTP only — 45 files, one folder per feature
+├── services/       business logic — the part worth reading
+│   ├── jobs/       orchestration, budgets, permissions, approvals
+│   ├── business/   the pure SEO/site agents and blueprints
+│   ├── agents/     tools, agent policy, artifacts
+│   ├── chat/       provider router, streaming, key health
+│   ├── budgets/    reservations and enforcement
+│   └── keys/       BYOK vault
+├── db/schema/      24 modules, 89 tables
+├── jobs/           queue definitions and processors
+├── middleware/     auth, rate limiting, error mapping
+├── gateway/        OpenAI-compatible surface
+└── config/env.ts   every environment variable, validated once
+```
+
+The rule: **`routes/` decides what is allowed to happen. `services/` decides what
+happens.** A route that contains business logic is a route that will be
+duplicated.
+
+### Env validation happens once, at boot
+
+`src/config/env.ts` parses every variable with Zod. A missing or malformed value
+crashes at startup with a precise message, rather than surfacing as a 500 at
+3am in production. The sign-in page catches `Invalid environment
+configuration` and returns **503**, not 500 — a misconfiguration is not a bug.
+
+## 1.4 Database — Postgres via Drizzle
+
+| | |
+|---|---|
+| Database | **Postgres** on **Neon** (us-east-1, serverless) |
+| Driver | **`pg`** 8 — a real pool, not a driver |
+| ORM | **Drizzle 0.45** |
+| Migrations | 33 hand-written `.sql` files |
+| Vector | **pgvector** for memory embeddings |
+
+### Why Drizzle and not Prisma
+
+Prisma hides the SQL and generates a client. Drizzle keeps the SQL visible and
+generates types. For a product whose selling point is *an auditable record of
+what happened*, being able to read the query matters.
+
+### Why Neon and not a local Postgres
+
+The box is shared, 2 vCPUs, and already loaded. Neon also gives branching for
+staging — a copy-on-write database per branch, which costs nothing when idle.
+
+### 89 tables, 24 modules
+
+| Module | Tables | What lives there |
+|---|---|---|
+| `tenancy` | 6 | `workspaces`, `workspace_members`, `invitations`, `subscriptions`, `billing_events`, `entitlements` |
+| `jobs` | 7 | `jobs`, `job_agents`, `job_dependencies`, `job_blackboard`, `job_handoffs`, `job_transitions`, `job_approvals` |
+| `agents` | 13 | `ai_agents`, `agent_steps`, `agent_permissions`, `agent_memories`, `agent_approvals`, `agent_templates` |
+| `chat` | 3 | `ai_chat_sessions`, `ai_chat_messages`, `provider_key_health` |
+| `cost` | 4 | `budgets`, `budget_scopes`, `usage_ledger`, `usage_rollups` |
+| `gateway` | 6 | `api_keys`, `provider_keys`, `gateway_logs`, `audit_logs`, `rate_limit_policies`, `cache_entries` |
+| `prompts` | 7 | `prompts`, `prompt_versions`, `prompt_variables`, `prompt_outputs`, `favorites` |
+| `intelligence` | 7 | `prompt_analyses`, `routing_rules`, `model_pricing`, `model_performance`, `savings_insights` |
+| `workspace` | 4 | `projects`, `folders`, `domains`, `activity_events` |
+| `community` | 8 | `profiles`, `collections`, `follows`, `likes`, `comments`, `prompt_clones` |
+| `auth` | 4 | `users`, `sessions`, `accounts`, `verification_tokens` |
+| the rest | 19 | memory, runs, sync, learning, files, email, rescue, terminal, autosubmit, waitlist |
+
+### Why `gen_random_uuid()` and `text` ids
+
+Ids are text, generated in Postgres, not `serial` integers. An integer id leaks
+how many rows you have and makes multi-tenant routing awkward; a uuid id is
+opaque and can be generated anywhere.
+
+### Migrations are hand-written. This is not ideal, and here is why.
+
+`db:generate` is **broken on this repo**: the drizzle snapshot chain skips
+0021–0031, so it emits a migration containing `CREATE TABLE` for the entire
+schema. Running it against a live database fails immediately.
+
+So migrations are written by hand — forward-only, idempotent where it matters,
+and applied manually. Each file adds its entry to
+`apps/api/drizzle/meta/_journal.json`.
+
+This is a real debt and should be fixed properly. Until then, do not run
+`db:generate`.
+
+## 1.5 Redis — queue, budgets, cache
+
+| | |
+|---|---|
+| Server | **Redis 7** (alpine container on the VPS) |
+| Client | **ioredis 5** |
+| Queue | **BullMQ 5** — one queue named `layerflow`, keys prefixed `bull:` |
+| Flags | `--appendonly yes --maxmemory 256mb --maxmemory-policy noeviction` |
+
+Three settings, each load-bearing:
+
+- **`appendonly yes`** — the queue survives a restart. Without it every reboot
+  drops pending agent runs and in-flight budget reservations.
+- **`noeviction`** — a full Redis errors loudly instead of silently discarding a
+  job. Evicting a queued job is worse than failing the write.
+- **256mb cap** — Redis must never be the reason the box runs out of memory.
+
+**Why local and not Upstash:** queue state and budget reservations are worthless
+one second after a restart, and a serverless Redis with eviction is the wrong
+tool for a reservation that must hold. Everything LayerFlow keeps in Redis must
+be reconstructible from Postgres, but reconstructible-on-demand is not the same
+as durable.
+
+## 1.6 Shared packages
+
+```
+packages/
+├── contracts/       Zod schemas = the wire format, defined once
+└── model-registry/  the model catalogue and its pricing
+```
+
+Internal dependencies are declared `workspace:*`, so pnpm links the local copy
+and **never resolves one from the registry**. The difference between "you are
+testing a published 0.0.1 that is three weeks stale" and "you are testing what
+is in this repo".
+
+`packages/contracts` is the reason a TypeScript type mismatch across the network
+boundary is a build error rather than a production incident.
+
+## 1.7 The Go CLI
+
+`terminal/` — the `lf` binary.
+
+| | |
+|---|---|
+| Language | **Go 1.25** |
+| CLI framework | **Cobra** |
+| TUI | **Bubble Tea** + **Lip Gloss** + **Glamour** (markdown) |
+| Local DB | **SQLite** (`modernc.org/sqlite` — pure Go, no cgo) |
+| Migrations | **golang-migrate** |
+| Secrets | **go-keyring** (OS keychain) |
+| Files it watches | **fsnotify** |
+
+**Why Go and not TypeScript:** `lf` is installed by a non-developer with one
+line. It has to be a single binary that starts instantly and does not need a
+Node runtime on their machine.
+
+`modernc.org/sqlite` rather than `mattn/go-sqlite3` specifically because it is
+pure Go — no cgo means no C toolchain in the build.
+
+`terminal/` sits outside `apps/` on purpose: putting Go under `apps/` would
+imply pnpm workspace membership it does not have, and every editor, test runner
+and CI matrix would then treat it as a Node package with a missing
+`package.json`.
+
+## 1.8 Testing and CI
+
+| | |
+|---|---|
+| Runner | **Vitest** 3 (web) / 4 (API) |
+| DB in tests | **PGlite** with pgvector — a real Postgres in the process |
+| Redis in tests | **ioredis-mock** |
+| e2e | **Playwright** (chromium only) |
+| CI | GitHub Actions, `.github/workflows/ci.yml` |
+
+PGlite matters: tests run against **real Postgres semantics** — real
+transactions, real constraints, real SQL — without a container or a network hop.
+An in-memory fake would not have caught the budget-reservation race.
+
+```
+pnpm lint          pnpm typecheck
+pnpm test:api      pnpm test
+```
+
+CI runs Node 22 and Go in parallel jobs, and runs `go test -race` for the CLI.
+
+## 1.9 The complete picture
+
+```
+Browser
+  │
+  ▼
+Caddy ─── TLS, one route per host
+  │
+  ▼
+Next.js 16 / React 19 / Tailwind 4        ← owns /api/auth, analytics, health
+  │  proxies everything else in-process
+  ▼
+Hono 4 / TypeScript / tsup
+  │
+  ├──▶ Postgres 15 + pgvector  (Neon, us-east-1)   89 tables
+  ├──▶ Redis 7  (local container)                   queue, budgets, cache
+  └──▶ Model providers (OpenAI, Anthropic, Gemini, Groq, …)
+
+BullMQ worker ── consumes the same queue ──▶ runs agent steps
+
+Go 1.25 `lf` CLI ── SQLite locally, talks to the same API
+```
+
+---
+
+# Part 2 — Deploying
+
+## 2.1 Where it runs
+
+One VPS. `rohit@72.60.99.68`, Ubuntu 24.04, **2 shared vCPUs**, 7.8 GB RAM.
+
+The box is **shared** with other people's applications. That is not a detail —
+it changes how you deploy:
+
+- Never `docker system prune -a`.
+- Never touch a container without an `lf-` prefix.
+- Never build images here (see §2.4).
+- Host port 3000 belongs to someone else.
+
+| Container | Image | Port | CPU | Memory |
+|---|---|---|---|---|
+| `lf-web` | `layerflow/web:latest` | `127.0.0.1:3200` | 1.0 | 768 MB |
+| `lf-api` | `layerflow/api:latest` | `127.0.0.1:3100` | 1.0 | 512 MB |
+| `lf-worker` | `layerflow/worker:latest` | none | 0.5 | 384 MB |
+| `lf-redis` | `redis:7-alpine` | none | — | 384 MB |
+
+Both app ports bind **loopback only**. If the proxy config is ever wrong, the
+failure is "the site is down" — never "the site is up but unprotected". Fail
+closed.
+
+Memory limits total ~2 GB of 7.8 GB. The rest belongs to other apps.
+
+## 2.2 Two environment overrides that are not optional
+
+`compose.vps.yml` sets these on `lf-web`, and they override the shared `.env`:
+
+```yaml
+environment:
+  PORT: "3000"
+  HOSTNAME: "0.0.0.0"
+```
+
+**`PORT`.** The shared `.env` sets `PORT=8787` for the API. A Next standalone
+server that inherits it listens on 8787 instead of 3000 — so the container
+starts, reports healthy, and Caddy gets connection-refused on the port it is
+proxying. Healthy and broken at the same time.
+
+**`HOSTNAME`.** Next's standalone server binds to `$HOSTNAME`, and Docker sets
+that to the container ID. It then listens on one interface only, so a loopback
+healthcheck fails and the container reports unhealthy while serving traffic
+perfectly.
+
+`environment` overrides `env_file`. That ordering is load-bearing — remove it and
+the site goes down in a way that looks like a network fault.
+
+## 2.3 Deploying by hand
+
+```bash
+pnpm deploy:vps                  # everything
+pnpm deploy:vps -- --web-only    # just the frontend
+pnpm deploy:vps -- --api-only    # just the API and worker
+pnpm deploy:vps -- --migrate     # run migrations first, then deploy
+```
+
+The script, in order:
+
+1. **Preflight** — pnpm, docker, clean git tree, passwordless SSH. Cheap checks
+   that turn a confusing failure in ten minutes into an obvious one now.
+2. **Build** both Dockerfiles locally.
+3. **Ship** — `docker save | gzip | ssh | gunzip | docker load`. No registry
+   credentials needed, so no "works locally, 404 from the registry".
+4. **Migrate**, only with `--migrate`.
+5. **Restart** with `docker compose -f docker-compose.vps.yml up -d`.
+6. **Verify** — hits `/health` on 3100 and `/` on 3200 and **exits non-zero if
+   either fails**, printing container logs.
+
+Step 6 matters most. A deploy script that prints "done" and leaves a crashed
+container is worse than no deploy script.
+
+`HOST` defaults to the SSH alias `lf-vps`. Override with `LF_VPS_HOST`,
+`LF_VPS_DIR`, `LF_REGISTRY`.
+
+## 2.4 CI builds; it does not deploy
+
+`.github/workflows/docker.yml` builds all three images on every push to `main`
+and pushes them to `ghcr.io/rohit94r/`:
+
+```
+ghcr.io/rohit94r/layerflow-api    API + worker
+ghcr.io/rohit94r/layerflow-web    Next.js frontend
+ghcr.io/rohit94r/layerflow-lf     the Go CLI
+```
+
+**There is no auto-deploy workflow.** Push, wait for green, then run
+`pnpm deploy:vps`.
+
+Wiring one up needs three repository secrets — `VPS_HOST`, `VPS_USER`,
+`VPS_SSH_KEY` — and a dedicated **deploy key**, not a personal one:
+
+```bash
+ssh-keygen -t ed25519 -C "github-deploy-vps" -f ~/.ssh/lf_deploy -N ""
+ssh-copy-id -i ~/.ssh/lf_deploy.pub lf-vps
+# paste the PRIVATE key into VPS_SSH_KEY
+```
+
+### Why the VPS never builds
+
+This was tried. A Next.js production build saturated the shared box — load
+average **21** on 2 vCPUs — and froze it for minutes. Other people's services
+went down with it.
+
+The VPS now only ever pulls a finished image, which costs seconds. This is the
+reason `docker.yml` exists at all.
+
+## 2.5 Migrations
+
+**Migrations do not run as part of a deploy.** Deliberately:
+
+```bash
+ssh lf-vps
+cd ~/apps/layerflow
+pnpm --filter @layerflow/api db:migrate
+```
+
+A migration inside a deploy can take the site down at the worst moment and
+leaves no clean rollback point. Run it, confirm, then deploy the code that
+needs it.
+
+**This has already cost real downtime.** Migrations 0023–0032 sat unapplied for
+weeks because the step was manual and got forgotten. Every authenticated request
+returned 500. Nothing in the code noticed; only a human did.
+
+Fly.io used to solve this with `release_command` — migrations run on a throwaway
+machine *before* new machines go live, and a failed migration **aborts the
+deploy**. We do not have that safety net. The fix is one step in a workflow:
+
+```yaml
+- name: Apply migrations
+  run: pnpm --filter @layerflow/api db:migrate
+  env:
+    DATABASE_URL: ${{ secrets.DATABASE_URL }}
+```
+
+It has not been added. Until it is, run migrations by hand.
+
+## 2.6 Verifying a deploy
+
+```bash
+pnpm check:vps
+```
+
+This checks what `docker ps` cannot. A container can read `Up` for a week while
+the process inside it serves 500s — which is exactly what happened to the worker,
+whose healthcheck probes a port it never listens on.
+
+```bash
+pnpm check:vps -- --local    # check the containers from inside the box
+```
+
+What it verifies:
+
+- API `/health` on `127.0.0.1:3100` reports `status: ok`
+- Web `/` on `127.0.0.1:3200` returns 2xx/3xx
+- all four `lf-*` containers are running
+- **worker logs contain no error / fatal / ECONNREFUSED**
+- Redis answers `PONG`
+- public endpoints respond from the outside
+
+From anywhere:
+
+```bash
+curl -s https://layerflow.dev/api/lf-health     # {"ok":true,...}
+curl -sI https://layerflow.dev | head -1         # HTTP/2 200
+```
+
+**A container being `Up` proves nothing about the worker.** It has no healthcheck
+on purpose, so it will show `Up` forever even if the consumer died:
+
+```bash
+docker logs --tail 50 lf-worker
+docker exec lf-redis redis-cli LLEN bull:layerflow:wait
+```
+
+## 2.7 Proving the product works, not just the ports
+
+Port checks miss everything that matters. This is the real verification:
+
+```bash
+cd apps/api && npx tsx scripts/smoke-product.ts
+```
+
+Signs up through the real auth endpoint, then **uses the product**: creates a
+chat, creates a job, reads the timeline, composes a blueprint, runs a real SEO
+audit against example.com, and confirms a second user cannot read the first
+user's job. 13 checks.
+
+Against local:
+
+```bash
+SMOKE_BASE=http://localhost:3200 npx tsx scripts/smoke-product.ts
+```
+
+Run it after **every** deploy. It found the unapplied-migrations bug that port
+checks reported as healthy.
+
+## 2.8 Rollback
+
+```bash
+ssh lf-vps
+cd ~/apps/layerflow
+docker compose -f docker-compose.vps.yml up -d   # previous images, if still local
+```
+
+There is no automated rollback and no image tag per release — `latest` is
+overwritten. If you deploy often, pin release tags; that is worth doing.
+
+**Database rollbacks are forward-only.** There is no `down` migration. If a
+migration is wrong, write a new one that corrects it.
+
+## 2.9 When something breaks
+
+```bash
+ssh lf-vps
+docker ps --filter name=lf-                        # what is running
+docker stats --no-stream                           # memory
+docker logs --tail 100 lf-api
+docker logs --tail 100 lf-worker
+docker logs --tail 100 lf-web
+docker compose -f docker-compose.vps.yml restart lf-api
+```
+
+| Symptom | Most likely cause |
+|---|---|
+| Site loads, every API call 401s | `BETTER_AUTH_URL` ≠ `WEB_URL`, or the secret differs between containers |
+| Every request 500s | Migrations not applied. Run `db:migrate` |
+| Web healthy, Caddy gets connection refused | The `PORT` override is missing from `compose.vps.yml` |
+| Web reports unhealthy but serves fine | The `HOSTNAME` override is missing |
+| Worker silent, jobs never run | Check `docker logs lf-worker`; its healthcheck is disabled so `Up` lies |
+| 502s under load | Memory. `docker stats` before anything else |
+| Site fine, `/api/auth/*` 404s | Caddy is splitting `/api/*` instead of sending everything to Next |
+
+## 2.10 What will bite you
+
+**Memory.** ~2 GB of limits on a shared 7.8 GB box. If the API returns 502s
+under load, check `docker stats` first.
+
+**Redis eviction is off** (`noeviction`). Correct: silently dropping a queued job
+is worse than failing a write. A full Redis errors loudly.
+
+**Ports 3200 and 3100 are LayerFlow's. 3000 is not.** Do not "tidy" these
+numbers without checking what is listening.
+
+**Caddy runs on the admin API.** `rohit` has no sudo and `/etc/caddy/Caddyfile`
+is root-owned, so the route is applied via `127.0.0.1:2019`. **Admin API changes
+are runtime-only and vanish on restart.** That is why `infra/install-caddy-cron.sh`
+exists — a cron job that re-applies the route every 5 minutes. Delete the cron
+the moment someone with root appends `infra/Caddyfile.layerflow` to the Caddyfile.
+
+**Migrations are forward-only.** No `down`. Correct a mistake with a new
+migration.
+
+**`db:generate` is broken.** The snapshot chain skips 0021–0031. Write SQL by
+hand. Running the generator emits `CREATE TABLE` for the whole schema and fails
+against a live database.
+
+## 2.11 Current gaps in the deploy path
+
+Stated plainly rather than buried:
+
+| Gap | Effect | Fix |
+|---|---|---|
+| No auto-deploy | A green build does not ship. Someone must run `pnpm deploy:vps` | Add `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and a workflow step |
+| Migrations manual | Already caused a full outage. 0023–0032 sat unapplied for weeks | One workflow step, run before the deploy |
+| `www.layerflow.dev` points at Vercel | The `www` host does not reach this box | Add `A → 72.60.99.68` at Spaceship |
+| Caddy route not in the Caddyfile | A Caddy restart silently drops the route until cron re-applies it | Root appends `infra/Caddyfile.layerflow` |
+| No release tags | No clean rollback point | Tag images with the commit SHA |
+| Single worker, single box | A restart drops in-flight jobs; BullMQ retries from that step | Accept it, or run two workers |
+
+---
+
+## Related
+
+| | |
+|---|---|
+| [`infra/README.md`](../infra/README.md) | Box access, DNS, secrets, Caddy route — the runbook |
+| [`docs/STATUS.md`](STATUS.md) | What is built, verified, and still broken |
+| [`docs/learning/stack.md`](learning/stack.md) | The same stack, taught as a 4-chapter course |
+| [`docs/SECURITY.md`](SECURITY.md) | Auth, key encryption, SSRF, tenant isolation |
+| [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Where everything lives in the repo |
