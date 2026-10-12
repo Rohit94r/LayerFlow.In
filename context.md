@@ -199,12 +199,14 @@ multi-model · `/improve` · premium TUI redesign.
 ## 11. Quick commands (for the repo)
 
 ```bash
-npm run dev           # web + API + worker together (concurrently)
-npm run dev:api       # API only  (tsx watch)
-npm run worker        # API worker only
-npm test --workspace @layerflow/api   # 197 API tests
-npm run typecheck     # tsc on all packages
-cd terminal && go test ./...          # CLI tests
-npm run deploy:api    # secrets + build + deploy + scale app=1 worker=1 (Fly)
-npm run check:prod    # verify site, DNS, API + worker health
+pnpm dev             # web + API + worker together (concurrently)
+pnpm --filter @layerflow/api dev     # API only  (tsx watch)
+pnpm --filter @layerflow/api worker  # API worker only
+pnpm test:api                       # 374 API tests
+pnpm test                           # web unit tests
+pnpm typecheck                      # tsc on all packages
+pnpm lint
+cd terminal && go test ./...       # CLI tests
+pnpm check:vps                     # is the deployment actually up?
+pnpm deploy:vps                    # ship to the VPS
 ```

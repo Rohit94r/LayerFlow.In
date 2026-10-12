@@ -9,6 +9,15 @@ new, read this first, then the folder you were given.
 
 ---
 
+## 0. The runtime, drawn
+
+[`.archify/architecture-layerflow-runtime-20261012-194000/layerflow-runtime.html`](./.archify/architecture-layerflow-runtime-20261012-194000/layerflow-runtime.html)
+— interactive. Caddy, Next, Hono, the worker, Redis and Neon, with the trust
+boundaries marked. Open it in a browser; the text below is the same thing in
+prose.
+
+---
+
 ## 1. The four processes
 
 Everything runs as Docker containers on one box. Two of them are the same

@@ -1,3 +1,9 @@
+
+<!--
+SUPERSEDED. This file documents the old Fly.io + Vercel + Upstash setup.
+LayerFlow now runs on a single VPS. The current runbook is infra/README.md.
+Kept only for the reasoning behind current decisions. Do not follow it.
+-->
 # LayerFlow — Production Go (Phase 2 runbook)
 
 Everything the Phase-2 "make production actually work" steps need, in order.

@@ -65,6 +65,9 @@ export default function SignInForm() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [apiUp, setApiUp] = useState<boolean | null>(null);
+  // The server's own words when the probe fails. A generic "check failed" tells
+  // you nothing; "DATABASE_URL unreachable" tells you what to fix.
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [localDev, setLocalDev] = useState(true);
   const [productionSite, setProductionSite] = useState(false);
   const [apiUpstream, setApiUpstream] = useState<string | null>(null);
@@ -81,6 +84,7 @@ export default function SignInForm() {
   const checkApi = useCallback(async () => {
     const result = await pingApi();
     setApiUp(result.ok);
+    setProbeError(result.ok ? null : (result.error ?? null));
     if (result.upstream) setApiUpstream(result.upstream);
     return result.ok;
   }, []);
@@ -351,19 +355,27 @@ export default function SignInForm() {
                       <strong>layerflow.dev</strong>. Workspace API runs
                       same-origin (no{" "}
                       <code className="font-mono">api.layerflow.dev</code>{" "}
-                      required). Confirm Vercel has DATABASE_URL,
-                      BETTER_AUTH_SECRET, WEB_URL, and GOOGLE_CLIENT_* set.
-                      Google redirect:{" "}
-                      <code className="font-mono text-[10px]">
-                        {googleRedirectUri ??
-                          "https://layerflow.dev/api/auth/callback/google"}
-                      </code>
-                      .
+                      required).
+                      {probeError ? (
+                        <>
+                          {" "}Server said:{" "}
+                          <code className="font-mono text-[10px]">{probeError}</code>.
+                        </>
+                      ) : null}
+                      {googleRedirectUri ? (
+                        <>
+                          {" "}Google redirect URI:{" "}
+                          <code className="font-mono text-[10px]">
+                            {googleRedirectUri}
+                          </code>
+                          .
+                        </>
+                      ) : null}
                     </>
                   ) : (
                     <>
-                      Run <code className="font-mono">npm run dev</code> in the
-                      LayerFlow folder (starts web + API). Target:{" "}
+                      Run <code className="font-mono">pnpm dev</code> in the
+                      LayerFlow folder (starts web + API + worker). Target:{" "}
                       <code className="font-mono">{apiLabel}</code>
                     </>
                   )}

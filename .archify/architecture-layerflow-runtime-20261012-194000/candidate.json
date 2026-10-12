@@ -1,0 +1,371 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "LayerFlow Runtime \u2014 Single-VPS Deployment",
+    "output": ".archify/architecture-layerflow-runtime-20261012-194000/layerflow-runtime.html",
+    "quality_profile": "showcase",
+    "engineering_profile": "deployment-ownership",
+    "repository": {
+      "url": "https://github.com/Rohit94r/LayerFlow.In.git",
+      "revision": "6220d73d4527a18fd3bfb3415aeb321970464805",
+      "link_mode": "local-only"
+    }
+  },
+  "components": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "Browser",
+      "sublabel": "signed-in user",
+      "pos": [
+        20,
+        330
+      ],
+      "size": [
+        120,
+        60
+      ]
+    },
+    {
+      "id": "caddy",
+      "type": "cloud",
+      "label": "Caddy",
+      "sublabel": "TLS + routing",
+      "pos": [
+        240,
+        330
+      ],
+      "size": [
+        140,
+        60
+      ],
+      "tag": "rohit, no sudo",
+      "sources": [
+        {
+          "path": "infra/apply-caddy-route.py",
+          "line": 63,
+          "end_line": 64
+        },
+        {
+          "path": "infra/apply-caddy-route.py",
+          "line": 102,
+          "end_line": 109
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "lf-web",
+      "sublabel": "Next.js :3200",
+      "pos": [
+        560,
+        330
+      ],
+      "size": [
+        150,
+        60
+      ],
+      "tag": "layerflow team",
+      "sources": [
+        {
+          "path": "infra/compose.vps.yml",
+          "line": 43,
+          "end_line": 63
+        },
+        {
+          "path": "infra/apply-caddy-route.py",
+          "line": 56,
+          "end_line": 63
+        }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "backend",
+      "label": "Better Auth",
+      "sublabel": "served by Next",
+      "pos": [
+        580,
+        155
+      ],
+      "size": [
+        150,
+        58
+      ],
+      "tag": "layerflow team",
+      "sources": [
+        {
+          "path": "apps/web/app/api/[[...route]]/route.ts",
+          "line": 5,
+          "end_line": 9
+        }
+      ]
+    },
+    {
+      "id": "hono",
+      "type": "backend",
+      "label": "Hono API",
+      "sublabel": "in-process :8787",
+      "pos": [
+        565,
+        520
+      ],
+      "size": [
+        170,
+        58
+      ],
+      "tag": "layerflow team",
+      "sources": [
+        {
+          "path": "apps/web/app/api/[[...route]]/route.ts",
+          "line": 18,
+          "end_line": 21
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "lf-api",
+      "sublabel": "Hono :3100",
+      "pos": [
+        840,
+        520
+      ],
+      "size": [
+        150,
+        58
+      ],
+      "tag": "layerflow team",
+      "sources": [
+        {
+          "path": "infra/compose.vps.yml",
+          "line": 70,
+          "end_line": 84
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "lf-worker",
+      "sublabel": "BullMQ consumer",
+      "pos": [
+        840,
+        650
+      ],
+      "size": [
+        160,
+        58
+      ],
+      "tag": "layerflow team",
+      "sources": [
+        {
+          "path": "infra/compose.vps.yml",
+          "line": 86,
+          "end_line": 104
+        },
+        {
+          "path": "apps/api/src/worker.ts",
+          "line": 18,
+          "end_line": 28
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "label": "Redis",
+      "sublabel": "queue + budgets",
+      "pos": [
+        565,
+        650
+      ],
+      "size": [
+        160,
+        58
+      ],
+      "tag": "layerflow team",
+      "sources": [
+        {
+          "path": "infra/compose.vps.yml",
+          "line": 107,
+          "end_line": 122
+        },
+        {
+          "path": "apps/api/src/redis/client.ts",
+          "line": 9
+        }
+      ]
+    },
+    {
+      "id": "neon",
+      "type": "database",
+      "label": "Neon Postgres",
+      "sublabel": "us-east-1",
+      "pos": [
+        1100,
+        190
+      ],
+      "size": [
+        150,
+        58
+      ],
+      "tag": "Neon, managed",
+      "sources": [
+        {
+          "path": "apps/api/src/db/client.ts",
+          "line": 14,
+          "end_line": 20
+        }
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "Model providers",
+      "sublabel": "OpenAI, Anthropic",
+      "pos": [
+        1100,
+        360
+      ],
+      "size": [
+        160,
+        58
+      ],
+      "sources": [
+        {
+          "path": "apps/api/src/services/agents/spec.ts",
+          "line": 25
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "VPS 72.60.99.68 \u2014 shared box, 2 CPU",
+      "wraps": [
+        "caddy",
+        "web",
+        "auth",
+        "hono",
+        "api",
+        "worker",
+        "queue"
+      ],
+      "pad": 24
+    },
+    {
+      "kind": "security-group",
+      "label": "loopback only \u2014 nothing but Caddy reaches the app",
+      "wraps": [
+        "web",
+        "auth",
+        "hono",
+        "api",
+        "worker",
+        "queue"
+      ],
+      "pad": 14
+    },
+    {
+      "kind": "region",
+      "label": "Neon us-east-1 \u2014 managed",
+      "wraps": [
+        "neon"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "private \u2014 TLS from the VPS",
+      "wraps": [
+        "neon"
+      ],
+      "pad": 10
+    }
+  ],
+  "connections": [
+    {
+      "from": "browser",
+      "to": "caddy",
+      "label": "HTTPS 443",
+      "variant": "emphasis"
+    },
+    {
+      "from": "caddy",
+      "to": "web",
+      "label": "reverse_proxy 3200",
+      "variant": "emphasis"
+    },
+    {
+      "from": "web",
+      "to": "auth",
+      "label": "owns",
+      "route": "straight"
+    },
+    {
+      "from": "web",
+      "to": "hono",
+      "label": "proxies /api/*",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "hono",
+      "to": "neon",
+      "label": "Drizzle SQL",
+      "variant": "security"
+    },
+    {
+      "from": "api",
+      "to": "llm",
+      "label": "streamed",
+      "variant": "security"
+    },
+    {
+      "from": "api",
+      "to": "queue",
+      "label": "reserve",
+      "variant": "dashed"
+    },
+    {
+      "from": "queue",
+      "to": "worker",
+      "label": "job step",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "One Origin",
+      "items": [
+        "Caddy proxies every host to 3200 \u2014 no path split",
+        "Next owns /api/auth, /api/admin/analytics, /api/lf-health",
+        "Everything else falls through to Hono in the same process",
+        "api.layerflow.dev reaches lf-api directly"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Why It Broke Before",
+      "items": [
+        "API and web on separate hosts forced one secret to match twice",
+        "That produced constant 401s on a working page",
+        "Port 3000 is another app, so the web binds 3200"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "State Boundaries",
+      "items": [
+        "Neon is authoritative and managed off-box",
+        "Redis is local: appendonly, noeviction",
+        "Queue and budget state are worthless a second after restart"
+      ]
+    }
+  ]
+}

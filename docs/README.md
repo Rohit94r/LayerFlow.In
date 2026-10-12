@@ -1,75 +1,84 @@
 # LayerFlow Docs
 
-Start here. This folder is intentionally small — only current, authoritative
-docs. Historical planning notes and one-off audit snapshots live in
-`archive/` (`git log` has earlier ones if needed).
+Every file in this folder is listed below, and every file in this folder is
+listed here. Per-phase reports and one-off audit snapshots are gone — they lived
+in nine files that disagreed with each other. `git log` has them all.
 
-## Read in this order (new engineer onboarding, ~2 hours)
+## Read in this order (new engineer, ~2 hours)
 
-1. **[../README.md](../README.md)** — what LayerFlow is, repo map, getting started.
-2. **[../ARCHITECTURE.md](../ARCHITECTURE.md)** — the full "where is what" code map. Start here when you don't know where something lives.
-3. **[PRODUCT-STATUS.md](PRODUCT-STATUS.md)** — honest snapshot: every feature, what works, what's left, scores. Read this before touching anything.
-4. **[learning/github-learn.md](learning/github-learn.md)** — `gh`, `git`, and the tools worth installing.
+1. **[../README.md](../README.md)** — what LayerFlow is, repo map, commands.
+2. **[../ARCHITECTURE.md](../ARCHITECTURE.md)** — the "where is what" code map.
+3. **[STATUS.md](STATUS.md)** — what is built, what is verified, what is still
+   broken. Read this before touching anything.
+4. **[../infra/README.md](../infra/README.md)** — what runs where, and how to
+   deploy it.
 
-> **Deployment moved.** This project runs on a single VPS (Caddy + Docker),
-> not Fly.io. Use [`../infra/README.md`](../infra/README.md). `DEPLOYMENT.md`
-> below is the old Fly-era reference.
-
-## Sub-folders
-
-- `learning/` — reference notes: tooling, commands, conventions.
-  Start with [`learning/github-learn.md`](learning/github-learn.md).
-
-## Reference
+## Engineering
 
 | Doc | When to read |
 |---|---|
-| [API.md](API.md) | Adding/changing an API route or SSE event |
+| [STATUS.md](STATUS.md) | What exists and what state it is in |
+| [API.md](API.md) | Adding or changing an API route or SSE event |
 | [SECURITY.md](SECURITY.md) | Touching auth, keys, encryption, webhooks |
-| [PRODUCT-STATUS.md](PRODUCT-STATUS.md) | The honest feature/score snapshot |
-| [BUG_LOG.md](BUG_LOG.md) | Known bugs and their resolutions |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Deploy + everyday ops commands |
-| [PRODUCTION-GO.md](PRODUCTION-GO.md) | The live-deploy runbook (run this in order) |
+| [BUG_LOG.md](BUG_LOG.md) | A bug you have seen before and its resolution |
+| [learning/github-learn.md](learning/github-learn.md) | `gh`, `git`, and the tools worth installing |
 
-## Forward-looking docs (at the repo root)
+## Product and strategy
 
-- `../context.md` — plain-English product overview (stack, features, status, pricing, future).
-- `../nextplan.md` — the 5-phase plan, split by feature/cleanup/deploy work. Say "do phase N".
-- `./research.md` — the market reality check that drives `nextplan.md`.
+Not engineering reference — the thinking behind the product. Read these when
+you want to know *why*, not *how*.
 
-## Per-package READMEs (deeper detail)
+| Doc | What it is |
+|---|---|
+| [research.md](research.md) | The market reality check. Blunt, written 24 Sep |
+| [tech stack.md](tech%20stack.md) | Product and technical overview for partners |
+| [USER-CONVERSATIONS.md](USER-CONVERSATIONS.md) | Verbatim customer words. Still filling up |
+| [9octincubation.md](9octincubation.md) | Incubator working notes and build order |
+| [LayerFlow_Incubation_Proposal_4page.md](LayerFlow_Incubation_Proposal_4page.md) | The 4-page proposal |
 
-- `apps/api/README.md` — full endpoint map, budgets, seeding, conventions.
-- `terminal/README.md` — `lf` CLI command reference.
+## Superseded — do not follow
 
-## Commands cheat-sheet
+Both describe a Fly.io + Vercel + Upstash setup that no longer exists. Kept
+only because deleting them loses the reasoning behind current decisions.
+
+- `DEPLOYMENT.md` — Fly-era deploy reference.
+- `PRODUCTION-GO.md` — the Fly-era go-live runbook.
+
+The real runbook is [`../infra/README.md`](../infra/README.md).
+
+## Deeper detail, per package
+
+- `apps/api/README.md` — endpoint map, budgets, seeding, conventions.
+- `terminal/README.md` — the `lf` CLI reference.
+
+## Commands
+
+Everything is **pnpm**. `npm run --workspace` does not work in this repo.
 
 ```bash
-# Web (apps/web)
-npm run dev          --workspace @layerflow/web   # next dev
-npm run build        --workspace @layerflow/web   # production build (verifies all pages)
-npm run typecheck    # tsc --noEmit (whole monorepo)
-npm run lint
+pnpm install
+pnpm dev                # web + api + worker together
 
-# API (workspace)
-npm run dev          --workspace @layerflow/api   # tsx watch src/index.ts
-npm run worker       --workspace @layerflow/api   # tsx watch src/worker.ts
-npm run test         --workspace @layerflow/api   # vitest
-npm run typecheck    --workspace @layerflow/api
-npm run build        --workspace @layerflow/api   # tsup → dist/
+pnpm typecheck          # all 4 workspace projects
+pnpm lint
+pnpm test:api           # 374 tests, needs Postgres + Redis
+pnpm test               # 11 web unit tests
+pnpm clean
 
-# Terminal (Go)
+# one workspace
+pnpm --filter @layerflow/api test
+pnpm --filter @layerflow/web build
+
+# Go CLI
 cd terminal && go build ./... && go vet ./... && go test ./...
-
-# Production (Fly.io + Docker)
-npm run deploy:api   # secrets + build + deploy + scale app=1 worker=1
-npm run check:prod   # verify site, DNS, API + worker health
 ```
+
+Note the order: `pnpm --filter <pkg> <command>`. The reverse form recurses.
 
 ## The one thing to know
 
-LayerFlow is **one deployment away from real** — and the deploy is fully
-scripted. Web + API + terminal all build and pass tests. `fly.toml` ships two
-process groups (`app` API + `worker` BullMQ) from one Docker image; running
-`npm run deploy:api` puts both on Fly, which unblocks rescue / compare / agents
-/ memory-extract / usage-rollups. `DEPLOYMENT.md` walks through it.
+LayerFlow is **live at layerflow.dev** and works end to end — 374 API tests, 13
+live product smoke checks, all passing. Read
+[STATUS.md](STATUS.md) for what is verified and for the gaps that are still
+open, because there are a few and they are written down rather than smoothed
+over.

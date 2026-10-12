@@ -22,10 +22,10 @@ same-origin under `/api/*` and `/v1/*` (no separate API host required).
 ## Commands
 
 ```bash
-npm run dev        # from repo root (starts web + api + worker together)
-npm run dev --workspace @layerflow/web   # web only
-npm run build --workspace @layerflow/web
-npm run test  --workspace @layerflow/web
+pnpm dev                     # from repo root (starts web + api + worker together)
+pnpm --filter @layerflow/web dev     # web only
+pnpm --filter @layerflow/web build
+pnpm test                             # web unit tests
 ```
 
 ## Env

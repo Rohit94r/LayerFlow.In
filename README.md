@@ -15,9 +15,7 @@ hard cap per project, and get an audit trail you can check.
 |---|---|---|
 | 1 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Processes, folder layout, the invariants, and where things are |
 | 2 | [`infra/README.md`](./infra/README.md) | What is deployed where, and how to deploy it |
-| 3 | [`docs/PHASE6_STATUS_2026-10-11.md`](./docs/PHASE6_STATUS_2026-10-11.md) | What is actually built and verified |
-
-**Looking for something specific?**
+| 3 | [`docs/STATUS.md`](./docs/STATUS.md) | What is built, what is verified, what is still broken |
 
 **Learning the tools?** [`docs/learning/github-learn.md`](./docs/learning/github-learn.md)
 covers `gh`, `git`, and the handful of tools actually worth installing.
@@ -63,7 +61,7 @@ layerflow/
 │
 ├── infra/                      Deployment. compose, Caddy, the runbook.
 ├── scripts/                    Clean, deploy, health checks
-└── docs/                       Phase reports, architecture, research
+└── docs/                       STATUS.md, API, security, research, learning/
 ```
 
 ### Why `terminal/` is not in `apps/`
@@ -178,9 +176,14 @@ pnpm --filter @layerflow/api db:migrate
 | End to end | `pnpm test:e2e` | Postgres + Redis, a browser |
 | Go CLI | `cd terminal && go test ./...` | nothing |
 
-Live smoke tests drive a running server and are run manually:
+Live smoke tests drive a running server and are run manually. The one worth
+knowing is `smoke-product.ts` — it signs up for real and uses the product:
 
 ```bash
-cd apps/api && npm run dev          # in another terminal
-npx tsx src/test/smoke-approvals.ts
+cd apps/api && npx tsx scripts/smoke-product.ts       # against prod, 13 checks
+cd apps/api && SMOKE_BASE=http://localhost:3200 npx tsx scripts/smoke-product.ts
 ```
+
+It creates a chat, creates a job, reads the timeline, composes a blueprint, runs
+a real SEO audit against example.com, and confirms a second user cannot read the
+first user's job. Run it after any deploy.

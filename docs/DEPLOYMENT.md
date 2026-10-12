@@ -1,3 +1,9 @@
+
+<!--
+SUPERSEDED. This file documents the old Fly.io + Vercel + Upstash setup.
+LayerFlow now runs on a single VPS. The current runbook is infra/README.md.
+Kept only for the reasoning behind current decisions. Do not follow it.
+-->
 # LayerFlow — Zero-to-Production Deployment (Fly.io + Docker)
 
 **Goal:** API + BullMQ worker running on **Fly.io** (built from the Docker
