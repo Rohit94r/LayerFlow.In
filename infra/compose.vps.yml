@@ -84,7 +84,12 @@ services:
       - lf-net
 
   worker:
-    image: layerflow/worker:latest
+    # The SAME image as the api service. apps/api/Dockerfile builds one image
+    # that runs as either process, distinguished only by the command below.
+    # It used to reference layerflow/worker:latest, which nothing ever built —
+    # deploy-vps.sh and docker.yml only produce api and web — so the tag
+    # existed only from a manual build and a fresh deploy could not pull it.
+    image: layerflow/api:latest
     container_name: lf-worker
     restart: unless-stopped
     env_file: .env

@@ -75,12 +75,20 @@ EXPOSE 8787
 
 # Container-level liveness probe.
 #
+# Liveness, deliberately — /health/live, not /health.
+#
+# A container healthcheck answers "should this process be restarted?". Restarting
+# the API cannot fix a Neon outage, so probing the dependency-checking /health
+# would only mark the container unhealthy and hide the real cause. /health/live
+# reports whether the process itself is up; /health and /health/ready report
+# dependencies and are what deploy gating and `pnpm check:vps` should use.
+#
 # NOTE: this probes the API port. The worker process does not listen on 8787,
 # so when the image runs as the worker this reports unhealthy forever. The
 # compose file disables the healthcheck for that reason rather than leaving a
 # permanently-red status on a container that is working fine.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 # Default command runs the API; the worker overrides this in compose.vps.yml.
 CMD ["node", "apps/api/dist/index.js"]

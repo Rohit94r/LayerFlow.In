@@ -42,8 +42,11 @@ Applying a route there reconfigures the running server immediately:
 python3 infra/apply-caddy-route.py     # idempotent; safe to re-run
 ```
 
-That appends one route: `layerflow.dev` → `:3000`, with `/api/*` and `/v1/*`
-forwarded to the API on `:3100` so the browser only talks to one origin.
+That appends one route: `layerflow.dev` → `127.0.0.1:3200`, with **no path
+split**. Next serves the pages *and* the three routes it owns (`/api/auth/*`,
+`/api/admin/analytics`, `/api/lf-health`), and proxies the rest of `/api/*` to
+the shared Hono app in-process. Sending `/api/*` straight to the API container
+404s those three, and the sign-in page then tells users the backend is down.
 
 **The one caveat:** the admin API changes runtime state only. A Caddy restart
 rebuilds from `/etc/caddy/Caddyfile`, which `rohit` cannot write, and the route

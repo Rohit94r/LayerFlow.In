@@ -20,7 +20,7 @@ hard cap per project, and get an audit trail you can check.
 **Learning the tools?** [`docs/learning/github-learn.md`](./docs/learning/github-learn.md)
 covers `gh`, `git`, and the handful of tools actually worth installing.
 
-**Learning the codebase?** [`docs/learning/stack.md`](./docs/learning/stack.md)
+**Learning the codebase?** [`docs/learning/`](./docs/learning/README.md) — five chapters: TypeScript, frontend, backend, data, infrastructure
 is a four-chapter course on the whole stack — frontend, backend, database,
 deployment — written for reading the code you already built.
 

@@ -14,8 +14,8 @@ in nine files that disagreed with each other. `git log` has them all.
    deploy it.
 
 To learn the codebase rather than look things up, read
-**[learning/stack.md](learning/stack.md)** — the whole stack in four chapters,
-frontend through deployment.
+**[learning/](learning/README.md)** — five chapters on the whole stack: TypeScript,
+frontend, backend, data, infrastructure.
 
 ## Engineering
 
@@ -25,7 +25,7 @@ frontend through deployment.
 | [DEPLOYMENT.md](DEPLOYMENT.md) | The stack reference, then how to deploy and debug it |
 | [API.md](API.md) | Adding or changing an API route or SSE event |
 | [SECURITY.md](SECURITY.md) | Touching auth, keys, encryption, webhooks |
-| [learning/stack.md](learning/stack.md) | **Learning the codebase.** Frontend, backend, database, deployment |
+| [learning/](learning/README.md) | **Learning the codebase.** Five chapters, TypeScript → deployment |
 | [learning/github-learn.md](learning/github-learn.md) | `gh`, `git`, and the tools worth installing |
 
 ## Product and strategy

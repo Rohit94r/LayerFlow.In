@@ -178,7 +178,7 @@ does not work in this repo; use `pnpm --filter`.
 | What are the endpoints? | [`API.md`](API.md) |
 | What did we find and fix? | [`SECURITY.md`](SECURITY.md) |
 | What tooling should I learn? | [`learning/github-learn.md`](learning/github-learn.md) |
-| I want to learn the codebase | [`learning/stack.md`](learning/stack.md) — 4 chapters, frontend → deployment |
+| I want to learn the codebase | [`learning/`](learning/README.md) — five chapters, from TypeScript to deployment |
 | Repo map and commands | [`../README.md`](../README.md) |
 
 Per-phase history is in `git log`. It was deleted from `docs/` on purpose:

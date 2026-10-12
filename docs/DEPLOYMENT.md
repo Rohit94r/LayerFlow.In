@@ -617,6 +617,6 @@ Stated plainly rather than buried:
 |---|---|
 | [`infra/README.md`](../infra/README.md) | Box access, DNS, secrets, Caddy route — the runbook |
 | [`docs/STATUS.md`](STATUS.md) | What is built, verified, and still broken |
-| [`docs/learning/stack.md`](learning/stack.md) | The same stack, taught as a 4-chapter course |
+| [`docs/learning/`](learning/README.md) | The same stack, taught as a 4-chapter course |
 | [`docs/SECURITY.md`](SECURITY.md) | Auth, key encryption, SSRF, tenant isolation |
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Where everything lives in the repo |

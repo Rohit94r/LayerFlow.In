@@ -42,8 +42,10 @@ security incident — rotate it, then follow the checklist below.
 - Auth credential POSTs: 20 req/min per IP (`auth-rate-limit`).
 - Authenticated `/api/*`: 600 req/min per user default backstop (`auth.ts`).
 - Spend-heavy routes (gateway, budgets, provider-keys): stricter per-route
-  limits. Rate limits fail **open**; budgets fail **closed** (never spend past
-  a cap without a decision).
+  limits. Rate limits fail **closed** in production
+  (`REDIS_DOWN_MODE=deny`) — a Redis outage returns 503 rather than silently
+  removing the limit. Budgets also fail **closed** (never spend past a cap
+  without a decision). Fail *open* applies only in dev/test.
 
 ## Data integrity & reconciliation
 

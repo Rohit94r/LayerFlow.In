@@ -16,6 +16,14 @@
   --color-crimson: #f97316;
   --color-magenta: #7c2d5b;
 
+  /* Aliases. These were used in markup before the tokens existed, and Tailwind
+     silently emits no CSS for an undefined colour, so every `bg-mint` and
+     `text-dim` was rendering with no colour at all. Defined here rather than
+     renamed in ~20 files, because --glow-mint below already uses the same
+     rgb(68, 237, 188). */
+  --color-mint: var(--color-brand-2);   /* success / live / confirmed */
+  --color-dim: var(--color-faint);      /* de-emphasised metadata */
+
   --font-display: var(--font-geist-sans), "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-sans: var(--font-geist-sans), "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;

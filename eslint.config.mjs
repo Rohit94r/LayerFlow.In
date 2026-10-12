@@ -26,14 +26,16 @@ export default defineConfig([
     },
   },
   {
-    // Frozen code: the legacy/ directories and the test suites that exercise
-    // frozen (memory/rag/team/mcp/runs) or grand-tour features. Kept in git,
-    // NOT actively shipped — silence the type-hygiene rules there so the live
-    // wedge (gateway, budgets, keys, reports, notifications, billing,
-    // workspace + their tests) is lint-clean while legacy stays tooled.
+    // Frozen code: the test suites that exercise grand-tour features
+    // (memory/rag/team/mcp/runs). Kept in git, NOT actively shipped — silence
+    // the type-hygiene rules there so the live wedge (gateway, budgets, keys,
+    // reports, notifications, billing, workspace + their tests) is lint-clean
+    // while the rest stays tooled.
+    //
+    // The legacy/ directories that used to be listed here were removed when
+    // their live modules were promoted to real domains. Their tests moved into
+    // apps/api/src/test/ and are listed below.
     files: [
-      "apps/api/src/routes/legacy/**",
-      "apps/api/src/services/legacy/**",
       // Phase 2 job tests assert against freshly-added HTTP routes whose
       // response shape is not in contracts yet. `as any` on a parsed body is
       // the honest expression of that; the DTO schemas are the follow-up.
