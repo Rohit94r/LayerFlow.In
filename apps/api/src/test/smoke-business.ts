@@ -135,20 +135,20 @@ async function main() {
   const bps = (await bpList.json()) as any;
   check("blueprints listed", bps.blueprints?.length >= 2, bps.blueprints?.map((b: any) => b.id).join(", "));
 
-  const seoBp = bps.blueprints.find((b: any) => b.id === "seo-content");
-  check("seo-content blueprint present", !!seoBp);
+  const auditBp = bps.blueprints.find((b: any) => b.id === "competitor-audit");
+  check("competitor-audit blueprint present", !!auditBp);
   check(
     "blueprint declares its approval gate",
-    seoBp?.steps?.some((s: any) => s.requiresHumanApproval === true),
+    auditBp?.steps?.some((s: any) => s.requiresHumanApproval === true),
   );
   check(
     "blueprint root is not unrestricted",
-    seoBp?.steps?.[0]?.permissions?.length > 0,
-    `${seoBp?.steps?.[0]?.permissions?.length} permission(s)`,
+    auditBp?.steps?.[0]?.permissions?.length > 0,
+    `${auditBp?.steps?.[0]?.permissions?.length} permission(s)`,
   );
   check(
     "content writer is granted nothing that could publish",
-    !seoBp?.steps
+    !auditBp?.steps
       ?.find((s: any) => s.role === "content_writer")
       ?.permissions?.some((p: string) => p.startsWith("write:") || p.startsWith("admin:")),
   );
@@ -168,7 +168,7 @@ async function main() {
   const applyRes = await fetch(`${BASE}/api/jobs/${job.id}/blueprint`, {
     method: "POST",
     headers: auth,
-    body: JSON.stringify({ blueprint: "seo-content" }),
+    body: JSON.stringify({ blueprint: "competitor-audit" }),
   });
   const applied = (await applyRes.json()) as any;
   check("blueprint applied", applyRes.status === 201, `status ${applyRes.status}`);
@@ -177,7 +177,7 @@ async function main() {
 
   // ── 6. the approval gate, enforced end to end ──
   const writer = applied.steps.find((s: any) => s.role === "content_writer");
-  const analyst = applied.steps.find((s: any) => s.role === "seo_analyst");
+  const analyst = applied.steps.find((s: any) => s.role === "analyst");
   const approver = applied.steps.find((s: any) => s.role === "approver");
 
   const { db: dbx } = await import("../db/client");

@@ -9,7 +9,7 @@ import { startTestDb } from "./helpers/integration-db";
  * resolved to UNRESTRICTED, not to "may do nothing". An empty set used to
  * mean both, and the caller picked one meaning.
  *
- * Concretely: the `seo-content` blueprint defines an `approver` step with no
+ * Concretely: the `competitor-audit` blueprint defines an `approver` step with no
  * tools. Under the old rule that step inherited full access — it could have
  * run a shell. The tests below pin the corrected semantics, because the
  * approval gate for customer-visible content is only real if a tool-less step
@@ -187,7 +187,7 @@ describe("business agents (Phase 5)", () => {
   // 2. The approval gate is structural
   // ═══════════════════════════════════════════════════════════════
 
-  it("the seo-content blueprint cannot let the content writer publish", async () => {
+  it("the competitor-audit blueprint cannot let the content writer publish", async () => {
     const { s, job } = await fixture("ApprovalGate");
     const { findBlueprint, applyBlueprint } = await import("../services/business/blueprints");
     const { authorizeToolCall } = await import("../services/jobs/orchestrator");
@@ -195,7 +195,7 @@ describe("business agents (Phase 5)", () => {
     const { jobAgents } = await import("../db/schema/jobs");
     const { eq } = await import("drizzle-orm");
 
-    const bp = findBlueprint("seo-content")!;
+    const bp = findBlueprint("competitor-audit")!;
     expect(bp).toBeDefined();
 
     const { participantIds } = await applyBlueprint(s.workspaceId, job.id, bp);
@@ -204,7 +204,7 @@ describe("business agents (Phase 5)", () => {
     const rows = await db.select().from(jobAgents).where(eq(jobAgents.jobId, job.id));
     const writer = rows.find((r) => r.role === "content_writer")!;
     const approver = rows.find((r) => r.role === "approver")!;
-    const analyst = rows.find((r) => r.role === "seo_analyst")!;
+    const analyst = rows.find((r) => r.role === "analyst")!;
 
     // The gate is a missing permission, not a prompt. A writer told "you may
     // publish" still cannot, because no permission in its set allows it.
@@ -269,7 +269,7 @@ describe("business agents (Phase 5)", () => {
     const { jobAgents } = await import("../db/schema/jobs");
     const { eq, asc } = await import("drizzle-orm");
 
-    const bp = findBlueprint("seo-content")!;
+    const bp = findBlueprint("competitor-audit")!;
     await applyBlueprint(s.workspaceId, job.id, bp);
 
     const rows = await db
@@ -281,7 +281,7 @@ describe("business agents (Phase 5)", () => {
     // Research must come after analysis and content after research, or the
     // pipeline reads the board before anything is on it.
     expect(rows.map((r) => r.role)).toEqual([
-      "seo_analyst",
+      "analyst",
       "researcher",
       "content_writer",
       "approver",

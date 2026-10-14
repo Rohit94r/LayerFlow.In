@@ -133,6 +133,24 @@ export const AGENT_MARKETPLACE_TEMPLATES: AgentTemplate[] = [
       { key: "shell", label: "Run commands", description: "Never runs shell commands.", category: "High risk", mode: "deny" },
     ],
   },
+  {
+    key: "competitor_audit",
+    name: "Competitor Audit",
+    description:
+      "Measures your site against the competitors you name, pulls the real on-page numbers for each, and returns a ranked list of where they beat you — every figure traceable to the page it came from.",
+    category: "Research",
+    estimatedCost: "$0.30-$1.50 per audit",
+    expectedOutcome:
+      "A ranked competitive gap list: who outranks you, on what, and the evidence behind each claim.",
+    defaultSchedule: "On demand",
+    permissions: [
+      { key: "search", label: "Find competitors", description: "Search for the competitors you name.", category: "Discovery", mode: "allow_always" },
+      { key: "fetch_url", label: "Measure pages", description: "Open your site and theirs and read the on-page signals.", category: "Discovery", mode: "allow_always" },
+      { key: "read_file", label: "Read your notes", description: "Read a requirements or brand-notes file when you upload one.", category: "Your machine", mode: "allow_once" },
+      { key: "write_file", label: "Save the report", description: "Save the findings brief for you to review.", category: "Writing", mode: "allow_always" },
+      { key: "shell", label: "Run commands", description: "Never runs shell commands and never contacts anyone.", category: "High risk", mode: "deny" },
+    ],
+  },
 ];
 
 function normalizeMetrics(input?: Partial<AgentMetrics> | null): AgentMetricsJson {

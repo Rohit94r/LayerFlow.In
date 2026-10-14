@@ -65,26 +65,27 @@ const READ_ONLY_CEILING = [
 
 export const BLUEPRINTS: Blueprint[] = [
   {
-    id: "seo-content",
-    name: "Competitor SEO report → content draft",
+    id: "competitor-audit",
+    name: "Competitor audit → findings brief",
     description:
-      "Measures your site against named competitors, researches the gaps, drafts content to close them, and stops for a human to approve.",
+      "Measures your site against named competitors, researches where they beat you, drafts the findings brief, and stops for a human to approve it.",
     valueLine:
-      "The gap report a business owner would otherwise spend a week producing, plus a draft that closes the top gap.",
+      "The competitive gap report a founder or agency would otherwise spend a week producing, plus a brief that ranks what to fix first.",
     steps: [
       {
-        role: "seo_analyst",
-        // Full ceiling. This is the only step allowed to spend network calls.
+        role: "analyst",
+        // Full ceiling. The only step allowed to spend network calls.
         permissions: READ_ONLY_CEILING,
       },
       {
         role: "researcher",
-        // Narrows: no audit tools needed, only fetching what the analyst found.
+        // Narrows: no measurement tools needed, only fetching what the
+        // analyst found.
         permissions: ["execute:fetch_url"],
       },
       {
         role: "content_writer",
-        // Reads sources and our own content. Deliberately NO write:files —
+        // Reads sources and our own files. Deliberately NO write:files —
         // this is the approval gate. The writer cannot publish because no
         // permission in this set could let it, regardless of what it is told.
         permissions: ["execute:fetch_url", "read:files"],
@@ -98,14 +99,15 @@ export const BLUEPRINTS: Blueprint[] = [
     ],
   },
   {
-    id: "site-audit",
-    name: "Single-site on-page audit",
+    id: "single-site-audit",
+    name: "Single-site measurement pass",
     description:
-      "Measures one site end to end and returns a prioritised on-page findings list. No content produced.",
-    valueLine: "A full on-page audit of any site, with every number traceable to the page it came from.",
+      "Measures one site end to end and returns a prioritised findings list. Nothing is written and nobody is contacted.",
+    valueLine:
+      "A full measurement pass over any site, with every number traceable to the page it came from.",
     steps: [
       {
-        role: "seo_analyst",
+        role: "analyst",
         permissions: READ_ONLY_CEILING,
       },
     ],

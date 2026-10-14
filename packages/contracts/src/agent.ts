@@ -38,6 +38,7 @@ export const agentTemplateKeySchema = z.enum([
   "internship_hunter",
   "linkedin_outreach",
   "research",
+  "competitor_audit",
   "scholarship_finder",
   "content_repurposing",
   "meeting_followup",

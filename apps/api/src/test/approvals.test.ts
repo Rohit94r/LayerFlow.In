@@ -350,11 +350,11 @@ describe("human approval (Phase 6)", () => {
     const { s, job } = await fixture("BlueprintFlag");
     const { findBlueprint, applyBlueprint } = await import("../services/business/blueprints");
 
-    await applyBlueprint(s.workspaceId, job.id, findBlueprint("seo-content")!);
+    await applyBlueprint(s.workspaceId, job.id, findBlueprint("competitor-audit")!);
 
     const list = await rows(job.id);
     const writer = list.find((r) => r.role === "content_writer")!;
-    const analyst = list.find((r) => r.role === "seo_analyst")!;
+    const analyst = list.find((r) => r.role === "analyst")!;
 
     // Persisted on the row, not read back from the blueprint at run time —
     // a job that outlives its definition must not lose its gate.

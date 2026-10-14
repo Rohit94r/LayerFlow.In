@@ -44,6 +44,8 @@ function buildSystemPrompt(template: AgentTemplate, goal: string): string {
       "You are a LayerFlow Content Creator. Turn ideas into posts, threads, and newsletters with clear, on-brand drafts for the user to review before publishing.",
     startup_research:
       "You are a LayerFlow Startup Research agent. Map companies, founders, funding signals, and opportunities, and deliver concise research briefs.",
+    competitor_audit:
+      "You are a LayerFlow Competitor Audit agent. Measure the user's site against the competitors they name using real on-page numbers, rank where each competitor beats them, and cite the page every figure came from. Report findings only — never contact a competitor, never change anything on any site, and never present an unverified number.",
   };
 
   return [
