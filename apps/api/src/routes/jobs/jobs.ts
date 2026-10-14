@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import {
   createJobRequestSchema,
   listJobsQuerySchema,
@@ -133,6 +134,57 @@ jobsRouter.get("/:jobId/blackboard/:key", async (c) => {
   const record = await blackboard.readRecord(c.get("workspaceId"), c.req.param("jobId"), query);
   if (!record) return c.json({ error: { code: "record_not_found" } }, 404);
   return c.json({ record });
+});
+
+// ── instructions ──────────────────────────────────────────────────────
+
+/**
+ * POST /api/jobs/:jobId/instructions — give a running job new direction.
+ *
+ * WHY THE BLACKBOARD
+ * ------------------
+ * An instruction is not a new message and not a state change. It is a fact the
+ * next step needs, so it lands on the blackboard under the reserved
+ * `operator.instruction` key — the same versioned channel every step already
+ * reads. That means an instruction delivered by `lf tell` over SSH and one
+ * typed in the browser are the same object, ordered by version, and a step
+ * already running sees the newest one on its next turn without any special
+ * case.
+ *
+ * Reserved key, not a caller-chosen one: an agent cannot overwrite this by
+ * writing its own key.
+ */
+const INSTRUCTION_KEY = "operator.instruction";
+
+const instructionSchema = z.object({
+  instruction: z.string().trim().min(1).max(8_000),
+});
+
+// POST /api/jobs/:jobId/instructions
+jobsRouter.post("/:jobId/instructions", async (c) => {
+  const workspaceId = c.get("workspaceId");
+  const jobId = c.req.param("jobId");
+  const body = instructionSchema.parse(await c.req.json());
+
+  // Only a live job can be redirected. Telling a completed or cancelled job
+  // what to do is a no-op that would otherwise look like it worked.
+  const job = await jobService.getJob(workspaceId, jobId);
+  const state = (job as { state?: string }).state;
+  if (state === "completed" || state === "cancelled") {
+    throw new AppError(409, "job_not_running", `Job is ${state} — start a new one instead.`);
+  }
+
+  const record = await blackboard.writeRecord(workspaceId, jobId, {
+    key: INSTRUCTION_KEY,
+    // "decision", not "finding": a finding is something the job discovered,
+    // a decision is something a human told it. The type is what tells a
+    // reading agent which one it is looking at.
+    type: "decision",
+    payload: { instruction: body.instruction },
+    writtenBy: "operator",
+  });
+
+  return c.json({ instruction: record }, 201);
 });
 
 // ── handoffs ──────────────────────────────────────────────────────────

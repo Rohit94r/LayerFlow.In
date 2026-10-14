@@ -267,3 +267,69 @@ func mustAPIKey(cfg *config.Config) string {
 	}
 	return key
 }
+
+// newTellCmd creates the `lf tell` command.
+//
+// This is the third leg of the loop and the one that was entirely missing:
+// the terminal could look at a job and clear its gates, but there was no way to
+// redirect one that was going the wrong way. `lf tell` writes the instruction
+// onto the job's blackboard under the reserved `operator.instruction` key — the
+// same versioned channel every step already reads — so an instruction typed
+// over SSH is the same object as one typed in the browser, and a step already
+// running picks up the newest version on its next turn.
+func newTellCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "tell <instruction>",
+		Short: "Give a running job new instructions",
+		Long: `Send an instruction to the job you are attached to.
+
+The instruction lands on the job's blackboard, so a step already running sees
+it on its next turn. Use it to redirect work, narrow scope, or tell an agent to
+stop chasing something that is not paying off.
+
+  lf tell "ignore their pricing page, they have none"
+  lf tell job_abc123 "just do the two biggest gaps"`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			explicit := ""
+			if len(args) > 1 {
+				explicit = strings.TrimSpace(args[0])
+				args = args[1:]
+			}
+			return runTell(explicit, strings.Join(args, " "))
+		},
+	}
+	return cmd
+}
+
+func runTell(explicit, instruction string) error {
+	instruction = strings.TrimSpace(instruction)
+	if instruction == "" {
+		return fmt.Errorf("say what the job should do")
+	}
+
+	cfg, err := config.Load("")
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	ctx := context.Background()
+	c := cloud.NewClient(cloud.ResolveBaseURL(cfg), mustAPIKey(cfg))
+
+	jobID := explicit
+	if jobID == "" {
+		job, err := c.GetActiveJob(ctx)
+		if err != nil {
+			return fmt.Errorf("%w (run 'lf doctor' to check connectivity)", err)
+		}
+		if job == nil || strings.TrimSpace(job.ID) == "" {
+			return fmt.Errorf("no open job in this workspace to tell")
+		}
+		jobID = job.ID
+	}
+
+	if err := c.SendInstruction(ctx, jobID, instruction); err != nil {
+		return err
+	}
+	fmt.Printf("Told %s:\n  %s\n", jobID, instruction)
+	return nil
+}

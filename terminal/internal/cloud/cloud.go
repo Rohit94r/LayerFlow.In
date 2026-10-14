@@ -319,6 +319,43 @@ func (c *Client) DecideApproval(ctx context.Context, jobID, approvalID, decision
 	return out.Approval, nil
 }
 
+// SendInstruction gives a running job new direction.
+//
+// Lands on the job's blackboard under the reserved `operator.instruction` key,
+// which is the same versioned channel every step already reads — so this is
+// indistinguishable from an instruction typed in the browser, and a step
+// already running picks up the newest version on its next turn.
+func (c *Client) SendInstruction(ctx context.Context, jobID, instruction string) error {
+	req, err := c.post(ctx, "/api/jobs/"+jobID+"/instructions", map[string]any{
+		"instruction": instruction,
+	})
+	if err != nil {
+		return err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("send instruction: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return ErrInvalidKey
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("no such job: %s", jobID)
+	}
+	if resp.StatusCode == http.StatusConflict {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("job is not running: %s", strings.TrimSpace(string(detail)))
+	}
+	if resp.StatusCode >= 400 {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("send instruction failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	return nil
+}
+
 // GetJobContext returns a job plus its shared blackboard and budget position.
 func (c *Client) GetJobContext(ctx context.Context, jobID string) (*JobContext, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/jobs/"+jobID+"/context", nil)

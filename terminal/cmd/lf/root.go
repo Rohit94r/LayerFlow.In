@@ -69,6 +69,7 @@ func init() {
 		newJobsCmd(),
 		newApproveCmd(),
 		newRejectCmd(),
+		newTellCmd(),
 	)
 }
 

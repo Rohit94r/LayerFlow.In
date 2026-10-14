@@ -125,6 +125,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |
 | `lf approve [id]` | Approve a step waiting on you and continue the run |
 | `lf reject [id] --note "…"` | Reject a step (a note is required) |
+| `lf tell "<instruction>"` | Redirect a running job |
 | `lf mcp list/add/remove/health` | MCP server management |
 | `lf daemon start/stop/status` | Background daemon |
 | `lf content plan/draft/status/keywords/cron` | Content marketing automation |
