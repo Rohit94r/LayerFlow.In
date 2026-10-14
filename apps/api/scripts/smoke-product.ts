@@ -89,7 +89,7 @@ async function main() {
   if (jobId) {
     const { r: br, j: applied } = await b<any>(`/api/jobs/${jobId}/blueprint`, {
       method: "POST",
-      body: JSON.stringify({ blueprint: "seo-content" }),
+      body: JSON.stringify({ blueprint: "competitor-audit" }),
     });
     const steps = applied?.steps ?? [];
     check("blueprint composes", br.ok && steps.length === 4, steps.map((s: any) => s.role).join(" → "));
