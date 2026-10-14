@@ -4,27 +4,50 @@ import {
   Bot,
   BookUser,
   CheckCircle2,
+  DollarSign,
   Clock,
-  MessageSquareWarning,
   Sparkles,
   TerminalSquare,
 } from "@/components/ui/icons";
 import { Badge } from "@/components/ui/badge";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
-import { NAV_GROUPS } from "@/lib/config/navigation";
 import { workspaceService } from "@/lib/services/workspace";
-import { rescueService } from "@/lib/services/rescue";
-import { promptService } from "@/lib/services/prompts";
 import { agentsService } from "@/lib/services/agents";
 import { chatService } from "@/lib/services/chat";
 import { memoryService } from "@/lib/services/memory";
 import { syncService } from "@/lib/services/sync";
 import { notificationsService } from "@/lib/services/notifications";
+import { jobsService, formatUsd } from "@/lib/services/jobs";
 import { apiFetch, getServerCookieHeader } from "@/lib/api/client";
-import { listRunsResponseSchema, type Run } from "@layerflow/contracts";
+import {
+  listRunsResponseSchema,
+  type Run,
+  type JobDto,
+} from "@layerflow/contracts";
 import { timeAgo } from "@/lib/data/providers";
 import { QuickSearch } from "@/components/features/home/quick-search";
 import { TerminalActivity } from "@/components/features/home/terminal-activity";
+
+/**
+ * The home page answers one question: what needs me?
+ *
+ * It used to answer a different one. It fetched ten sources and led with
+ * navigation — Continue Chatting, Continue Terminal, a grid of every product
+ * surface — while showing neither of the two things a job actually blocks on:
+ * a gate waiting for approval, or a job burning budget. It also computed four
+ * stat tiles and rendered one of them, and spent a request on rescue reports
+ * purely to feed the tile it did not render.
+ *
+ * Order here is deliberate, and it is the order of "how long has this been
+ * hurting me":
+ *
+ *   1. Needs you   — a human gate is open. Nothing moves until you act.
+ *   2. Running     — jobs in flight, with budget. This is the spending.
+ *   3. Everything else — conversations, agents, notifications, memory.
+ *
+ * Sections render only when they have something to say. An empty panel is
+ * noise on a dashboard whose job is to be short.
+ */
 
 async function listRecentRuns(limit = 5): Promise<Run[] | null> {
   try {
@@ -40,326 +63,454 @@ async function listRecentRuns(limit = 5): Promise<Run[] | null> {
   }
 }
 
-function greeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
+/** A job is "live" while it can still change state or still spend. */
+const LIVE_STATES = new Set(["open", "running", "blocked"]);
+
+// Badges take a `tone`, not a className — see components/ui/badge.tsx.
+const STATE_TONE: Record<string, "neutral" | "sky" | "amber" | "green" | "red" | "mint"> = {
+  open: "neutral",
+  running: "sky",
+  blocked: "amber",
+  completed: "green",
+  failed: "red",
+  cancelled: "neutral",
+};
+
+type PendingApproval = {
+  jobId: string;
+  jobTitle: string;
+  approvalId: string;
+  title: string;
+  role: string | null;
+};
+
+/**
+ * Pending human gates across the workspace.
+ *
+ * There is no "list every pending approval" endpoint — approvals hang off a
+ * job. Rather than add one for a dashboard, this asks only the LIVE jobs
+ * (capped), which is both bounded and exactly the set that can be waiting.
+ * A terminal job's approvals are history, not work.
+ */
+async function pendingApprovals(jobs: JobDto[]): Promise<PendingApproval[]> {
+  const live = jobs.filter((j) => LIVE_STATES.has(j.state)).slice(0, 5);
+  const found: PendingApproval[] = [];
+
+  await Promise.all(
+    live.map(async (job) => {
+      try {
+        const res = await jobsService.listApprovals(job.id);
+        if (res.pending) {
+          found.push({
+            jobId: job.id,
+            jobTitle: job.title || "Untitled job",
+            approvalId: res.pending.id,
+            title: res.pending.title,
+            role: null,
+          });
+        }
+      } catch {
+        // A job whose approvals cannot be read is simply not shown as waiting.
+        // The dashboard must not fail because one job is unreadable.
+      }
+    }),
+  );
+
+  return found;
 }
 
-const today = new Date().toLocaleDateString("en-US", {
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-});
-
 export default async function HomePage() {
-  const [timeline, costs, reports, prompts, agents, sessions, memories, notifications, runs, syncOps] = await Promise.all([
-    workspaceService.listTimeline().catch(() => null),
-    workspaceService.getCostAnalytics().catch(() => null),
-    rescueService.listRescueReports().catch(() => null),
-    promptService.listPrompts().catch(() => null),
-    agentsService.list().catch(() => null),
-    chatService.list({ limit: 8 }).catch(() => null),
-    memoryService.list({ limit: 3 }).catch(() => null),
-    notificationsService.listServer({ limit: 10 }).catch(() => null),
-    listRecentRuns(5),
-    syncService.operationsServer({ limit: 6 }).catch(() => null),
-  ]);
+  const [costs, agents, sessions, memories, notifications, runs, syncOps, jobList] =
+    await Promise.all([
+      workspaceService.getCostAnalytics().catch(() => null),
+      agentsService.list().catch(() => null),
+      chatService.list({ limit: 8 }).catch(() => null),
+      memoryService.list({ limit: 3 }).catch(() => null),
+      notificationsService.listServer({ limit: 10 }).catch(() => null),
+      listRecentRuns(5),
+      syncService.operationsServer({ limit: 6 }).catch(() => null),
+      jobsService.list({ limit: 20 }).catch(() => null),
+    ]);
 
   const ops = syncOps?.operations ?? null;
+  const jobs = jobList?.jobs ?? [];
+  const liveJobs = jobs.filter((j) => LIVE_STATES.has(j.state));
+  const waiting = await pendingApprovals(jobs);
 
+  const agentList = agents?.agents ?? [];
+  const runningAgents = agentList.filter((a) => a.status === "active");
   const chatSessions = sessions?.sessions ?? [];
-  const latest = chatSessions[0] ?? null;
-  const runningAgents = (agents?.agents ?? []).filter((a) => a.status === "active");
+  const memoryList = memories?.memories ?? [];
   const unread = (notifications?.notifications ?? []).filter((n) => !n.read);
-  const recentEvents = [...(timeline ?? [])]
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-    .slice(0, 5);
 
-  const stats = [
-    {
-      label: "Monthly spend",
-      value: costs ? `$${costs.monthlySpend.toFixed(2)}` : "—",
-      icon: Clock,
-    },
-    { label: "Continue Packs", value: String((reports ?? []).length), icon: MessageSquareWarning },
-    { label: "Conversations", value: String(chatSessions.length || "—"), icon: BookUser },
-    { label: "Active agents", value: String(runningAgents.length), icon: Bot },
-  ];
+  const monthSpend = costs?.monthlySpend ?? null;
+  const monthSavings = costs?.monthlySavings ?? null;
 
   return (
-    <div className="space-y-8">
-      {/* ── Header ───────────────────────────────────────── */}
-      <div className="flex flex-wrap items-end justify-between gap-5">
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-faint">{today}</p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">{greeting()}, there</h1>
-          <p className="mt-1.5 text-sm text-muted">Pick up where you left off — chat, agents and terminal sessions are one click away.</p>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">
+            {new Date().getHours() < 12
+              ? "Good morning"
+              : new Date().getHours() < 18
+                ? "Good afternoon"
+                : "Good evening"}
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            {waiting.length > 0
+              ? `${waiting.length} step${waiting.length === 1 ? "" : "s"} waiting on you.`
+              : liveJobs.length > 0
+                ? `${liveJobs.length} job${liveJobs.length === 1 ? "" : "s"} running.`
+                : "Nothing running right now."}
+          </p>
         </div>
         <QuickSearch />
+      </header>
+
+      {/* ── 1. What needs you ─────────────────────────────────────────── */}
+      {waiting.length > 0 ? (
+        <Panel>
+          <PanelHeader
+            title={
+              <span className="inline-flex items-center gap-2">
+                <DollarSign className="h-4 w-4 text-amber-500" />
+                Needs your approval
+              </span>
+            }
+            description="Nothing moves on these until you decide."
+          />
+          <PanelBody className="space-y-2">
+            {waiting.map((w) => (
+              <Link
+                key={w.approvalId}
+                href={`/jobs/${w.jobId}`}
+                className="flex items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 transition hover:border-amber-500/60"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-ink">{w.title}</p>
+                  <p className="mt-0.5 truncate text-xs text-muted">{w.jobTitle}</p>
+                </div>
+                <span className="shrink-0 text-xs font-medium text-brand">
+                  Review →
+                </span>
+              </Link>
+            ))}
+          </PanelBody>
+        </Panel>
+      ) : null}
+
+      {/* ── 2. Work in flight, and what it has cost ───────────────────── */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Panel className="lg:col-span-2">
+          <PanelHeader
+            title={
+              <span className="inline-flex items-center gap-2">
+                <Clock className="h-4 w-4 text-muted" />
+                Jobs
+              </span>
+            }
+            description={
+              liveJobs.length > 0
+                ? "Open and running work, newest first."
+                : "Nothing running. Start one from Chat or the terminal."
+            }
+          />
+          <PanelBody className="space-y-2">
+            {jobs.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted">
+                No jobs yet. Describe what you want in{" "}
+                <Link href="/chat" className="text-brand hover:underline">
+                  Chat
+                </Link>{" "}
+                and it becomes one.
+              </p>
+            ) : (
+              jobs.slice(0, 6).map((job) => {
+                const spent = job.spentMicro ?? 0;
+                const budget = job.budgetMicro ?? 0;
+                const pct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : null;
+                return (
+                  <Link
+                    key={job.id}
+                    href={`/jobs/${job.id}`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 transition hover:border-border-strong"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium text-ink">
+                          {job.title}
+                        </span>
+                        <Badge tone={STATE_TONE[job.state] ?? "neutral"} className="shrink-0 text-[10px]">
+                          {job.state}
+                        </Badge>
+                        {job.origin === "terminal" ? (
+                          <span className="shrink-0 text-[10px] text-faint">terminal</span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs text-muted">
+                        {spent > 0 || budget > 0
+                          ? `${formatUsd(spent)}${budget > 0 ? ` of ${formatUsd(budget)}` : ""}`
+                          : "No budget set"}
+                        {job.createdAt ? ` · ${timeAgo(job.createdAt)}` : ""}
+                      </p>
+                    </div>
+                    {pct !== null && pct > 0 ? (
+                      <div
+                        className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-border"
+                        role="progressbar"
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className={`h-full rounded-full ${
+                            pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-amber-500" : "bg-brand"
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    ) : null}
+                  </Link>
+                );
+              })
+            )}
+          </PanelBody>
+        </Panel>
+
+        {/* ── 3. The money ─────────────────────────────────────────────── */}
+        <div className="space-y-4">
+          <Panel>
+            <PanelHeader
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <DollarSign className="h-4 w-4 text-muted" />
+                  This month
+                </span>
+              }
+            />
+            <PanelBody>
+              <p className="text-2xl font-semibold tabular-nums text-ink">
+                {monthSpend !== null ? formatUsd(Math.round(monthSpend * 1e6)) : "—"}
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                {monthSavings !== null && monthSavings > 0
+                  ? `${formatUsd(Math.round(monthSavings * 1e6))} saved by routing`
+                  : "No routing savings recorded yet"}
+              </p>
+            </PanelBody>
+          </Panel>
+
+          <TerminalActivity runs={runs ?? null} ops={ops} />
+
+          <Panel>
+            <PanelHeader
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <Bot className="h-4 w-4 text-muted" />
+                  Agents
+                </span>
+              }
+              action={
+                <Link href="/agents" className="text-xs font-medium text-brand hover:underline">
+                  Manage
+                </Link>
+              }
+            />
+            <PanelBody className="space-y-1">
+              {agentList.length === 0 ? (
+                <p className="py-4 text-center text-sm text-muted">
+                  No agents yet.{" "}
+                  <Link href="/agents/new" className="text-brand hover:underline">
+                    Hire one
+                  </Link>
+                  .
+                </p>
+              ) : (
+                agentList.slice(0, 4).map((a) => (
+                  <Link
+                    key={a.id}
+                    href={`/agents/${a.id}`}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 transition hover:bg-bg-soft"
+                  >
+                    <span className="truncate text-sm text-ink">{a.name}</span>
+                    <span
+                      className={`shrink-0 text-[10px] ${
+                        a.status === "active" ? "text-emerald-600 dark:text-emerald-400" : "text-faint"
+                      }`}
+                    >
+                      {a.status}
+                    </span>
+                  </Link>
+                ))
+              )}
+            </PanelBody>
+          </Panel>
+        </div>
       </div>
 
-      {/* ── Priority row ─────────────────────────────────── */}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {/* Continue Chatting */}
-        <Link
-          href="/chat"
-          className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-surface/40 p-5 transition-all duration-150 hover:border-brand hover:bg-surface-2/40"
-        >
-          <div className="flex items-start justify-between">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-brand">
-              <BookUser className="h-5 w-5" />
-            </span>
-            <ArrowRight className="h-4 w-4 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
-          </div>
-          <div className="mt-6">
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-brand">Continue Chatting</p>
-            <p className="mt-1 truncate text-sm font-semibold text-ink">{latest?.title ?? "Start a new conversation"}</p>
-            <p className="mt-0.5 text-[11px] text-faint">
-              {latest ? `${timeAgo(latest.lastMessageAt ?? latest.createdAt)} · ${latest.messageCount} messages` : "Most recent session"}
-            </p>
-          </div>
-        </Link>
-
-        {/* Continue Terminal Session */}
-        <Link
-          href="/terminal"
-          className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-surface/40 p-5 transition-all duration-150 hover:border-brand hover:bg-surface-2/40"
-        >
-          <div className="flex items-start justify-between">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-brand">
-              <TerminalSquare className="h-5 w-5" />
-            </span>
-            <ArrowRight className="h-4 w-4 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
-          </div>
-          <div className="mt-6">
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-brand">Continue Terminal Session</p>
-            <p className="mt-1 truncate text-sm font-semibold text-ink">
-              {runs?.length ? `${timeAgo(runs[0].createdAt)} · ${runs[0].status}` : "A fresh session awaits"}
-            </p>
-            <p className="mt-0.5 text-[11px] text-faint">
-              {runs?.length ? `${runs.length} active runs · ${runs[0].model}` : "Syncs your CLI sessions"}
-            </p>
-          </div>
-        </Link>
-
-        {/* Recent Conversations */}
-        <Panel className="xl:col-span-1">
+      {/* ── 4. Everything else ──────────────────────────────────────────── */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Panel>
           <PanelHeader
-            title="Recent Conversations"
+            title={
+              <span className="inline-flex items-center gap-2">
+                <BookUser className="h-4 w-4 text-muted" />
+                Recent conversations
+              </span>
+            }
             action={
               <Link href="/chat" className="text-xs font-medium text-brand hover:underline">
+                New
+              </Link>
+            }
+          />
+          <PanelBody className="space-y-1">
+            {chatSessions.length === 0 ? (
+              <p className="py-4 text-center text-sm text-muted">Nothing yet.</p>
+            ) : (
+              chatSessions.slice(0, 5).map((s) => (
+                <Link
+                  key={s.id}
+                  href={`/chat/${s.id}`}
+                  className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 transition hover:bg-bg-soft"
+                >
+                  <span className="truncate text-sm text-ink">{s.title || "Untitled"}</span>
+                  {s.updatedAt ? (
+                    <span className="shrink-0 text-[10px] text-faint">
+                      {timeAgo(s.updatedAt)}
+                    </span>
+                  ) : null}
+                </Link>
+              ))
+            )}
+          </PanelBody>
+        </Panel>
+
+        <Panel>
+          <PanelHeader
+            title={
+              <span className="inline-flex items-center gap-2">
+                <TerminalSquare className="h-4 w-4 text-muted" />
+                Terminal
+              </span>
+            }
+            action={
+              <Link href="/terminal" className="text-xs font-medium text-brand hover:underline">
                 Open
               </Link>
             }
           />
-          <PanelBody className="space-y-1 p-2">
-            {chatSessions.slice(0, 3).map((s) => (
-              <Link
-                key={s.id}
-                href={`/chat/${s.id}`}
-                className="block rounded-xl px-3 py-2 transition-colors hover:bg-surface-2/60"
-              >
-                <p className="truncate text-[13px] font-medium text-ink">{s.title}</p>
-                <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-faint">
-                  <span className="font-mono">{s.defaultModel?.split("/").pop() ?? "auto"}</span>
-                  <span>·</span>
-                  <span>{timeAgo(s.lastMessageAt ?? s.createdAt)}</span>
-                  {s.source === "rescue" ? <Badge tone="violet">Rescued</Badge> : null}
-                </p>
-              </Link>
-            ))}
-            {!chatSessions.length ? (
-              <p className="px-3 py-4 text-center text-xs text-faint">No conversations yet — start one above.</p>
-            ) : null}
-          </PanelBody>
-        </Panel>
-
-        {/* Active Agents */}
-        <Panel className="xl:col-span-1">
-          <PanelHeader
-            title="Active Agents"
-            action={
-              <Link href="/agents" className="text-xs font-medium text-brand hover:underline">
-                Open
-              </Link>
-            }
-          />
-          <PanelBody className="space-y-1 p-2">
-            {(agents?.agents ?? []).slice(0, 3).map((a) => (
-              <Link key={a.id} href="/agents" className="block rounded-xl px-3 py-2 transition-colors hover:bg-surface-2/60">
-                <p className="flex items-center gap-2 truncate text-[13px] font-medium text-ink">
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${a.status === "active" ? "bg-mint" : "bg-faint"}`} />
-                  {a.name}
-                </p>
-                <p className="mt-0.5 truncate text-[11px] text-faint">
-                  {a.role} · {a.runCount} runs · {timeAgo(a.lastRunAt ?? a.createdAt)}
-                </p>
-              </Link>
-            ))}
-            {!agents?.agents.length ? (
-              <p className="px-3 py-4 text-center text-xs text-faint">No agents yet — create one from the Agents page.</p>
-            ) : null}
-          </PanelBody>
-        </Panel>
-      </div>
-
-      {/* ── Terminal Activity ────────────────────────────── */}
-      <TerminalActivity runs={runs} ops={ops} />
-
-      {/* ── Secondary row ────────────────────────────────── */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        {/* Memory Highlights */}
-        <Panel>
-          <PanelHeader
-            title="Memory Highlights"
-            action={
-              <Link href="/search" className="text-xs font-medium text-brand hover:underline">
-                Search
-              </Link>
-            }
-          />
-          <PanelBody className="space-y-0.5 p-0">
-            {(memories?.memories ?? []).map((m) => (
-              <Link
-                key={m.id}
-                href="/search"
-                className="block px-5 py-3 transition-colors hover:bg-surface-2/50"
-              >
-                <p className="truncate text-[13px] font-semibold text-ink">{m.title}</p>
-                <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-faint">{m.body}</p>
-              </Link>
-            ))}
-            {!memories?.memories.length ? (
-              <p className="px-5 py-6 text-center text-xs text-faint">Nothing saved yet — save chat moments and they appear here.</p>
-            ) : null}
-          </PanelBody>
-        </Panel>
-
-        {/* Notifications */}
-        <Panel>
-          <PanelHeader
-            title="Notifications"
-            action={
-              unread.length ? (
-                <Badge tone="amber">{unread.length} new</Badge>
-              ) : undefined
-            }
-          />
-          <PanelBody className="space-y-0.5 p-0">
-            {(notifications?.notifications ?? []).slice(0, 3).map((n) => (
-              <div key={n.id} className="flex items-start gap-3 px-5 py-3">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-medium text-ink">{n.title}</p>
-                  {n.body ? <p className="mt-0.5 line-clamp-1 text-[11px] text-faint">{n.body}</p> : null}
-                  <p className="mt-0.5 text-[10px] text-faint">{timeAgo(n.createdAt)}</p>
-                </div>
-              </div>
-            ))}
-            {!notifications?.notifications.length ? (
-              <p className="px-5 py-6 text-center text-xs text-faint">You&apos;re all caught up.</p>
-            ) : null}
-          </PanelBody>
-        </Panel>
-
-        {/* Team Activity */}
-        <Panel>
-          <PanelHeader
-            title="Team Activity"
-            action={
-              <Link href="/history" className="text-xs font-medium text-brand hover:underline">
-                View all
-              </Link>
-            }
-          />
-          <PanelBody className="space-y-0.5 p-0">
-            {recentEvents.length ? (
-              recentEvents.map((evt) => (
-                <div key={evt.id} className="flex items-start gap-3 px-5 py-3">
-                  <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-surface-2 text-brand">
-                    <CheckCircle2 className="h-3 w-3" />
+          <PanelBody className="space-y-2">
+            {runs && runs.length > 0 ? (
+              runs.slice(0, 3).map((r) => (
+                <div key={r.id} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 truncate text-xs text-ink">
+                    {r.provider} · {r.model}
                   </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-[13px] font-medium text-ink">{evt.title}</p>
-                    <p className="mt-0.5 line-clamp-1 text-[11px] text-faint">{evt.description}</p>
-                  </div>
+                  <span className="shrink-0 text-[10px] text-faint">
+                    {r.createdAt ? timeAgo(r.createdAt) : ""}
+                  </span>
                 </div>
               ))
             ) : (
-              <p className="px-5 py-6 text-center text-xs text-faint">The workspace is quiet — start a chat or sync a terminal session to see activity here.</p>
+              <p className="py-2 text-xs text-muted">
+                No terminal runs yet. Install with{" "}
+                <code className="font-mono text-[11px]">lf</code> and your runs land here.
+              </p>
+            )}
+            {ops && ops.length > 0 ? (
+              <p className="text-[10px] text-faint">
+                {ops.length} sync operation{ops.length === 1 ? "" : "s"}
+              </p>
+            ) : null}
+          </PanelBody>
+        </Panel>
+
+        <Panel>
+          <PanelHeader
+            title={
+              <span className="inline-flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-muted" />
+                Notifications
+                {unread.length > 0 ? (
+                  <span className="text-[10px] font-medium text-brand">
+                    {unread.length} new
+                  </span>
+                ) : null}
+              </span>
+            }
+          />
+          <PanelBody className="space-y-1">
+            {(notifications?.notifications ?? []).length === 0 ? (
+              <p className="py-4 text-center text-sm text-muted">All clear.</p>
+            ) : (
+              (notifications?.notifications ?? []).slice(0, 5).map((n) => (
+                <div key={n.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5">
+                  <CheckCircle2
+                    className={`mt-0.5 h-3 w-3 shrink-0 ${
+                      n.read ? "text-faint" : "text-brand"
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs text-ink">{n.title}</p>
+                    {n.body ? (
+                      <p className="line-clamp-2 text-[10px] text-muted">{n.body}</p>
+                    ) : null}
+                  </div>
+                </div>
+              ))
             )}
           </PanelBody>
         </Panel>
       </div>
 
-      {/* ── Recent prompts + everything else ─────────────── */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Panel className="lg:col-span-1">
+      {/* ── 5. Long-tail value, only when there is some ─────────────────── */}
+      {memoryList.length > 0 ? (
+        <Panel>
           <PanelHeader
-            title="Saved Prompts"
+            title="Memory"
+            description="What your agents have kept from previous work."
             action={
-              <Link href="/history" className="text-xs font-medium text-brand hover:underline">
-                Open
+              <Link href="/memory" className="text-xs font-medium text-brand hover:underline">
+                All
+                <ArrowRight className="ml-0.5 inline h-3 w-3" />
               </Link>
             }
           />
-          <PanelBody className="space-y-0.5 p-0">
-            {(prompts ?? []).slice(0, 4).map((p) => (
+          <PanelBody className="grid gap-2 sm:grid-cols-3">
+            {memoryList.slice(0, 3).map((m) => (
               <Link
-                key={p.id}
-                href="/history"
-                className="block px-5 py-3 transition-colors hover:bg-surface-2/50"
+                key={m.id}
+                href="/memory"
+                className="rounded-xl border border-border px-3 py-2.5 transition hover:border-border-strong"
               >
-                <p className="truncate text-[13px] font-medium text-ink">{p.title}</p>
-                <p className="mt-0.5 flex items-center justify-between text-[11px] text-faint">
-                  <span>{p.source === "improve" ? "Improved" : "Saved"}</span>
-                  <span>{timeAgo(p.updatedAt)}</span>
-                </p>
+                <p className="line-clamp-2 text-xs text-ink">{m.title || m.body}</p>
               </Link>
             ))}
-            {!prompts?.length ? (
-              <p className="px-5 py-6 text-center text-xs text-faint">Save prompts from History and they show up here.</p>
-            ) : null}
           </PanelBody>
         </Panel>
+      ) : null}
 
-        <div className="lg:col-span-2">
-          <h2 className="mb-3 text-sm font-semibold tracking-tight text-ink">Everything in LayerFlow</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {NAV_GROUPS.flatMap((g) => g.items).map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="group flex items-center gap-3 rounded-xl border border-border bg-surface/40 p-3 transition-colors duration-150 hover:border-border-strong hover:bg-surface-2/50"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2">
-                  <item.icon className="h-4 w-4 text-brand" />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-semibold text-ink transition-colors group-hover:text-brand">
-                    {item.label}
-                  </p>
-                  <p className="truncate text-[11px] text-faint">{item.description}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* ── Cost summary strip ───────────────────────────── */}
-      {costs ? (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-border bg-surface/40 px-5 py-4">
-          <p className="inline-flex items-center gap-2 text-sm font-medium text-ink">
-            <Sparkles className="h-4 w-4 text-brand-2" />
-            This month: <span className="font-mono font-semibold text-brand">${costs.monthlySpend.toFixed(2)}</span>
-          </p>
-          <p className="text-xs text-faint">
-            {stats[0].label.toLowerCase()} — saving {costs.monthlySavings > 0 ? `$${costs.monthlySavings.toFixed(2)}` : "—"} this cycle
-          </p>
-        </div>
+      {runningAgents.length === 0 && agentList.length === 0 ? (
+        <Panel>
+          <PanelBody className="flex flex-wrap items-center justify-between gap-4 py-8">
+            <div>
+              <p className="text-sm font-medium text-ink">You do not have an agent yet</p>
+              <p className="mt-1 max-w-md text-sm text-muted">
+                An agent is a worker you hire once: it keeps its own permissions, its
+                own budget, and asks before it does anything you would not.
+              </p>
+            </div>
+            <Link
+              href="/agents/new"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white transition hover:opacity-90"
+            >
+              Hire your first agent
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </PanelBody>
+        </Panel>
       ) : null}
     </div>
   );
