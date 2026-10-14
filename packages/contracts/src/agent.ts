@@ -52,10 +52,19 @@ export type AgentTemplateKey = z.infer<typeof agentTemplateKeySchema>;
 export const agentStatusSchema = z.enum(["active", "paused"]);
 export type AgentStatus = z.infer<typeof agentStatusSchema>;
 
-export const agentRunStatusSchema = z.enum(["queued", "running", "succeeded", "failed"]);
+export const agentRunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+]);
 export type AgentRunStatus = z.infer<typeof agentRunStatusSchema>;
 
-export const agentPermissionModeSchema = z.enum(["allow_once", "allow_always", "deny"]);
+export const agentPermissionModeSchema = z.enum([
+  "allow_once",
+  "allow_always",
+  "deny",
+]);
 export type AgentPermissionMode = z.infer<typeof agentPermissionModeSchema>;
 
 export const agentPermissionDefinitionSchema = z.object({
@@ -65,7 +74,9 @@ export const agentPermissionDefinitionSchema = z.object({
   category: z.string().max(80).optional(),
   mode: agentPermissionModeSchema.default("deny"),
 });
-export type AgentPermissionDefinition = z.infer<typeof agentPermissionDefinitionSchema>;
+export type AgentPermissionDefinition = z.infer<
+  typeof agentPermissionDefinitionSchema
+>;
 
 export const agentMetricsSchema = z.object({
   jobsFound: z.number().int().nonnegative().default(0),
@@ -176,7 +187,13 @@ export const agentPermissionSchema = z.object({
 });
 export type AgentPermission = z.infer<typeof agentPermissionSchema>;
 
-export const agentStepStatusSchema = z.enum(["queued", "running", "waiting", "completed", "failed"]);
+export const agentStepStatusSchema = z.enum([
+  "queued",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+]);
 export type AgentStepStatus = z.infer<typeof agentStepStatusSchema>;
 
 export const agentStepSchema = z.object({
@@ -195,7 +212,12 @@ export const agentStepSchema = z.object({
 });
 export type AgentStep = z.infer<typeof agentStepSchema>;
 
-export const agentApprovalStatusSchema = z.enum(["pending", "approved", "rejected", "edited"]);
+export const agentApprovalStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "rejected",
+  "edited",
+]);
 export type AgentApprovalStatus = z.infer<typeof agentApprovalStatusSchema>;
 
 export const agentApprovalSchema = z.object({
@@ -238,7 +260,13 @@ export const agentDocumentSchema = z.object({
   agentId: idSchema,
   workspaceId: idSchema,
   fileId: idSchema.nullish(),
-  documentType: z.enum(["resume", "cover_letter", "portfolio", "certificate", "other"]),
+  documentType: z.enum([
+    "resume",
+    "cover_letter",
+    "portfolio",
+    "certificate",
+    "other",
+  ]),
   title: z.string(),
   fileName: z.string().nullish(),
   mimeType: z.string().nullish(),
@@ -346,7 +374,32 @@ export type UpdateAgentResponse = z.infer<typeof updateAgentResponseSchema>;
 export const listAgentTemplatesResponseSchema = z.object({
   templates: z.array(agentTemplateSchema),
 });
-export type ListAgentTemplatesResponse = z.infer<typeof listAgentTemplatesResponseSchema>;
+export type ListAgentTemplatesResponse = z.infer<
+  typeof listAgentTemplatesResponseSchema
+>;
+
+/**
+ * GET /api/agents/tools
+ *
+ * The catalog is served by the API rather than hardcoded in the web app
+ * because the registry is the only thing that knows what actually exists.
+ * A client-side copy drifts: a tool gets renamed or added server-side and the
+ * picker keeps offering the old name, which then fails at run time with an
+ * "unknown tool" error that surfaces only inside an agent's logs.
+ */
+export const agentToolCatalogResponseSchema = z.object({
+  tools: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      /** Coarse blast radius, so a picker can group and warn without hardcoding. */
+      risk: z.enum(["read", "write", "network", "execute", "delegate"]),
+    }),
+  ),
+});
+export type AgentToolCatalogResponse = z.infer<
+  typeof agentToolCatalogResponseSchema
+>;
 
 /** GET /api/agents */
 export const listAgentsResponseSchema = z.object({
@@ -383,7 +436,9 @@ export const createAgentRunRequestSchema = z.object({
 export type CreateAgentRunRequest = z.infer<typeof createAgentRunRequestSchema>;
 
 export const createAgentRunResponseSchema = z.object({ run: agentRunSchema });
-export type CreateAgentRunResponse = z.infer<typeof createAgentRunResponseSchema>;
+export type CreateAgentRunResponse = z.infer<
+  typeof createAgentRunResponseSchema
+>;
 
 export const startAgentResponseSchema = z.object({
   agent: agentSchema,
@@ -441,13 +496,17 @@ export const agentApprovalDecisionRequestSchema = z.object({
   note: z.string().max(2_000).optional(),
   editedPayload: jsonObjectSchema.optional(),
 });
-export type AgentApprovalDecisionRequest = z.infer<typeof agentApprovalDecisionRequestSchema>;
+export type AgentApprovalDecisionRequest = z.infer<
+  typeof agentApprovalDecisionRequestSchema
+>;
 
 export const agentApprovalDecisionResponseSchema = z.object({
   approval: agentApprovalSchema,
   agent: agentSchema,
 });
-export type AgentApprovalDecisionResponse = z.infer<typeof agentApprovalDecisionResponseSchema>;
+export type AgentApprovalDecisionResponse = z.infer<
+  typeof agentApprovalDecisionResponseSchema
+>;
 
 /** POST /api/agents/:id/upload-resume */
 export const uploadAgentResumeRequestSchema = z.object({
@@ -457,12 +516,16 @@ export const uploadAgentResumeRequestSchema = z.object({
   sizeBytes: z.number().int().nonnegative().optional(),
   extraction: jsonObjectSchema.optional(),
 });
-export type UploadAgentResumeRequest = z.infer<typeof uploadAgentResumeRequestSchema>;
+export type UploadAgentResumeRequest = z.infer<
+  typeof uploadAgentResumeRequestSchema
+>;
 
 export const uploadAgentResumeResponseSchema = z.object({
   document: agentDocumentSchema,
 });
-export type UploadAgentResumeResponse = z.infer<typeof uploadAgentResumeResponseSchema>;
+export type UploadAgentResumeResponse = z.infer<
+  typeof uploadAgentResumeResponseSchema
+>;
 
 /** GET/POST /api/agents/:id/schedule */
 export const agentScheduleSchema = z.object({
@@ -477,13 +540,21 @@ export const setAgentScheduleRequestSchema = z.object({
   timezone: z.string().min(1).max(64).default("UTC"),
   enabled: z.boolean().optional(),
 });
-export type SetAgentScheduleRequest = z.infer<typeof setAgentScheduleRequestSchema>;
+export type SetAgentScheduleRequest = z.infer<
+  typeof setAgentScheduleRequestSchema
+>;
 
-export const getAgentScheduleResponseSchema = z.object({ schedule: agentScheduleSchema });
-export type GetAgentScheduleResponse = z.infer<typeof getAgentScheduleResponseSchema>;
+export const getAgentScheduleResponseSchema = z.object({
+  schedule: agentScheduleSchema,
+});
+export type GetAgentScheduleResponse = z.infer<
+  typeof getAgentScheduleResponseSchema
+>;
 
 export const setAgentScheduleResponseSchema = z.object({
   agent: agentSchema,
   schedule: agentScheduleSchema,
 });
-export type SetAgentScheduleResponse = z.infer<typeof setAgentScheduleResponseSchema>;
+export type SetAgentScheduleResponse = z.infer<
+  typeof setAgentScheduleResponseSchema
+>;

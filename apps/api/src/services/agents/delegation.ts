@@ -228,6 +228,7 @@ export function registerDelegationTools(): void {
         ].join("\n"),
       );
     },
+    "delegate",
   );
 }
 

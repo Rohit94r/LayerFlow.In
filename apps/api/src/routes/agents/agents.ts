@@ -30,6 +30,7 @@ import {
   type ListAgentRunsResponse,
   type ListAgentsResponse,
   type ListAgentTemplatesResponse,
+  type AgentToolCatalogResponse,
   type SetAgentScheduleResponse,
   type StartAgentResponse,
   type UpdateAgentResponse,
@@ -58,6 +59,7 @@ import {
   startAgent,
   updateAgent,
 } from "../../services/agents/agents";
+import { getToolCatalog } from "../../services/agents/tools";
 import { db } from "../../db/client";
 import {
   agentNotifications,
@@ -264,7 +266,10 @@ function toApplicationDto(row: ApplicationRecordRow): ApplicationRecord {
   };
 }
 
-async function progressDto(workspaceId: string, agentId: string): Promise<AgentProgressResponse> {
+async function progressDto(
+  workspaceId: string,
+  agentId: string,
+): Promise<AgentProgressResponse> {
   const progress = await getAgentProgress(workspaceId, agentId);
   return {
     agent: toAgentDto(progress.agent),
@@ -285,7 +290,25 @@ async function progressDto(workspaceId: string, agentId: string): Promise<AgentP
 
 // GET /api/agents/templates — marketplace cards
 agentsRouter.get("/templates", async (c) => {
-  const response: ListAgentTemplatesResponse = { templates: await listAgentTemplates() };
+  const response: ListAgentTemplatesResponse = {
+    templates: await listAgentTemplates(),
+  };
+  return c.json(response);
+});
+
+/**
+ * GET /api/agents/tools — the tool catalog the agent builder's picker reads.
+ *
+ * Served from the live registry rather than a constant, because the registry is
+ * the only thing that knows which tools exist. A copy held by the web app goes
+ * stale the moment a tool is added or renamed, and the user-visible symptom is
+ * an agent that picks a tool which no longer exists and fails deep inside a
+ * run rather than at the point of configuration.
+ *
+ * Registered before `/:id` so "tools" is not captured as an agent id.
+ */
+agentsRouter.get("/tools", async (c) => {
+  const response: AgentToolCatalogResponse = { tools: getToolCatalog() };
   return c.json(response);
 });
 
@@ -293,7 +316,10 @@ agentsRouter.get("/templates", async (c) => {
 agentsRouter.get("/", async (c) => {
   const workspaceId = c.get("workspaceId");
   const query = paginationQuerySchema.parse(c.req.query());
-  const agents = await listAgents(workspaceId, { limit: query.limit, offset: query.offset });
+  const agents = await listAgents(workspaceId, {
+    limit: query.limit,
+    offset: query.offset,
+  });
   // The usage summary is a fast-path enrichment, not the core payload. If it
   // fails (e.g. a schema mismatch on this DB), don't take the whole list down
   // with a 500 — log it and return the agents with zeroed usage instead.
@@ -301,7 +327,10 @@ agentsRouter.get("/", async (c) => {
   try {
     usage = await agentUsage(workspaceId);
   } catch (err) {
-    logger.warn({ err, workspaceId }, "agentUsage failed — returning agents with zeroed usage");
+    logger.warn(
+      { err, workspaceId },
+      "agentUsage failed — returning agents with zeroed usage",
+    );
   }
   const withUsage: AgentWithUsage[] = agents.map((a) => {
     const u = usage.get(a.id);
@@ -309,7 +338,8 @@ agentsRouter.get("/", async (c) => {
       ...toAgentDto(a),
       runCount: u?.runCount ?? 0,
       totalCost: (u?.totalCostMicro ?? 0) / 1_000_000,
-      lastRunStatus: (u?.lastRunStatus as AgentWithUsage["lastRunStatus"]) ?? null,
+      lastRunStatus:
+        (u?.lastRunStatus as AgentWithUsage["lastRunStatus"]) ?? null,
     };
   });
   const response: ListAgentsResponse = { agents: withUsage };
@@ -380,17 +410,26 @@ agentsRouter.patch("/:id", async (c) => {
 agentsRouter.post("/:id/start", async (c) => {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
-  const run = await startAgent({ workspaceId, userId, agentId: c.req.param("id") });
+  const run = await startAgent({
+    workspaceId,
+    userId,
+    agentId: c.req.param("id"),
+  });
   const agent = await getAgent(workspaceId, c.req.param("id"));
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
-  const response: StartAgentResponse = { agent: toAgentDto(agent), run: toAgentRunDto(run) };
+  const response: StartAgentResponse = {
+    agent: toAgentDto(agent),
+    run: toAgentRunDto(run),
+  };
   return c.json(response, 202);
 });
 
 // POST /api/agents/:id/pause — stop new runs from being queued
 agentsRouter.post("/:id/pause", async (c) => {
   const workspaceId = c.get("workspaceId");
-  const agent = await updateAgent(workspaceId, c.req.param("id"), { status: "paused" });
+  const agent = await updateAgent(workspaceId, c.req.param("id"), {
+    status: "paused",
+  });
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
   const response: UpdateAgentResponse = { agent: toAgentDto(agent) };
   return c.json(response);
@@ -399,7 +438,9 @@ agentsRouter.post("/:id/pause", async (c) => {
 // POST /api/agents/:id/resume
 agentsRouter.post("/:id/resume", async (c) => {
   const workspaceId = c.get("workspaceId");
-  const agent = await updateAgent(workspaceId, c.req.param("id"), { status: "active" });
+  const agent = await updateAgent(workspaceId, c.req.param("id"), {
+    status: "active",
+  });
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
   const response: UpdateAgentResponse = { agent: toAgentDto(agent) };
   return c.json(response);
@@ -429,50 +470,67 @@ agentsRouter.get("/:id/stream", async (c) => {
 
 // GET /api/agents/:id/logs — chronological durable events
 agentsRouter.get("/:id/logs", async (c) => {
-  const steps = await listAgentLogs(c.get("workspaceId"), c.req.param("id"), 200);
+  const steps = await listAgentLogs(
+    c.get("workspaceId"),
+    c.req.param("id"),
+    200,
+  );
   const response: AgentLogsResponse = { steps: steps.map(toStepDto) };
   return c.json(response);
 });
 
 // POST /api/agents/:id/approve — approve/reject/edit one pending action
-agentsRouter.post("/:id/approve", rateLimit({ requestsPerMinute: 30 }), async (c) => {
-  const workspaceId = c.get("workspaceId");
-  const userId = c.get("userId");
-  const body = agentApprovalDecisionRequestSchema.parse(await c.req.json());
-  const result = await decideAgentApproval({
-    workspaceId,
-    userId,
-    agentId: c.req.param("id"),
-    approvalId: body.approvalId,
-    decision: body.decision,
-    note: body.note,
-    editedPayload: body.editedPayload,
-  });
-  const response: AgentApprovalDecisionResponse = {
-    approval: toApprovalDto(result.approval),
-    agent: toAgentDto(result.agent),
-  };
-  return c.json(response);
-});
+agentsRouter.post(
+  "/:id/approve",
+  rateLimit({ requestsPerMinute: 30 }),
+  async (c) => {
+    const workspaceId = c.get("workspaceId");
+    const userId = c.get("userId");
+    const body = agentApprovalDecisionRequestSchema.parse(await c.req.json());
+    const result = await decideAgentApproval({
+      workspaceId,
+      userId,
+      agentId: c.req.param("id"),
+      approvalId: body.approvalId,
+      decision: body.decision,
+      note: body.note,
+      editedPayload: body.editedPayload,
+    });
+    const response: AgentApprovalDecisionResponse = {
+      approval: toApprovalDto(result.approval),
+      agent: toAgentDto(result.agent),
+    };
+    return c.json(response);
+  },
+);
 
 // POST /api/agents/:id/upload-resume — link parsed resume metadata to agent
-agentsRouter.post("/:id/upload-resume", rateLimit({ requestsPerMinute: 10 }), async (c) => {
-  const workspaceId = c.get("workspaceId");
-  const userId = c.get("userId");
-  const body = uploadAgentResumeRequestSchema.parse(await c.req.json());
-  const document = await recordAgentResume({
-    workspaceId,
-    userId,
-    agentId: c.req.param("id"),
-    body,
-  });
-  const response: UploadAgentResumeResponse = { document: toDocumentDto(document) };
-  return c.json(response, 201);
-});
+agentsRouter.post(
+  "/:id/upload-resume",
+  rateLimit({ requestsPerMinute: 10 }),
+  async (c) => {
+    const workspaceId = c.get("workspaceId");
+    const userId = c.get("userId");
+    const body = uploadAgentResumeRequestSchema.parse(await c.req.json());
+    const document = await recordAgentResume({
+      workspaceId,
+      userId,
+      agentId: c.req.param("id"),
+      body,
+    });
+    const response: UploadAgentResumeResponse = {
+      document: toDocumentDto(document),
+    };
+    return c.json(response, 201);
+  },
+);
 
 // GET /api/agents/:id/schedule — read the agent's repeatable schedule
 agentsRouter.get("/:id/schedule", async (c) => {
-  const schedule = await getAgentSchedule(c.get("workspaceId"), c.req.param("id"));
+  const schedule = await getAgentSchedule(
+    c.get("workspaceId"),
+    c.req.param("id"),
+  );
   return c.json({ schedule });
 });
 
@@ -493,33 +551,45 @@ agentsRouter.delete("/:id", async (c) => {
   const workspaceId = c.get("workspaceId");
   const deleted = await deleteAgent(workspaceId, c.req.param("id"));
   if (!deleted) throw new AppError(404, "not_found", "Agent not found");
-  const response: DeleteAgentResponse = { id: c.req.param("id"), deleted: true };
+  const response: DeleteAgentResponse = {
+    id: c.req.param("id"),
+    deleted: true,
+  };
   return c.json(response);
 });
 
 // POST /api/agents/:id/runs — queue an ad hoc run
-agentsRouter.post("/:id/runs", rateLimit({ requestsPerMinute: 20 }), async (c) => {
-  const workspaceId = c.get("workspaceId");
-  const userId = c.get("userId");
-  const body = createAgentRunRequestSchema.parse(await c.req.json());
-  const run = await queueAgentRun({
-    workspaceId,
-    userId,
-    agentId: c.req.param("id"),
-    content: body.input,
-    // Phase 2: join the caller's job when one is supplied, so agent work and
-    // chat share one timeline and one cost total.
-    jobId: body.jobId ?? null,
-  });
-  const response: CreateAgentRunResponse = { run: toAgentRunDto(run) };
-  return c.json(response, 202);
-});
+agentsRouter.post(
+  "/:id/runs",
+  rateLimit({ requestsPerMinute: 20 }),
+  async (c) => {
+    const workspaceId = c.get("workspaceId");
+    const userId = c.get("userId");
+    const body = createAgentRunRequestSchema.parse(await c.req.json());
+    const run = await queueAgentRun({
+      workspaceId,
+      userId,
+      agentId: c.req.param("id"),
+      content: body.input,
+      // Phase 2: join the caller's job when one is supplied, so agent work and
+      // chat share one timeline and one cost total.
+      jobId: body.jobId ?? null,
+    });
+    const response: CreateAgentRunResponse = { run: toAgentRunDto(run) };
+    return c.json(response, 202);
+  },
+);
 
 // GET /api/agents/:id/runs
 agentsRouter.get("/:id/runs", async (c) => {
   const workspaceId = c.get("workspaceId");
   const query = listAgentRunsQuerySchema.parse(c.req.query());
-  const runs = await listAgentRuns(workspaceId, c.req.param("id"), query.limit, query.offset);
+  const runs = await listAgentRuns(
+    workspaceId,
+    c.req.param("id"),
+    query.limit,
+    query.offset,
+  );
   const response: ListAgentRunsResponse = { runs: runs.map(toAgentRunDto) };
   return c.json(response);
 });
@@ -567,6 +637,11 @@ agentsRouter.post("/:id/notifications/:notificationId/read", async (c) => {
       ),
     )
     .returning();
-  if (!updated) throw new AppError(404, "not_found", "Notification not found or already read");
+  if (!updated)
+    throw new AppError(
+      404,
+      "not_found",
+      "Notification not found or already read",
+    );
   return c.json({ notification: { id: updated.id, status: updated.status } });
 });
