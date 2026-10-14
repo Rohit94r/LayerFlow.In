@@ -14,6 +14,7 @@
  */
 
 import "../agents/tools";
+import "../agents/delegation";
 import "../business/tools";
 
 export {

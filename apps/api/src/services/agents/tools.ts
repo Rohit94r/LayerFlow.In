@@ -19,6 +19,18 @@ export interface ToolContext {
   agentRunId: string;
   /** Working directory for file tools; defaults to the repo root. */
   cwd?: string;
+  /**
+   * The job this run serves, when there is one. Absent for a run started from
+   * the agent panel rather than from a chat or a pipeline — a tool that needs
+   * a job (delegation) must refuse rather than guess one.
+   */
+  jobId?: string | null;
+  /**
+   * This agent's participant row within that job. Distinguishes "agent A in
+   * job 1" from the same agent in another job, and is the parent link a
+   * delegated child is created under.
+   */
+  jobAgentId?: string | null;
 }
 
 export interface ToolInput {

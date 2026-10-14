@@ -826,6 +826,11 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
     workspaceId,
     agentId,
     agentRunId,
+    // Carried so a tool can act on the job — delegation composes a new
+    // participant under this one. Null for a run started from the agent
+    // panel, which is not part of a job.
+    jobId: run.jobId ?? null,
+    jobAgentId: run.jobAgentId ?? null,
   };
 
   const MAX_ITERATIONS = 10;
