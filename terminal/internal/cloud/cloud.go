@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -124,25 +125,25 @@ type Job struct {
 // JobContext is what the terminal needs to continue a job without
 // re-explaining anything: the shared blackboard plus the budget position.
 type JobContext struct {
-	Job        Job            `json:"job"`
+	Job        Job               `json:"job"`
 	Blackboard []BlackboardEntry `json:"blackboard"`
-	Budget     JobBudget      `json:"budget"`
+	Budget     JobBudget         `json:"budget"`
 }
 
 // BlackboardEntry is one versioned shared-state record.
 type BlackboardEntry struct {
-	Key       string                 `json:"key"`
-	Type      string                 `json:"type"`
-	Version   int                    `json:"version"`
-	WrittenBy string                 `json:"writtenBy"`
+	Key       string         `json:"key"`
+	Type      string         `json:"type"`
+	Version   int            `json:"version"`
+	WrittenBy string         `json:"writtenBy"`
 	Payload   map[string]any `json:"payload"`
 }
 
 // JobBudget is the shared pool position for a job.
 type JobBudget struct {
-	BudgetMicro    int64 `json:"budgetMicro"`
-	ReservedMicro  int64 `json:"reservedMicro"`
-	SpentMicro     int64 `json:"spentMicro"`
+	BudgetMicro    int64  `json:"budgetMicro"`
+	ReservedMicro  int64  `json:"reservedMicro"`
+	SpentMicro     int64  `json:"spentMicro"`
 	RemainingMicro *int64 `json:"remainingMicro"`
 }
 
@@ -213,6 +214,109 @@ func (c *Client) GetActiveJob(ctx context.Context) (*Job, error) {
 		return nil, fmt.Errorf("decode active job: %w", err)
 	}
 	return out.Job, nil
+}
+
+// Approval is one human gate on a job. Mirrors the server's ApprovalDto —
+// title is what the human is being asked to look at, body is the output under
+// review so they never have to go looking for it.
+type Approval struct {
+	ID           string         `json:"id"`
+	JobID        string         `json:"jobId"`
+	JobAgentID   string         `json:"jobAgentId"`
+	Title        string         `json:"title"`
+	Body         string         `json:"body"`
+	Detail       map[string]any `json:"detail"`
+	Status       string         `json:"status"`
+	DecisionNote string         `json:"decisionNote"`
+	DecidedAt    string         `json:"decidedAt"`
+}
+
+// ListApprovals returns a job's human gates, newest last. Passing "pending"
+// filters to what is actually blocking the run right now.
+func (c *Client) ListApprovals(ctx context.Context, jobID, status string) ([]Approval, *Approval, error) {
+	u := c.baseURL + "/api/jobs/" + jobID + "/approvals"
+	if status != "" {
+		u += "?status=" + url.QueryEscape(status)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	c.auth(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list approvals: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, nil, ErrInvalidKey
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil, fmt.Errorf("no such job: %s", jobID)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, nil, fmt.Errorf("list approvals failed (%d)", resp.StatusCode)
+	}
+
+	var out struct {
+		Approvals []Approval `json:"approvals"`
+		Pending   *Approval  `json:"pending"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, nil, fmt.Errorf("decode approvals: %w", err)
+	}
+	// The endpoint's `pending` is the one gate actually blocking the run. Fall
+	// back to the first pending row so a caller never gets a nil pending while
+	// the list plainly contains one.
+	if out.Pending == nil {
+		for i := range out.Approvals {
+			if out.Approvals[i].Status == "pending" {
+				out.Pending = &out.Approvals[i]
+				break
+			}
+		}
+	}
+	return out.Approvals, out.Pending, nil
+}
+
+// DecideApproval answers a gate. resume=false clears the gate without kicking
+// the orchestrator, so several drafts can be cleared before paying for one run.
+func (c *Client) DecideApproval(ctx context.Context, jobID, approvalID, decision, note string, resume bool) (*Approval, error) {
+	body := map[string]any{"decision": decision, "resume": resume}
+	if note != "" {
+		body["note"] = note
+	}
+	req, err := c.post(ctx, "/api/jobs/"+jobID+"/approvals/"+approvalID+"/decide", body)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("decide approval: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrInvalidKey
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("no such approval: %s", approvalID)
+	}
+	if resp.StatusCode >= 400 {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, fmt.Errorf("decide approval failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+
+	var out struct {
+		Approval *Approval `json:"approval"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode decision: %w", err)
+	}
+	return out.Approval, nil
 }
 
 // GetJobContext returns a job plus its shared blackboard and budget position.

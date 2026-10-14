@@ -122,9 +122,34 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf sync` | Force push/pull sync |
 | `lf doctor` | Diagnostics |
 | `lf cost` | Token & cost usage |
+| `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |
+| `lf approve [id]` | Approve a step waiting on you and continue the run |
+| `lf reject [id] --note "…"` | Reject a step (a note is required) |
 | `lf mcp list/add/remove/health` | MCP server management |
 | `lf daemon start/stop/status` | Background daemon |
 | `lf content plan/draft/status/keywords/cron` | Content marketing automation |
+
+### Agents (`lf jobs` / `lf approve`)
+
+The terminal is a second surface onto the **same job** the browser is running —
+not a separate one. `lf chat` already picks up the workspace's open job and
+claims it so the timeline records where the work moved.
+
+```bash
+lf jobs                 # what is running, what it has spent, what is blocked
+lf jobs --json          # same, machine-readable
+lf approve              # clear the gate and let it continue
+lf reject --note "…"    # stop it, with a reason
+lf approve --no-resume  # clear the gate but do not pay for a run yet
+```
+
+`lf approve` and the **Approve** button in the browser hit the same endpoint, so
+the job does not care which one you press. That is the point: start a run in the
+browser, keep talking to it from a terminal over SSH, and close its human gates
+from wherever you are, all on one timeline and one budget.
+
+`lf reject` requires `--note`. A rejection nobody can act on is not a decision,
+so it is refused rather than stored.
 
 ### Content automation (`lf content`)
 
