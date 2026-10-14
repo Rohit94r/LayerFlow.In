@@ -110,6 +110,18 @@ export const envSchema = z.object({
    * "allow": fail open so local CI without Redis still exercises providers.
    */
   REDIS_DOWN_MODE: z.enum(["allow", "deny"]).optional(),
+
+  /**
+   * Set to false to make every rate limiter a pass-through.
+   *
+   * For build/testing phases only. Defaults to enabled when unset, so a missing
+   * or misspelled value leaves the protection in place. Read directly from
+   * process.env by the limiter rather than through this schema, so an
+   * unconfigured environment cannot throw from inside the check.
+   */
+  RATE_LIMIT_ENABLED: z
+    .enum(["true", "false", "0", "1", "off", "on", "no", "yes"])
+    .optional(),
   /**
    * Budget-enforcement fail-open for /v1/chat/completions.
    * "deny" (recommended): LayerFlow's own failures surface as 503 so the

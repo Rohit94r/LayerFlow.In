@@ -28,13 +28,45 @@ export interface RateLimitOptions {
 }
 
 /**
+ * Are rate limits switched off for this process?
+ *
+ * Read from the environment directly rather than through `getEnv()`, because
+ * this is consulted on every request and must not throw when the rest of the
+ * environment is unconfigured — a missing variable must not be the thing that
+ * breaks the check.
+ *
+ * Default is ON. Anything other than an explicit "false"/"0"/"off" leaves the
+ * limits in place, so a missing or misspelled variable is safe by default.
+ */
+function rateLimitsDisabled(): boolean {
+  const raw = process.env.RATE_LIMIT_ENABLED?.trim().toLowerCase();
+  if (!raw) return false;
+  return raw === "false" || raw === "0" || raw === "off" || raw === "no";
+}
+
+/**
  * Fixed-window per-minute rate limit backed by Redis INCR.
  * Returns 429 + Retry-After when the window is exhausted.
+ *
+ * RATE_LIMIT_ENABLED=false turns every limiter into a pass-through.
+ *
+ * This exists because the limits are a real control — they are what stops a
+ * compromised key draining a paid provider — but during a build phase they are
+ * actively harmful: a 30/min message limit silently corrupts testing, because
+ * the symptom is a 429 in a log rather than anything on screen. Turning them
+ * off should be a decision someone makes explicitly and per environment, not
+ * the result of deleting the code and discovering the hole later.
+ *
+ * Refusing to fail open when Redis is down is unchanged either way.
  */
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler<AppEnv> {
   const rpm = Math.max(1, options.requestsPerMinute);
 
   return async (c, next) => {
+    if (rateLimitsDisabled()) {
+      return next();
+    }
+
     const id =
       options.keyFn?.(c) ??
       (c.get("apiKeyId") as string | undefined) ??
