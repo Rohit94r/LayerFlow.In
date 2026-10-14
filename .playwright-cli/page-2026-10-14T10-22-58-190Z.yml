@@ -1,0 +1,358 @@
+- generic [active] [ref=f1e1]:
+  - generic [ref=f1e2]:
+    - navigation [ref=f1e3]:
+      - link "LayerFlow LayerFlow" [ref=f1e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f1e5]:
+          - img "LayerFlow" [ref=f1e6]
+          - generic [ref=f1e7]: LayerFlow
+      - generic [ref=f1e8]:
+        - link "How it works" [ref=f1e9] [cursor=pointer]:
+          - /url: "#how"
+        - link "Terminal" [ref=f1e10] [cursor=pointer]:
+          - /url: "#terminal"
+        - link "Features" [ref=f1e11] [cursor=pointer]:
+          - /url: "#features"
+        - link "Pricing" [ref=f1e12] [cursor=pointer]:
+          - /url: "#pricing"
+        - link "Docs" [ref=f1e13] [cursor=pointer]:
+          - /url: /docs
+        - link "Blog" [ref=f1e14] [cursor=pointer]:
+          - /url: /blog
+        - link "Model prices" [ref=f1e15] [cursor=pointer]:
+          - /url: /pricing/models
+      - link "Start Coding" [ref=f1e16] [cursor=pointer]:
+        - /url: /sign-in
+        - text: Start Coding
+        - generic [aria-hidden] [ref=f1e17]: →
+    - main [ref=f1e18]:
+      - generic [ref=f1e20]:
+        - heading "Stop surprise AI bills. Cap spend per project in 2 minutes." [level=1] [ref=f1e21]
+        - paragraph [ref=f1e22]: The AI spend firewall. Route every model call through one OpenAI-compatible gateway — your keys, hard budget caps, alerts at 50/80/100%, and usage history you can trust.
+        - generic [ref=f1e23]:
+          - link "Start Free →" [ref=f1e24] [cursor=pointer]:
+            - /url: /sign-in
+            - text: Start Free
+            - generic [ref=f1e25]: →
+          - button "$ curl -fsSL https://layerflow.dev/install | bash Copy" [ref=f1e26]:
+            - generic [ref=f1e27]: $
+            - generic [ref=f1e28]: curl -fsSL https://layerflow.dev/install | bash
+            - generic [ref=f1e29]: Copy
+      - generic [ref=f1e31]:
+        - generic [ref=f1e32]: The problem
+        - heading "AI is powerful. Your workflow isn't." [level=2] [ref=f1e33]: AI is powerful.Your workflow isn't.
+        - paragraph [ref=f1e34]: Every time you hit a rate limit at 11 PM or switch between ChatGPT, Claude, and Gemini, you lose context, re-explain the project from scratch, and pay twice for the same tokens. LayerFlow preserves your project memory, auto-compresses context, and finishes the thought in under a second.
+        - generic [ref=f1e35]:
+          - generic [ref=f1e36]:
+            - generic [ref=f1e37]: 100%
+            - generic [ref=f1e38]: BYOK & zero markup
+          - generic [ref=f1e40]:
+            - generic [ref=f1e41]: $0
+            - generic [ref=f1e42]: wasted on repeated tokens
+          - generic [ref=f1e44]:
+            - generic [ref=f1e45]: ★★★★★
+            - generic [ref=f1e46]: browser + CLI sync
+        - link "Try LayerFlow Free →" [ref=f1e47] [cursor=pointer]:
+          - /url: /sign-in
+          - text: Try LayerFlow Free
+          - generic [ref=f1e48]: →
+        - generic "LayerFlow rescues dead conversations and restores your coding context in seconds" [ref=f1e53]
+      - generic [ref=f1e56]:
+        - generic [ref=f1e57]:
+          - generic [ref=f1e58]: How it works
+          - heading "Three steps. From plain English to shipped code." [level=2] [ref=f1e59]
+        - generic [ref=f1e60]:
+          - generic [ref=f1e61]:
+            - generic [ref=f1e62]: "> write plain prompt..."
+            - generic [ref=f1e67]:
+              - generic [ref=f1e68]: STEP 01
+              - heading "Write in plain English" [level=3] [ref=f1e69]
+              - paragraph [ref=f1e70]: No prompt engineering ritual or complex setup. Type a simple sentence or paste a broken AI chat you got stuck on. LayerFlow extracts the real objective.
+          - generic [ref=f1e71]:
+            - generic [ref=f1e73]:
+              - generic [ref=f1e74]: "Score: 98/100"
+              - generic [ref=f1e76]: →
+              - generic [ref=f1e77]: "-8,240 tokens"
+            - generic [ref=f1e79]:
+              - generic [ref=f1e80]: STEP 02
+              - heading "Auto-improve & cut context" [level=3] [ref=f1e81]
+              - paragraph [ref=f1e82]: LayerFlow refines your request into a precise prompt with strict constraints, tests, and schema, while trimming away token bloat to keep your costs near zero.
+          - generic [ref=f1e83]:
+            - generic [ref=f1e84]:
+              - generic [ref=f1e86]:
+                - generic [ref=f1e87]: ✓ Browser
+                - generic [ref=f1e88]: ✓ CLI Sync
+              - generic [ref=f1e92]: ✓
+            - generic [ref=f1e93]:
+              - generic [ref=f1e94]: STEP 03
+              - heading "Multi-agent run & sync" [level=3] [ref=f1e95]
+              - paragraph [ref=f1e96]: Implementation, code review, and test agents run in parallel across your choice of models. Every finished thought generates a Continue Pack ready for any AI.
+      - generic [ref=f1e98]:
+        - generic [ref=f1e99]:
+          - generic [ref=f1e100]: Browser + Terminal
+          - heading "A terminal that runs like an engineering team." [level=2] [ref=f1e101]: A terminal thatruns like an engineering team.
+          - paragraph [ref=f1e102]: Install the lf CLI once. It auto-improves your prompt, trims unused repository context, runs parallel agents with approvals, and keeps one shared memory between your browser and command line.
+        - generic "LayerFlow CLI and web workspace multi-agent coding in action" [ref=f1e104]
+        - generic [ref=f1e105]:
+          - generic [ref=f1e106]:
+            - generic [ref=f1e107]: "01"
+            - generic [ref=f1e108]:
+              - generic [ref=f1e109]: 11 PM limit reached
+              - generic [ref=f1e111]: →
+            - heading "Rescue dead conversations" [level=3] [ref=f1e113]
+            - paragraph [ref=f1e114]: Paste any frozen or rate-limited AI chat. LayerFlow compresses it, extracts the architecture decisions, and generates a Continue Pack ready to drop into another model.
+            - generic [ref=f1e115]: ✓ Never re-explain your project at midnight
+          - generic [ref=f1e116]:
+            - generic [ref=f1e117]: "02"
+            - generic [ref=f1e118]:
+              - generic [ref=f1e119]: Claude 3.7
+              - generic [ref=f1e121]: DeepSeek R1
+            - heading "Multi-model routing & BYOK" [level=3] [ref=f1e123]
+            - paragraph [ref=f1e124]: Route reasoning tasks to DeepSeek R1, code generation to Claude 3.7, and speed tests to Groq. Use your own keys with zero markup and hard budget caps.
+            - generic [ref=f1e125]: ✓ Support for OpenAI, Anthropic, Gemini & DeepSeek
+          - generic [ref=f1e126]:
+            - generic [ref=f1e127]: "03"
+            - generic [ref=f1e128]:
+              - generic [ref=f1e129]: lf
+              - generic [ref=f1e130]: +
+              - generic [ref=f1e131]: run
+              - generic [ref=f1e132]: ⌘
+              - generic [ref=f1e133]: +
+              - generic [ref=f1e134]: K
+            - heading "Unified web + terminal sync" [level=3] [ref=f1e135]
+            - paragraph [ref=f1e136]: One workspace. Start a coding task in the CLI while traveling, inspect the agent diffs in the web UI, and approve terminal file modifications with one tap.
+            - generic [ref=f1e137]: ✓ Instant bi-directional state synchronization
+      - generic [ref=f1e139]:
+        - generic [ref=f1e140]:
+          - generic [ref=f1e141]: Build your own
+          - heading "Build your own agent and just chat." [level=2] [ref=f1e142]: Build your own agentand just chat.
+          - paragraph [ref=f1e143]: LayerFlow puts you in control. Bring your own API keys, cap your budget, wire up tools, and run an agent that does the work — or skip all of it and simply chat. Same workspace, two ways in.
+        - generic [ref=f1e144]:
+          - generic [ref=f1e145]:
+            - generic [ref=f1e146]: "01"
+            - generic [ref=f1e147]:
+              - generic [ref=f1e148]: lf
+              - generic [ref=f1e149]: +
+              - generic [ref=f1e150]: agent
+            - heading "Build your own agent" [level=3] [ref=f1e151]
+            - paragraph [ref=f1e152]: "For coders: attach your own model keys, add tools and approvals, set hard budget caps and request limits. Your agent plans, writes, and ships — with every cost line visible."
+            - generic [ref=f1e153]: ✓ Bring your keys · BYOK · zero markup
+          - generic [ref=f1e154]:
+            - generic [ref=f1e155]: "02"
+            - generic [ref=f1e156]:
+              - generic [ref=f1e157]: ⌘
+              - generic [ref=f1e158]: +
+              - generic [ref=f1e159]: K
+            - heading "Or just chat" [level=3] [ref=f1e160]
+            - paragraph [ref=f1e161]: No code, no setup. Open a chat, type plain English, and get real answers the moment you hit “Start”. Perfect for everyone who wants the outcome, not the terminal.
+            - generic [ref=f1e162]: ✓ Chat first · no terminal needed
+          - generic [ref=f1e163]:
+            - generic [ref=f1e164]: "03"
+            - generic [ref=f1e165]: ∞
+            - heading "Runs fully local" [level=3] [ref=f1e167]
+            - paragraph [ref=f1e168]: Use Ollama or LM Studio on your own machine — no account, no cloud, no API key required. The terminal, models, and your conversations all live where you do.
+            - generic [ref=f1e169]: ✓ 100% local · like opencode
+        - generic [ref=f1e170]:
+          - link "Build yours — Start Coding →" [ref=f1e171] [cursor=pointer]:
+            - /url: /docs
+            - text: Build yours — Start Coding
+            - generic [ref=f1e172]: →
+          - paragraph [ref=f1e173]: Start free with your own keys or a local model. No credit card, no lock-in.
+      - generic [ref=f1e175]:
+        - generic [ref=f1e176]:
+          - generic [ref=f1e177]: What makes us different
+          - heading "Others chat in silos. LayerFlow finishes the job." [level=2] [ref=f1e178]: Others chat in silos.LayerFlow finishes the job.
+          - paragraph [ref=f1e179]: Standard AI chat tools are isolated web tabs. They lose context the moment you switch models, leave you stranded at midnight limits, and charge you for repetitive tokens.
+        - generic [ref=f1e180]:
+          - generic [ref=f1e181]:
+            - generic [ref=f1e182]:
+              - heading "Standard AI Chatbots" [level=4] [ref=f1e183]
+              - generic [ref=f1e184]:
+                - generic [ref=f1e185]: ✕
+                - generic [ref=f1e186]: Forget everything when you switch models or tabs
+              - generic [ref=f1e187]:
+                - generic [ref=f1e188]: ✕
+                - generic [ref=f1e189]: Hit a limit at 11 PM and lock you out with half-written code
+              - generic [ref=f1e190]:
+                - generic [ref=f1e191]: ✕
+                - generic [ref=f1e192]: No local terminal sync, forcing manual copy-pasting of files
+              - generic [ref=f1e193]:
+                - generic [ref=f1e194]: ✕
+                - generic [ref=f1e195]: Repeatedly send full conversation history, wasting token dollars
+            - generic [ref=f1e196]: vs
+            - generic [ref=f1e197]:
+              - heading "LayerFlow" [level=4] [ref=f1e198]
+              - generic [ref=f1e199]:
+                - generic [ref=f1e200]: ✓
+                - generic [ref=f1e201]: One persistent memory shared across Claude, GPT-4o, and DeepSeek
+              - generic [ref=f1e202]:
+                - generic [ref=f1e203]: ✓
+                - generic [ref=f1e204]: Instantly creates Continue Packs to rescue dead or limited chats
+              - generic [ref=f1e205]:
+                - generic [ref=f1e206]: ✓
+                - generic [ref=f1e207]: Native lf CLI with approval prompts directly in your shell
+              - generic [ref=f1e208]:
+                - generic [ref=f1e209]: ✓
+                - generic [ref=f1e210]: Auto-cuts unused context & enforces hard spending budget limits
+          - generic [ref=f1e211]: LayerFlow is not just another wrapper. It is the intelligence and memory your AI workflow was missing.
+      - generic [ref=f1e213]:
+        - generic [ref=f1e214]: Engineered in the open
+        - heading "No lock-in. No token markups. No BS." [level=2] [ref=f1e215]: No lock-in.No token markups. No BS.
+        - paragraph [ref=f1e216]: LayerFlow was created by developers who got tired of AI context rot, midnight rate limits, and paying twice for the same prompt history. Bring your own API keys, run locally, and control every single penny.
+        - generic [ref=f1e217]:
+          - generic [ref=f1e218]:
+            - generic [ref=f1e219]:
+              - text: 100%
+              - emphasis [ref=f1e220]: BYOK
+            - generic [ref=f1e221]: your keys, your providers, your data
+          - generic [ref=f1e222]:
+            - generic [ref=f1e223]:
+              - text: $0.00
+              - emphasis [ref=f1e224]: markup
+            - generic [ref=f1e225]: direct provider billing — we never resell tokens
+          - generic [ref=f1e226]:
+            - generic [ref=f1e227]:
+              - text: "402"
+              - emphasis [ref=f1e228]: at cap
+            - generic [ref=f1e229]: requests hard-blocked, never silently over budget
+        - generic [ref=f1e230]:
+          - link "Read the documentation & CLI setup →" [ref=f1e231] [cursor=pointer]:
+            - /url: /docs
+          - link "Explore agent templates & workflows →" [ref=f1e232] [cursor=pointer]:
+            - /url: /agents
+          - link "View pricing & hard budget limits →" [ref=f1e233] [cursor=pointer]:
+            - /url: /pricing
+      - generic [ref=f1e235]:
+        - generic [ref=f1e236]:
+          - generic [ref=f1e237]: Pricing
+          - heading "Transparent pricing. Zero token markup." [level=2] [ref=f1e238]
+          - paragraph [ref=f1e239]: Start free with your own API keys. Upgrade when you need unlimited gateway requests, a shared key vault, and team-wide budget control.
+        - generic [ref=f1e240]:
+          - generic [ref=f1e241]:
+            - heading "Developer" [level=3] [ref=f1e242]
+            - generic [ref=f1e243]: Free forever
+            - generic [ref=f1e244]:
+              - generic [ref=f1e245]: $0
+              - generic [ref=f1e246]: no card needed
+            - list [ref=f1e247]:
+              - listitem [ref=f1e248]: ✓ 100% BYOK (OpenAI, Claude, DeepSeek, Groq)
+              - listitem [ref=f1e249]: ✓ Gateway capped at 20 messages/day — proof it works
+              - listitem [ref=f1e250]: ✓ Hard budget caps + 50/80/100% alerts
+              - listitem [ref=f1e251]: ✓ Usage history
+            - link "Start Free" [ref=f1e252] [cursor=pointer]:
+              - /url: /sign-in
+          - generic [ref=f1e253]:
+            - generic [ref=f1e254]: Most popular
+            - heading "Pro" [level=3] [ref=f1e255]
+            - generic [ref=f1e256]: For engineers & builders
+            - generic [ref=f1e257]:
+              - generic [ref=f1e258]: $19
+              - generic [ref=f1e259]: per month
+            - list [ref=f1e260]:
+              - listitem [ref=f1e261]: ✓ Everything in Developer
+              - listitem [ref=f1e262]: ✓ Unlimited gateway requests (no daily cap)
+              - listitem [ref=f1e263]: ✓ BYOK vault — provider keys + custom base URLs
+              - listitem [ref=f1e264]: ✓ Per-project spend + priority support
+            - link "Get Pro Access" [ref=f1e265] [cursor=pointer]:
+              - /url: /pricing
+          - generic [ref=f1e266]:
+            - heading "Team" [level=3] [ref=f1e267]
+            - generic [ref=f1e268]: For engineering squads
+            - generic [ref=f1e269]:
+              - generic [ref=f1e270]: $49
+              - generic [ref=f1e271]: per month
+            - list [ref=f1e272]:
+              - listitem [ref=f1e273]: ✓ Everything in Pro
+              - listitem [ref=f1e274]: ✓ Team-wide budget caps & shared key vault
+              - listitem [ref=f1e275]: ✓ Centralized BYOK vault & audit log
+              - listitem [ref=f1e276]: ✓ Priority support & private Discord
+            - link "Upgrade Team" [ref=f1e277] [cursor=pointer]:
+              - /url: /pricing
+        - generic [ref=f1e278]:
+          - text: Prices in USD. All plans support 100% Bring-Your-Own-Key (BYOK) with 0% token margin. Questions?
+          - link "Read the key security policy." [ref=f1e279] [cursor=pointer]:
+            - /url: /docs
+      - generic [ref=f1e280]:
+        - generic [ref=f1e281]:
+          - generic [ref=f1e282]: FAQ
+          - heading "Everything you would ask before switching your AI workflow." [level=2] [ref=f1e283]
+        - generic [ref=f1e284]:
+          - group [ref=f1e285]:
+            - generic "What is LayerFlow and how is it different from standard AI chat apps? +" [ref=f1e286] [cursor=pointer]:
+              - text: What is LayerFlow and how is it different from standard AI chat apps?
+              - generic [ref=f1e287]: +
+          - group [ref=f1e288]:
+            - generic "How do hard budget caps work? +" [ref=f1e289] [cursor=pointer]:
+              - text: How do hard budget caps work?
+              - generic [ref=f1e290]: +
+          - group [ref=f1e291]:
+            - generic "Can I bring my own API keys (BYOK)? +" [ref=f1e292] [cursor=pointer]:
+              - text: Can I bring my own API keys (BYOK)?
+              - generic [ref=f1e293]: +
+          - group [ref=f1e294]:
+            - generic "How does per-project spend attribution work? +" [ref=f1e295] [cursor=pointer]:
+              - text: How does per-project spend attribution work?
+              - generic [ref=f1e296]: +
+          - group [ref=f1e297]:
+            - generic "What exactly is usage history? +" [ref=f1e298] [cursor=pointer]:
+              - text: What exactly is usage history?
+              - generic [ref=f1e299]: +
+          - group [ref=f1e300]:
+            - generic "What AI models are supported? +" [ref=f1e301] [cursor=pointer]:
+              - text: What AI models are supported?
+              - generic [ref=f1e302]: +
+          - group [ref=f1e303]:
+            - generic "Can I use the CLI without a LayerFlow account? +" [ref=f1e304] [cursor=pointer]:
+              - text: Can I use the CLI without a LayerFlow account?
+              - generic [ref=f1e305]: +
+          - group [ref=f1e306]:
+            - generic "Is my code private and secure? +" [ref=f1e307] [cursor=pointer]:
+              - text: Is my code private and secure?
+              - generic [ref=f1e308]: +
+      - generic [ref=f1e309]:
+        - heading "Stay ahead of frontier models." [level=2] [ref=f1e310]
+        - paragraph [ref=f1e311]: Get an email when new model integrations, CLI workflows, and prompt templates drop. Zero noise.
+        - generic [ref=f1e314]:
+          - generic [ref=f1e315]: Email address
+          - textbox "Email address" [ref=f1e316]:
+            - /placeholder: you@company.com
+          - button "Join LayerFlow" [ref=f1e317]
+    - contentinfo [ref=f1e318]:
+      - generic [ref=f1e319]:
+        - generic [aria-hidden] [ref=f1e320]: LayerFlow
+        - generic [ref=f1e321]:
+          - navigation [ref=f1e322]:
+            - generic [ref=f1e323]: Product
+            - link "Web Workspace" [ref=f1e324] [cursor=pointer]:
+              - /url: /sign-in
+            - link "Terminal CLI" [ref=f1e325] [cursor=pointer]:
+              - /url: "#terminal"
+            - link "Chat Rescue" [ref=f1e326] [cursor=pointer]:
+              - /url: "#features"
+            - link "How it works" [ref=f1e327] [cursor=pointer]:
+              - /url: "#how"
+            - link "Pricing" [ref=f1e328] [cursor=pointer]:
+              - /url: "#pricing"
+          - navigation [ref=f1e329]:
+            - generic [ref=f1e330]: Resources
+            - link "Documentation" [ref=f1e331] [cursor=pointer]:
+              - /url: /docs
+            - link "API Keys" [ref=f1e332] [cursor=pointer]:
+              - /url: /keys
+            - link "Blog" [ref=f1e333] [cursor=pointer]:
+              - /url: /blog
+            - link "Twitter / X" [ref=f1e334] [cursor=pointer]:
+              - /url: https://x.com/layerflow
+          - navigation [ref=f1e335]:
+            - generic [ref=f1e336]: Security
+            - link "Privacy Policy" [ref=f1e337] [cursor=pointer]:
+              - /url: https://layerflow.dev/privacy
+            - link "Terms of Service" [ref=f1e338] [cursor=pointer]:
+              - /url: https://layerflow.dev/terms
+            - link "BYOK Security Model" [ref=f1e339] [cursor=pointer]:
+              - /url: /docs
+        - generic [ref=f1e340]:
+          - generic [ref=f1e341]: © 2026 LayerFlow. All rights reserved.
+          - generic [ref=f1e342]: Engineered for developers & AI teams
+  - button "Open Next.js Dev Tools" [ref=f1e348] [cursor=pointer]
+  - alert [ref=f1e352]

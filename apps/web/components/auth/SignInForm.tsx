@@ -506,6 +506,28 @@ export default function SignInForm() {
               </p>
             ) : null}
 
+            {/* Local dev: the redirect URI sent to Google is the localhost one,
+                which is almost certainly NOT the URI registered in Google Cloud
+                Console (that one is https://layerflow.dev/...). Clicking through
+                lands on Google's "Access blocked" page, which looks like a
+                broken app rather than a console setting. Say so up front. */}
+            {!productionSite && localDev && googleRedirectUri ? (
+              <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-[11px] leading-4 text-amber-700 dark:text-amber-400">
+                <p className="font-medium">Local sign-in with Google needs one setup step</p>
+                <p className="mt-1">
+                  Google only accepts a redirect URI that is registered in Google
+                  Cloud Console, and yours currently holds the{" "}
+                  <code className="font-mono">layerflow.dev</code> one. Add this exact
+                  value to <em>Authorized redirect URIs</em>:
+                </p>
+                <code className="mt-1 block break-all font-mono">{googleRedirectUri}</code>
+                <p className="mt-1">
+                  Until then, use email and password below — that path works locally
+                  without Google.
+                </p>
+              </div>
+            ) : null}
+
             {/* Toggle sign-in / sign-up */}
             <p className="mt-6 text-center text-sm text-muted">
               {mode === "signin" ? (

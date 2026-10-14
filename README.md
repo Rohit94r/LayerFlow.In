@@ -149,6 +149,31 @@ Copy `apps/api/.env.example` → `apps/api/.env`. It will not work without a rea
 `BETTER_AUTH_SECRET`; the API returns 503 rather than starting with a default,
 which is deliberate.
 
+### Google sign-in on localhost
+
+**Email and password works locally with no setup.** Google does not.
+
+Google rejects any redirect URI that is not registered in Google Cloud Console,
+and the console holds the production value — `https://layerflow.dev/api/auth/callback/google`.
+Locally the server sends `http://localhost:3000/api/auth/callback/google`, so
+Google answers `400 redirect_uri_mismatch` on its own "Access blocked" page. That
+page looks like a broken app; it is a console setting.
+
+To fix it, add the exact local value to the OAuth client's **Authorized redirect
+URIs** (Google Cloud Console → APIs & Services → Credentials → your OAuth client):
+
+```
+http://localhost:3000/api/auth/callback/google
+http://127.0.0.1:3000/api/auth/callback/google
+```
+
+`http://localhost` is accepted by Google; the HTTPS requirement does not apply
+to loopback.
+
+The exact URI the server will send is at `GET /api/auth-config`, and the sign-in
+page now shows it inline whenever it detects a local host — so you never have to
+guess which value Google rejected.
+
 ---
 
 ## The three rules
