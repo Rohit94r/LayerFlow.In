@@ -120,10 +120,24 @@ docker compose up -d          # both, in containers
 No Docker? Start them directly:
 
 ```bash
-initdb -D /tmp/lf-pg
+initdb -D /tmp/lf-pg -U "$(whoami)" --auth=trust
 pg_ctl -D /tmp/lf-pg -o "-p 5432" -l /tmp/lf-pg.log start
-redis-server --daemonize yes --port 6379
+redis-server --daemonize yes --port 6379 --dir /tmp
 ```
+
+The role and database must match `DATABASE_URL` in `apps/api/.env`, or every
+query fails with `ECONNREFUSED` or `role does not exist`:
+
+```bash
+psql -h 127.0.0.1 -d postgres -c "CREATE ROLE layerflow LOGIN PASSWORD 'layerflow' SUPERUSER;"
+psql -h 127.0.0.1 -d postgres -c "CREATE DATABASE layerflow OWNER layerflow;"
+```
+
+pgvector does **not** need installing by hand — migration `0000` runs
+`CREATE EXTENSION IF NOT EXISTS vector` itself.
+
+> `pg_ctl start` blocks the shell. If your terminal hangs after it, that is
+> expected; background it or use a separate window.
 
 Then apply migrations:
 
