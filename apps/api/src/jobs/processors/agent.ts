@@ -21,6 +21,7 @@ import {
 import { executeRun } from "../../services/runs/execute";
 import { hasUsableProviderKey } from "../../services/chat/health";
 import { hasWorkspaceByokKey } from "../../services/ai/providers/keys";
+import { postRunToChatThread } from "../../services/agents/chat-bridge";
 import { canUseManagedProvider } from "../../middleware/plan-limits";
 import { recordActivity } from "../../services/workspace/activity";
 import { createNotification } from "../../services/notifications/notifications";
@@ -65,6 +66,14 @@ async function notifyRunFinished(input: {
   status: "agent_run_completed" | "agent_run_failed";
   message?: string;
 }): Promise<void> {
+  // Post the result into the chat thread that owns this run's job, before any
+  // of the notification logic below. This is the single funnel every finished
+  // run passes through, so doing it here covers all four call sites rather
+  // than leaving one path that silently forgets. It runs before the
+  // recipientId check on purpose: a run started from the agent panel has no
+  // userId, and "nobody to notify" must not mean "nobody to tell".
+  await postRunToChatThread({ workspaceId: input.workspaceId, runId: input.runId });
+
   try {
     const workspace = await db.query.workspaces.findFirst({
       where: eq(workspaces.id, input.workspaceId),
