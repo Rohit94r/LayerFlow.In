@@ -6,6 +6,8 @@ import { db } from "../../db/client";
 import { memories } from "../../db/schema/memory";
 import { resolveAdapter } from "../../services/ai/providers";
 import { resolveFirstChatKey } from "../../services/chat/context";
+import { hasWorkspaceByokKey } from "../../services/ai/providers/keys";
+import { canUseManagedProvider } from "../../middleware/plan-limits";
 import { scheduleMemoryEmbedding } from "../../services/memory/embed";
 
 export interface MemoryExtractPayload {
@@ -40,9 +42,9 @@ const extractSchema = z
 
 /** Cheapest-first provider order for extraction calls. */
 const EXTRACT_CHAIN: Array<{ provider: string; model: string }> = [
-  { provider: "openai", model: "gpt-4o-mini" },
-  { provider: "google", model: "gemini-flash-latest" },
   { provider: "groq", model: "openai/gpt-oss-120b" },
+  { provider: "google", model: "gemini-flash-latest" },
+  { provider: "openai", model: "gpt-4o-mini" },
   { provider: "deepseek", model: "deepseek-chat" },
   { provider: "kimi", model: "kimi-k2" },
   { provider: "anthropic", model: "claude-3-5-haiku" },
@@ -78,6 +80,15 @@ export async function processMemoryExtract(job: Job<MemoryExtractPayload>): Prom
 
   let facts: z.infer<typeof extractSchema> = [];
   for (const { provider, model } of EXTRACT_CHAIN) {
+    // Plan access is checked before the key lookup. openai leads this chain and
+    // a free workspace has a platform OPENAI_API_KEY in the environment, so
+    // key presence alone passes, openai is chosen, and the run is then refused
+    // with 402 plan_provider_not_included — extraction silently produces
+    // nothing. groq and google lead the chain because the free plan allows
+    // managed access to exactly those two.
+    const hasByok = await hasWorkspaceByokKey(workspaceId, provider);
+    const access = await canUseManagedProvider(workspaceId, provider, hasByok);
+    if (!access.allowed) continue;
     const apiKey = await resolveFirstChatKey(workspaceId, provider as never);
     if (!apiKey) continue;
     const adapter = resolveAdapter(provider as never);

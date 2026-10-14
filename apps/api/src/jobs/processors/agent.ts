@@ -20,6 +20,8 @@ import {
 } from "../../db/schema/agents";
 import { executeRun } from "../../services/runs/execute";
 import { hasUsableProviderKey } from "../../services/chat/health";
+import { hasWorkspaceByokKey } from "../../services/ai/providers/keys";
+import { canUseManagedProvider } from "../../middleware/plan-limits";
 import { recordActivity } from "../../services/workspace/activity";
 import { createNotification } from "../../services/notifications/notifications";
 import { workspaces } from "../../db/schema/tenancy";
@@ -143,11 +145,16 @@ async function emailRunSummary(input: {
  * Preferred agent models in priority order. Picks the first one whose
  * provider has a usable key so agents work out of the box, or uses the
  * agent's own modelId when set.
+ *
+ * Order matters: the free plan allows managed access to `groq` and `google`
+ * only, so putting them first means a free workspace gets a working agent
+ * with no BYOK key and no upgrade. openai/anthropic stay in the list for Pro
+ * and for anyone who has added their own key.
  */
 const AGENT_MODEL_PRIORITY: { model: string; provider: string }[] = [
-  { model: "gpt-4o-mini", provider: "openai" },
-  { model: "gemini-flash-latest", provider: "google" },
   { model: "openai/gpt-oss-120b", provider: "groq" },
+  { model: "gemini-flash-latest", provider: "google" },
+  { model: "gpt-4o-mini", provider: "openai" },
   { model: "grok-3-mini", provider: "xai" },
   { model: "deepseek-chat", provider: "deepseek" },
   { model: "kimi-k2", provider: "kimi" },
@@ -157,13 +164,28 @@ const AGENT_MODEL_PRIORITY: { model: string; provider: string }[] = [
  * Choose a model for an agent run. Exported so the orchestrator's adapter
  * makes the SAME choice — a second, slightly different priority list would
  * mean an agent behaves differently depending on who launched it.
+ *
+ * Two conditions must BOTH hold for a candidate to be usable:
+ *   1. the provider has a key this workspace can reach (BYOK or platform), and
+ *   2. this workspace's plan is allowed to use it without a BYOK key.
+ *
+ * Checking only (1) is what made agents fail with 402
+ * `plan_provider_not_included`: a free workspace has a platform OPENAI_API_KEY
+ * in the environment, so the key check passed, openai was chosen, and the key
+ * resolver then correctly refused it. The run died before doing any work.
+ * `hasUsableProviderKey` deliberately knows nothing about plans — it is also
+ * used by the health subsystem — so the plan check belongs here.
  */
 export async function pickAgentModel(workspaceId: string, modelId?: string | null): Promise<string> {
   if (modelId && getModel(modelId)) return modelId;
   for (const candidate of AGENT_MODEL_PRIORITY) {
-    if (await hasUsableProviderKey(workspaceId, candidate.provider as never)) {
-      return candidate.model;
-    }
+    if (!(await hasUsableProviderKey(workspaceId, candidate.provider as never))) continue;
+    // BYOK is never plan-gated, so a workspace holding its own key passes
+    // regardless of plan; only the managed path needs the entitlement.
+    const hasByok = await hasWorkspaceByokKey(workspaceId, candidate.provider);
+    const access = await canUseManagedProvider(workspaceId, candidate.provider, hasByok);
+    if (!access.allowed) continue;
+    return candidate.model;
   }
   return DEFAULT_AGENT_MODEL;
 }

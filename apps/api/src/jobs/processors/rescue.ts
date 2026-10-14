@@ -8,6 +8,8 @@ import { db } from "../../db/client";
 import { rescueReports } from "../../db/schema/rescue";
 import { executeRun } from "../../services/runs/execute";
 import { hasUsableProviderKey } from "../../services/chat/health";
+import { hasWorkspaceByokKey } from "../../services/ai/providers/keys";
+import { canUseManagedProvider } from "../../middleware/plan-limits";
 import { stripJsonFences } from "../../services/improve/improve";
 import { recordActivity } from "../../services/workspace/activity";
 import { estimateTokens } from "../../services/intelligence/analyze";
@@ -28,11 +30,14 @@ const DEFAULT_RESCUE_MODEL = "gpt-4o-mini";
  * whose provider has a usable key (workspace BYOK or platform env fallback),
  * so "Rescue my chat" works out of the box with whatever provider is
  * configured instead of failing with a missing-key error.
+ *
+ * groq and google lead because the free plan allows managed access to those
+ * two only; openai and the rest are reachable on Pro or with a BYOK key.
  */
 const RESCUE_MODEL_PRIORITY: { model: string; provider: Provider }[] = [
-  { model: "gpt-4o-mini", provider: "openai" },
-  { model: "gemini-flash-latest", provider: "google" },
   { model: "openai/gpt-oss-120b", provider: "groq" },
+  { model: "gemini-flash-latest", provider: "google" },
+  { model: "gpt-4o-mini", provider: "openai" },
   { model: "grok-3-mini", provider: "xai" },
   { model: "deepseek-chat", provider: "deepseek" },
   { model: "kimi-k2", provider: "kimi" },
@@ -43,12 +48,21 @@ const RESCUE_MODEL_PRIORITY: { model: string; provider: Provider }[] = [
  * pick the first candidate whose provider has a usable key — presence alone is
  * not enough, since a key with an out-of-credits account (health status
  * `expired`) would make the whole rescue fail.
- */
+  *
+  * Plan access is checked too. A free workspace still has a platform
+  * OPENAI_API_KEY in the environment, so key presence alone passes, openai is
+  * chosen, and resolveProviderApiKey then refuses with 402
+  * `plan_provider_not_included` — the rescue fails having done nothing.
+  */
 async function pickRescueModel(workspaceId: string, targetModel?: string): Promise<string> {
   if (targetModel && getModel(targetModel)) return targetModel;
   for (const candidate of RESCUE_MODEL_PRIORITY) {
     if (!getModel(candidate.model)) continue;
-    if (await hasUsableProviderKey(workspaceId, candidate.provider)) return candidate.model;
+    if (!(await hasUsableProviderKey(workspaceId, candidate.provider))) continue;
+    const hasByok = await hasWorkspaceByokKey(workspaceId, candidate.provider);
+    const access = await canUseManagedProvider(workspaceId, candidate.provider, hasByok);
+    if (!access.allowed) continue;
+    return candidate.model;
   }
   return DEFAULT_RESCUE_MODEL;
 }

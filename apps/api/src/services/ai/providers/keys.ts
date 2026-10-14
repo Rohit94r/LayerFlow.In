@@ -189,6 +189,26 @@ export async function hasProviderKey(workspaceId: string, provider: Provider): P
 }
 
 /**
+ * True only when the workspace holds its OWN key for this provider.
+ *
+ * `hasProviderKey` also counts the shared platform key, which is exactly what
+ * callers checking plan entitlement must not do: the plan gate is skipped for
+ * BYOK and applied to managed access, so "does a key exist" cannot answer
+ * "is this workspace allowed to use it".
+ */
+export async function hasWorkspaceByokKey(workspaceId: string, provider: string): Promise<boolean> {
+  const row = await db.query.providerKeys.findFirst({
+    where: and(
+      eq(providerKeys.workspaceId, workspaceId),
+      eq(providerKeys.provider, provider),
+      isNull(providerKeys.revokedAt),
+    ),
+    columns: { id: true },
+  });
+  return Boolean(row);
+}
+
+/**
  * The platform env key for a provider (or undefined). Public read of the
  * private env lookup — used by the chat router to build per-provider key
  * candidate lists alongside workspace BYOK keys.
