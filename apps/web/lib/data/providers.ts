@@ -182,6 +182,10 @@ export const PROVIDER_SLUG_LABELS: Record<string, string> = {
   kimi: "Kimi (Moonshot)",
   openrouter: "OpenRouter",
   opencode: "OpenCode Zen",
+  // Not a model provider — a finished agent run posted into the thread. Without
+  // this the label fell through to the raw slug, so every agent message
+  // rendered as the literal lowercase "agent".
+  agent: "Your agent",
 };
 
 /** Back-compat alias — existing imports read PROVIDER_LABELS. */

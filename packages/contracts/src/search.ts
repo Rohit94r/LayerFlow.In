@@ -56,6 +56,12 @@ export type FileSearchResult = z.infer<typeof fileSearchResultSchema>;
 export const agentRunSearchResultSchema = z.object({
   type: z.literal("agent_run"),
   id: idSchema,
+  /**
+   * The agent that produced this run. Without it a search hit cannot be linked
+   * anywhere — /agents/runs/:id never existed, and the agent's own page is
+   * where its runs are actually listed.
+   */
+  agentId: idSchema.nullish(),
   title: z.string(),
   description: z.string().nullish(),
   status: z.string().nullish(),

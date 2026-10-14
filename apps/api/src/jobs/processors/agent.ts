@@ -907,19 +907,31 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       // --- ACT (tools) phase ---
       for (const toolInput of toolCalls) {
         const perm = await checkToolPermission(toolCtx.agentId, toolCtx.workspaceId, toolInput.name);
-        if (!perm.allowed) {
-          const deniedMsg = `Tool "${toolInput.name}" requires approval (${perm.level}). ${perm.reason ?? ""}`;
+        // `allow_once` / `allow_session` report allowed=true AND
+        // requiresApproval=true. A caller that only tests `allowed` runs the
+        // tool — which is how these permissions became decorative. Both are
+        // checked here: nothing runs without a human on the one-time modes.
+        if (!perm.allowed || perm.requiresApproval) {
+          const deniedMsg = perm.requiresApproval
+            ? `Tool "${toolInput.name}" is set to ${perm.level} and is waiting on your approval. Run it from /agents/${toolCtx.agentId} or 'lf approve'.`
+            : `Tool "${toolInput.name}" requires approval (${perm.level}). ${perm.reason ?? ""}`;
           conversationHistory.push({ role: "tool", content: deniedMsg });
           await recordAgentStep({
             agentId, workspaceId, agentRunId,
-            type: "tool.denied",
-            title: `Tool ${toolInput.name} blocked by permission policy`,
+            type: perm.requiresApproval ? "tool.awaiting_approval" : "tool.denied",
+            title: perm.requiresApproval
+              ? `Tool ${toolInput.name} is waiting for your approval`
+              : `Tool ${toolInput.name} blocked by permission policy`,
             description: deniedMsg.slice(0, 240),
-            status: "failed",
+            status: "pending",
             severity: "warning",
             data: { tool: toolInput.name, permission: perm.level, reason: perm.reason },
           });
-          continue;
+          // Stop the loop rather than continuing. Running the rest of a tool
+          // batch after one is held for approval would let the agent route
+          // around its own gate by reordering what it asks for.
+          stateMachine.transition("waiting_approval", `awaiting approval for ${toolInput.name}`);
+          break;
         }
 
         await recordAgentStep({

@@ -118,21 +118,40 @@ export async function checkToolPermission(
     ? mapStoredMode(stored.mode)
     : catalogEntry.defaultLevel;
 
-  const allowed = effectiveLevel === "allow_always" || effectiveLevel === "allow_once" || effectiveLevel === "allow_session";
-  const requiresApproval = effectiveLevel === "deny" || effectiveLevel === "allow_once" || effectiveLevel === "allow_session";
+  // `allow_once` and `allow_session` mean "permitted, but a human must say yes
+  // first". They are NOT silently permitted.
+  //
+  // This used to read:
+  //   allowed          = allow_always || allow_once || allow_session
+  //   requiresApproval = deny || allow_once || allow_session
+  //   → returns requiresApproval && !allowed
+  //
+  // which is always false, because allow_once and allow_session appear in BOTH
+  // lists. Every `allow_once` permission therefore ran with no human in the loop
+  // while the UI showed it as gated — the opposite of what the operator
+  // configured. The templates depend on this: write_file is allow_once on most
+  // of them, so the approval they advertise was decorative.
+  const requiresHuman = effectiveLevel === "allow_once" || effectiveLevel === "allow_session";
+  const allowed = effectiveLevel === "allow_always" || requiresHuman;
+  const requiresApproval = effectiveLevel === "deny" || requiresHuman;
 
   logger.debug(
-    { agentId, toolName, effectiveLevel, allowed },
+    { agentId, toolName, effectiveLevel, allowed, requiresApproval },
     "permission check",
   );
 
   return {
     allowed,
+    // Deliberately separate from `allowed`: a caller that checks only `allowed`
+    // runs the tool. A caller that checks both blocks and asks.
+    requiresApproval,
     level: effectiveLevel,
-    requiresApproval: requiresApproval && !allowed,
-    reason: effectiveLevel === "blocked"
-      ? `"${toolName}" is blocked for this agent`
-      : undefined,
+    reason:
+      effectiveLevel === "blocked"
+        ? `"${toolName}" is blocked for this agent`
+        : requiresHuman
+          ? `"${toolName}" needs a one-time human approval (${effectiveLevel})`
+          : undefined,
   };
 }
 

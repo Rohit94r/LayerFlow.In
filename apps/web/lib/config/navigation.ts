@@ -17,7 +17,6 @@ import {
   Settings,
   Zap,
   Layers,
-  Search,
 } from "@/components/ui/icons";
 import type { LucideIcon } from "@/components/ui/icons";
 
@@ -39,6 +38,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/home", label: "Home", description: "Your work hub", icon: LayoutGrid },
       { href: "/chat", label: "Chat", description: "One thread, any model", icon: AiChat },
+      { href: "/agents", label: "Agents", description: "Hire a digital worker", icon: Bot },
+      { href: "/terminal", label: "Terminal", description: "AI terminal + remote commands", icon: TerminalSquare },
     ],
   },
   {
@@ -47,15 +48,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/models", label: "Models", description: "Gateway models + BYOK", icon: Cpu },
       { href: "/keys", label: "Keys", description: "Gateway keys + provider keys", icon: KeyRound },
       { href: "/integrations/mcp", label: "MCP", description: "Spend tools for agents", icon: Zap },
-    ],
-  },
-  {
-    label: "Build",
-    items: [
-      { href: "/agents", label: "Agents", description: "Hire a digital worker", icon: Bot },
-      { href: "/seo", label: "Competitor audit", description: "Measured SEO gap report", icon: Search },
-      { href: "/pipelines", label: "Pipelines", description: "Run an agent pipeline", icon: Zap },
-      { href: "/terminal", label: "Terminal", description: "AI terminal + remote commands", icon: TerminalSquare },
     ],
   },
   {

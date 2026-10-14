@@ -205,6 +205,7 @@ export async function keywordSearch(opts: {
         results.push({
           type: "agent_run" as const,
           id: row.id,
+          agentId: row.agentId ?? null,
           title: `Agent run: ${row.agentName ?? "unknown"}`,
           description: snippetAround(row.input, safe),
           status: row.status ?? null,

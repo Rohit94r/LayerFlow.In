@@ -8,17 +8,32 @@ import { Row } from "@/components/shared/row";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Badge } from "@/components/ui/badge";
-import { searchService, type SearchResults } from "@/lib/services/search";
+import { searchService, type SearchResults, type SearchResult } from "@/lib/services/search";
 import { timeAgo } from "@/lib/data/providers";
 
 const EMPTY: SearchResults = { prompts: [], sessions: [], memories: [], files: [], agentRuns: [], total: 0 };
 
 const GROUPS = [
-  { key: "prompts", label: "Prompts", icon: Library, href: (id: string) => `/history?prompt=${id}` },
+  // Every href takes the result row, not just its id, so a surface whose
+  // destination depends on more than the id can reach for it.
+  { key: "prompts", label: "Prompts", icon: Library, href: (_id: string) => "/history" },
   { key: "sessions", label: "Sessions", icon: BookUser, href: (id: string) => `/chat/${id}` },
-  { key: "memories", label: "Memories", icon: Brain, href: (id: string) => `/memory?id=${id}` },
+  { key: "memories", label: "Memories", icon: Brain, href: (_id: string) => "/memory" },
   { key: "files", label: "Files", icon: Code2, href: () => "/files" },
-  { key: "agentRuns", label: "Agent Runs", icon: Bot, href: (id: string) => `/agents/runs/${id}` },
+  // There is no /agents/runs/:id route — it 404s today. A run is listed on
+  // its own agent's page, and the search result now carries agentId so a hit
+  // can reach the right one instead of the generic list.
+  {
+    key: "agentRuns",
+    label: "Agent Runs",
+    icon: Bot,
+    // Narrowed on `type` because SearchResult is a discriminated union — only
+    // the agent_run variant carries agentId.
+    href: (_id: string, r?: SearchResult) => {
+      const agentId = r?.type === "agent_run" ? r.agentId : null;
+      return agentId ? `/agents/${agentId}` : "/agents";
+    },
+  },
 ] as const;
 
 export default function SearchPage() {
@@ -127,7 +142,7 @@ export default function SearchPage() {
                     return (
                       <Row
                         key={item.id}
-                        href={g.href(item.id)}
+                        href={g.href(item.id, item)}
                         title={title}
                         subtitle={sub}
                         trailing={

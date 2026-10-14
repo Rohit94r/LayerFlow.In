@@ -11,6 +11,9 @@ import {
 } from "@layerflow/contracts";
 import { apiFetch, getServerCookieHeader } from "@/lib/api/client";
 
+// Re-exported so pages can type a row without reaching into contracts.
+export type { SearchResult };
+
 export interface SearchResults {
   prompts: SearchResult[];
   sessions: SearchResult[];

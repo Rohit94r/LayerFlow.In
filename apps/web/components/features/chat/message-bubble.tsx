@@ -20,10 +20,16 @@ export interface UiMessage {
 
 function ModelLabel({ message }: { message: UiMessage }) {
   if (!message.provider) return null;
+  // An agent run stores model as "agent:<agentId>" so the message can be
+  // traced back to the agent that produced it. That id must never reach the
+  // screen — the provider label already says who wrote it.
+  const isAgent = message.provider === "agent";
   return (
     <p className="mb-1.5 flex items-center gap-2 text-[10.5px] font-medium text-faint">
       <span>{providerLabel(message.provider)}</span>
-      {message.model && message.model !== "auto" ? <span>· {message.model}</span> : null}
+      {!isAgent && message.model && message.model !== "auto" ? (
+        <span>· {message.model}</span>
+      ) : null}
       {typeof message.cost === "number" && message.cost > 0 ? (
         <span>· {formatMoney(message.cost)}</span>
       ) : null}
