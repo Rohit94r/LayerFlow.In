@@ -239,6 +239,13 @@
       "when": 1792459200000,
       "tag": "0033_terminal_patches",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1792459201000,
+      "tag": "0034_mcp_servers",
+      "breakpoints": true
     }
   ]
 }

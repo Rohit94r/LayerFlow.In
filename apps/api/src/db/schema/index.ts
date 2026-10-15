@@ -18,6 +18,7 @@ export * from "./chat";
 export * from "./agents";
 export * from "./sync";
 export * from "./terminal";
+export * from "./mcp";
 export * from "./autosubmit";
 export * from "./waitlist";
 export * from "./jobs";

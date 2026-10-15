@@ -2,7 +2,7 @@
   "name": "@layerflow/api",
   "version": "0.1.0",
   "private": true,
-  "description": "LayerFlow backend \u2014 Hono API + BullMQ worker.",
+  "description": "LayerFlow backend — Hono API + BullMQ worker.",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -28,6 +28,7 @@
     "@hono/node-server": "^2.0.10",
     "@layerflow/contracts": "workspace:*",
     "@layerflow/model-registry": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "@sentry/node": "^10.66.0",
     "@types/nodemailer": "^8.0.2",
     "better-auth": "^1.6.23",
@@ -40,7 +41,8 @@
     "nodemailer": "^10.0.10",
     "pg": "^8.22.0",
     "pino": "^10.3.1",
-    "zod": "^4.4.3"
+    "zod": "^4.4.3",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.4",

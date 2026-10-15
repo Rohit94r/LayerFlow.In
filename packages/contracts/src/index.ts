@@ -31,3 +31,5 @@ export * from "./models";
 export * from "./team";
 export * from "./events";
 export * from "./job";
+export * from "./terminal";
+export * from "./mcp";

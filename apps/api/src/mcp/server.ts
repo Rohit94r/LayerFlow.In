@@ -100,6 +100,44 @@ const toolInputSchemas = {
   },
 } as const;
 
+/**
+ * The tools LayerFlow exposes, in one place.
+ *
+ * Previously this list lived inline inside the `tools/list` handler and the
+ * integrations page had its own hand-written copy of the same four names and
+ * descriptions. Two lists for one fact is a list that disagrees with itself:
+ * add a tool here and the UI keeps advertising the old set until someone
+ * remembers to edit the other file. This is the same drift that left the agent
+ * builder offering six tools when nine existed.
+ */
+const MCP_TOOLS = [
+  {
+    name: "layerflow_get_budget",
+    description:
+      "Return the current monthly budget and spend for this workspace (USD). Use this before raising a cap.",
+    inputSchema: toolInputSchemas.layerflow_get_budget,
+  },
+  {
+    name: "layerflow_set_monthly_budget",
+    description:
+      "Raise (or lower) the workspace monthly budget cap and its hard-block / alert settings.",
+    inputSchema: toolInputSchemas.layerflow_set_monthly_budget,
+  },
+  {
+    name: "layerflow_get_spend_summary",
+    description:
+      "Return request/token/cost totals for this workspace over a date window, optionally grouped by day, project, model or API key.",
+    inputSchema: toolInputSchemas.layerflow_get_spend_summary,
+  },
+  {
+    name: "layerflow_list_projects",
+    description:
+      "List projects for this workspace (id + name), handy for constraining spend summaries.",
+    inputSchema: toolInputSchemas.layerflow_list_projects,
+  },
+] as const;
+
+
 const setBudgetSchema = z.object({
   monthlyLimitUsd: z.number().positive().max(10_000_000),
   hardBlock: z.boolean().optional(),
@@ -114,9 +152,32 @@ const spendSummarySchema = z.object({
 
 export const mcpRouter = new Hono<AppEnv>();
 
+/**
+ * GET /api/mcp/info — LayerFlow's own tool list, for the dashboard.
+ *
+ * Registered before the API-key middleware below it applies, and deliberately
+ * unauthenticated-but-harmless: the response is a static description of tools
+ * that already exist and every one of them still requires a Bearer key to
+ * call. The integrations page uses this instead of a hardcoded array so the
+ * list on screen is the list the server actually serves.
+ */
+mcpRouter.get("/info", (c) =>
+  c.json({
+    name: "layerflow",
+    version: SERVER_VERSION,
+    tools: MCP_TOOLS.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+    })),
+  }),
+);
+
 mcpRouter.use("/", requireApiKey);
 
-mcpRouter.get("/health", (c) => c.json({ status: "ok", server: "layerflow-mcp", version: SERVER_VERSION }));
+mcpRouter.get("/health", (c) =>
+  c.json({ status: "ok", server: "layerflow-mcp", version: SERVER_VERSION }),
+);
 
 mcpRouter.post("/", async (c) => {
   const workspaceId = c.get("workspaceId");
@@ -151,37 +212,9 @@ mcpRouter.post("/", async (c) => {
     case "ping":
       return c.json(result(id, {}));
 
+
     case "tools/list":
-      return c.json(
-        result(id, {
-          tools: [
-            {
-              name: "layerflow_get_budget",
-              description:
-                "Return the current monthly budget and spend for this workspace (USD). Use this before raising a cap.",
-              inputSchema: toolInputSchemas.layerflow_get_budget,
-            },
-            {
-              name: "layerflow_set_monthly_budget",
-              description:
-                "Raise (or lower) the workspace monthly budget cap and its hard-block / alert settings.",
-              inputSchema: toolInputSchemas.layerflow_set_monthly_budget,
-            },
-            {
-              name: "layerflow_get_spend_summary",
-              description:
-                "Return request/token/cost totals for this workspace over a date window, optionally grouped by day, project, model or API key.",
-              inputSchema: toolInputSchemas.layerflow_get_spend_summary,
-            },
-            {
-              name: "layerflow_list_projects",
-              description:
-                "List projects for this workspace (id + name), handy for constraining spend summaries.",
-              inputSchema: toolInputSchemas.layerflow_list_projects,
-            },
-          ],
-        }),
-      );
+      return c.json(result(id, { tools: MCP_TOOLS }));
 
     case "tools/call": {
       const params = (req.params ?? {}) as { name?: string; arguments?: unknown };
