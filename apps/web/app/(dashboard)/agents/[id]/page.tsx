@@ -13,6 +13,7 @@ import {
   FileCode2,
   Loader2,
   Minus,
+  Pencil,
   Play,
   ShieldCheck,
   Sparkles,
@@ -293,6 +294,9 @@ export default function AgentDetailPage() {
               size="sm"
             >
               {agent.status === "paused" ? "Resume" : "Pause"}
+            </Button>
+            <Button variant="outline" onClick={() => router.push(`/agents/${agent.id}/edit`)} icon={<Pencil className="h-3.5 w-3.5" />} size="sm">
+              Edit
             </Button>
             <Button variant="danger" onClick={() => setConfirmDelete(true)} icon={<Trash2 className="h-3.5 w-3.5" />} size="sm">
               Delete

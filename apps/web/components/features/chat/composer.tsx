@@ -50,6 +50,9 @@ export function Composer({
         rows={1}
         value={value}
         disabled={disabled}
+        // The placeholder disappears the moment you type, which leaves the main
+        // input of the app with no accessible name at all for a screen reader.
+        aria-label="Message"
         onChange={(e) => {
           onChange(e.target.value);
           const el = areaRef.current;

@@ -1,4 +1,5 @@
 import {
+  agentToolCatalogResponseSchema,
   agentApprovalDecisionResponseSchema,
   agentLogsResponseSchema,
   agentProgressResponseSchema,
@@ -15,6 +16,7 @@ import {
   startAgentResponseSchema,
   updateAgentResponseSchema,
   uploadAgentResumeResponseSchema,
+  type AgentToolCatalogResponse,
   type AgentApprovalDecisionRequest,
   type AgentApprovalDecisionResponse,
   type AgentLogsResponse,
@@ -46,12 +48,56 @@ import { apiFetch, getServerCookieHeader } from "@/lib/api/client";
  * worker, so the client polls the run row until it settles.
  */
 export const agentsService = {
+  /**
+   * The tool catalog, from the registry that actually executes them.
+   *
+   * Never hardcode this list in the UI. It drifted once already — the client
+   * offered six tools while nine existed — and the failure is invisible until
+   * an agent picks a tool it was never granted and the run fails.
+   */
+  tools: async (): Promise<AgentToolCatalogResponse> =>
+    apiFetch<AgentToolCatalogResponse>(
+      "/api/agents/tools",
+      {},
+      agentToolCatalogResponseSchema,
+    ),
+
+  /** Server-component variant of `tools` — forwards the session cookie. */
+  toolsServer: async (): Promise<AgentToolCatalogResponse> => {
+    const headers = await getServerCookieHeader();
+    return apiFetch<AgentToolCatalogResponse>(
+      "/api/agents/tools",
+      { ...(headers.Cookie ? { headers } : {}) },
+      agentToolCatalogResponseSchema,
+    );
+  },
+
   templates: async (): Promise<ListAgentTemplatesResponse> =>
     apiFetch<ListAgentTemplatesResponse>(
       "/api/agents/templates",
       {},
       listAgentTemplatesResponseSchema,
     ),
+
+  /** Server-component variant of `templates` — forwards the session cookie. */
+  templatesServer: async (): Promise<ListAgentTemplatesResponse> => {
+    const headers = await getServerCookieHeader();
+    return apiFetch<ListAgentTemplatesResponse>(
+      "/api/agents/templates",
+      { ...(headers.Cookie ? { headers } : {}) },
+      listAgentTemplatesResponseSchema,
+    );
+  },
+
+  /** Server-component variant of `get` — forwards the session cookie. */
+  getServer: async (id: string): Promise<GetAgentResponse> => {
+    const headers = await getServerCookieHeader();
+    return apiFetch<GetAgentResponse>(
+      `/api/agents/${id}`,
+      { ...(headers.Cookie ? { headers } : {}) },
+      getAgentResponseSchema,
+    );
+  },
 
   list: async (): Promise<ListAgentsResponse> =>
     apiFetch<ListAgentsResponse>("/api/agents", {}, listAgentsResponseSchema),

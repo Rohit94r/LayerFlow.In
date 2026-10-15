@@ -8,13 +8,14 @@ export function Switch({
   disabled,
   label,
   className,
+  ...rest
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   label?: string;
   className?: string;
-}) {
+} & Omit<React.ComponentPropsWithoutRef<"button">, "onChange" | "className" | "type">) {
   return (
     <button
       type="button"
@@ -23,6 +24,7 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
+      {...rest}
       className={cn(
         "relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50",
         checked ? "border-brand/50 bg-brand" : "border-border-strong bg-surface-2",

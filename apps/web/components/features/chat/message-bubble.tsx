@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, Refresh } from "@/components/ui/icons";
+import { AlertTriangle, Loader2, Refresh, TerminalSquare } from "@/components/ui/icons";
 import { formatMoney } from "@/lib/data/providers";
 import { cn } from "@/lib/utils";
 import { providerLabel } from "./chat-models";
@@ -71,6 +71,23 @@ export function MessageBubble({ message }: { message: UiMessage }) {
   }
 
   const failed = Boolean(message.error);
+
+  // The chat -> terminal handoff.
+  //
+  // The intended workflow is: research the project in chat, confirm you have
+  // it right, then go and write the change. Those were two disconnected screens
+  // with no way to carry the answer across, so you either retyped the research
+  // or gave up on the flow and did it by hand. One button puts the answer in
+  // the terminal's Generate box, which is where it was going next.
+  const canSendToTerminal =
+    !message.streaming && !failed && message.content.trim().length > 0;
+
+  const sendToTerminal = () => {
+    window.location.assign(
+      `/terminal?mode=generate&prompt=${encodeURIComponent(message.content.trim())}`,
+    );
+  };
+
   return (
     <div className="flex flex-col">
       <ModelLabel message={message} />
@@ -109,6 +126,19 @@ export function MessageBubble({ message }: { message: UiMessage }) {
           </div>
         )}
       </div>
+
+      {canSendToTerminal ? (
+        <div className="mt-1.5">
+          <button
+            type="button"
+            onClick={sendToTerminal}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-faint transition hover:text-brand"
+          >
+            <TerminalSquare className="h-3 w-3" />
+            Take this to the terminal
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

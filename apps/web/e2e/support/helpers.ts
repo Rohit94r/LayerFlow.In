@@ -56,14 +56,44 @@ export function isoPeriod(date = new Date()): string {
 }
 
 export async function signUpViaUi(page: Page, user: E2EUser = freshUser()): Promise<void> {
-  await page.goto("/sign-in");
-  await page.getByRole("button", { name: "Create one" }).click();
-  await page.getByLabel("Name", { exact: true }).fill(user.name);
+  await page.goto("/sign-in", { waitUntil: "domcontentloaded" });
+
+  // Switch to sign-up, then *verify* it happened.
+  //
+  // The click used to be fire-and-forget. In dev the page is server-rendered
+  // and hydrates a beat later, and a click that lands before hydration hits a
+  // real button with no handler attached — so nothing happens, no error is
+  // raised, and the next line waits 20 seconds for a Name field that was never
+  // going to appear. Every spec that signed up failed with a timeout that
+  // pointed at the form rather than at the click.
+  //
+  // `networkidle` alone is not enough on its own either: the sign-in form polls
+  // /api/lf-health on an interval, so there is no reliably quiet moment to
+  // observe. Asserting on the outcome is the only reliable signal.
+  const createOne = page.getByRole("button", { name: "Create one" });
+  const nameField = page.getByLabel("Name", { exact: true });
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await createOne.click().catch(() => undefined);
+    try {
+      await nameField.waitFor({ state: "visible", timeout: 1_500 });
+      break;
+    } catch {
+      // Not hydrated yet (or the toggle simply has not rendered). Retry.
+      await page.waitForTimeout(500);
+    }
+  }
+  await nameField.waitFor({ state: "visible", timeout: 15_000 });
+
+  await nameField.fill(user.name);
   await page.getByLabel("Email", { exact: true }).fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByLabel("Confirm password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await page.waitForLoadState("networkidle").catch(() => undefined);
+
+  // The dashboard gates on a session, so wait for it rather than for the
+  // network — sign-in itself is a redirect the form performs client-side.
+  await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"), { timeout: 45_000 });
   await page.goto("/home");
   await page.waitForURL(/\/home$/);
 }
