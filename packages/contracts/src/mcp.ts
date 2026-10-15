@@ -24,10 +24,13 @@ import { z } from "zod";
  * what it is. Echoing a secret into a GET response is how it ends up in a
  * screenshot, a browser history entry, or a shared devtools panel.
  */
+export const MCP_TRANSPORTS = ["http", "sse", "stdio"] as const;
+export type McpTransport = (typeof MCP_TRANSPORTS)[number];
+
 export const mcpServerSchema = z.object({
   id: z.string(),
   name: z.string(),
-  transport: z.enum(["http", "sse", "stdio"]),
+  transport: z.enum(MCP_TRANSPORTS),
   url: z.string().nullable(),
   command: z.string().nullable(),
   args: z.array(z.string()),

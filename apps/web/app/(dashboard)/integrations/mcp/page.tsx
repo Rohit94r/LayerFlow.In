@@ -2,23 +2,30 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Zap, Plus, KeyRound, CheckCircle2 } from "@/components/ui/icons";
+import { AlertTriangle, KeyRound, Loader2, Plus, TerminalSquare, Zap } from "@/components/ui/icons";
 import { PageHeader } from "@/components/shared/page-header";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
+import { McpServerManager } from "@/components/features/mcp/server-manager";
 import { getApiBaseUrl } from "@/lib/api/config";
 import { modelService } from "@/lib/services/models";
+import { mcpClientService } from "@/lib/services/mcp";
+import type { McpServerInfoResponse } from "@layerflow/contracts";
 
-function CodeBlock({ children }: { children: string }) {
-  return (
-    <pre className="scrollbar-thin overflow-x-auto rounded-lg border border-line/80 bg-bg-muted p-4 font-mono text-xs leading-relaxed text-ink">
-      {children}
-    </pre>
-  );
-}
-
+/**
+ * MCP, both directions.
+ *
+ *   LayerFlow as a server  → the tools below, for Claude Code / Cursor.
+ *   LayerFlow as a client  → the manager, for connecting to other people's
+ *                            servers.
+ *
+ * Both used to be called "MCP" with only one of them actually existing, so
+ * this page printed a config snippet and stopped. The tool list is fetched
+ * from /api/mcp/info rather than written out here — a hand-maintained copy of
+ * the server's own list drifts the moment a tool is added.
+ */
 export default function McpPage() {
   const [mcpUrl] = useState(() => `${getApiBaseUrl()}/api/mcp`);
   const [name, setName] = useState("mcp");
@@ -26,12 +33,20 @@ export default function McpPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [info, setInfo] = useState<McpServerInfoResponse | null>(null);
 
   useEffect(() => {
     if (!copied) return;
     const t = window.setTimeout(() => setCopied(false), 1600);
     return () => window.clearTimeout(t);
   }, [copied]);
+
+  useEffect(() => {
+    mcpClientService
+      .serverInfo()
+      .then(setInfo)
+      .catch(() => setInfo(null));
+  }, []);
 
   async function createKey() {
     if (busy) return;
@@ -82,57 +97,109 @@ export default function McpPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
-        title="MCP server"
-        description="Expose LayerFlow spend tools to Claude Code, Cursor, or any MCP client."
+        title="MCP"
+        description="Use LayerFlow's spend tools from Claude Code or Cursor — and connect other MCP servers so their tools are usable here."
       />
 
+      {/* ── Direction 1: LayerFlow as a client ─────────────────────── */}
       <Panel>
         <PanelHeader
-          title={<span className="flex items-center gap-2"><Zap className="h-4 w-4 text-brand" />Model Context Protocol</span>}
+          title={
+            <span className="flex items-center gap-2">
+              <TerminalSquare className="h-4 w-4 text-brand" />
+              Connect an MCP server
+            </span>
+          }
+          description="Add a server, see the tools it actually offers, and run one."
+        />
+        <PanelBody className="p-0">
+          <McpServerManager />
+        </PanelBody>
+      </Panel>
+
+      <div className="flex items-center gap-3" aria-hidden>
+        <span className="h-px flex-1 bg-border" />
+        <span className="text-[11px] uppercase tracking-wider text-faint">
+          the other direction
+        </span>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+
+      {/* ── Direction 2: LayerFlow as a server ────────────────────── */}
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="flex items-center gap-2">
+              <Zap className="h-4 w-4 text-brand" />
+              LayerFlow as an MCP server
+            </span>
+          }
           description="Let an agent read this month's spend and raise the cap from the chat."
         />
         <PanelBody>
-          <div className="space-y-3">
-            {[
-              ["layerflow_get_budget", "Current monthly budget, spend, and % used in USD."],
-              ["layerflow_set_monthly_budget", "Raise or lower the monthly cap and hard-block behavior."],
-              ["layerflow_get_spend_summary", "Request/token/cost totals over any window, grouped as needed."],
-              ["layerflow_list_projects", "List workspace projects to scope spend queries."],
-            ].map(([tool, desc]) => (
-              <div key={tool} className="flex items-start justify-between gap-4 rounded-lg border border-line/70 p-3">
-                <div>
-                  <div className="font-mono text-sm text-ink">{tool}</div>
-                  <div className="text-sm text-faint">{desc}</div>
+          {info === null ? (
+            <p className="flex items-center gap-2 text-sm text-muted">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading tools…
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-faint">
+                {info.tools.length} tool{info.tools.length === 1 ? "" : "s"} served by{" "}
+                <span className="font-mono text-muted">
+                  {info.name} v{info.version}
+                </span>
+              </p>
+              {info.tools.map((tool) => (
+                <div
+                  key={tool.name}
+                  className="flex items-start justify-between gap-4 rounded-lg border border-line/70 p-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-sm text-ink">{tool.name}</div>
+                    {tool.description ? (
+                      <div className="mt-0.5 text-sm text-faint">{tool.description}</div>
+                    ) : null}
+                  </div>
+                  <Badge tone="neutral">tool</Badge>
                 </div>
-                <Badge tone="neutral">tool</Badge>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </PanelBody>
       </Panel>
 
       <Panel>
         <PanelHeader
-          title={<span className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-brand" />1. Create an API key</span>}
-          description="The MCP client authenticates with a LayerFlow platform key (lf_live_…)."
+          title={
+            <span className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-brand" />
+              1. Create an API key
+            </span>
+          }
+          description="An MCP client authenticates with a LayerFlow platform key (lf_live_…)."
         />
         <PanelBody>
           <div className="flex items-end gap-3">
             <Field label="Key name" hint="Optional">
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="mcp" />
             </Field>
-            <Button onClick={createKey} disabled={busy}>
-              <Plus className="h-4 w-4" />
+            <Button onClick={createKey} disabled={busy} icon={<Plus className="h-4 w-4" />}>
               {busy ? "Creating…" : "Generate key"}
             </Button>
           </div>
-          {secret && (
+          {secret ? (
             <div className="mt-3 rounded-lg border border-brand/30 bg-brand/5 p-3">
-              <div className="mb-1 text-xs font-medium text-brand">Key created — copy it now, it won&apos;t be shown again</div>
+              <div className="mb-1 text-xs font-medium text-brand">
+                Key created — copy it now, it won&apos;t be shown again
+              </div>
               <code className="break-all font-mono text-sm text-ink">{secret}</code>
             </div>
-          )}
-          {error && <div className="mt-3 text-sm text-danger">{error}</div>}
+          ) : null}
+          {error ? (
+            <div className="mt-3 flex items-center gap-2 text-sm text-danger">
+              <AlertTriangle className="h-3.5 w-3.5" /> {error}
+            </div>
+          ) : null}
           <div className="mt-3 text-sm text-faint">
             Need an existing key? Manage them on the{" "}
             <Link href="/keys" className="text-brand underline underline-offset-2">
@@ -145,17 +212,24 @@ export default function McpPage() {
 
       <Panel>
         <PanelHeader
-          title={<span className="flex items-center gap-2"><Zap className="h-4 w-4 text-brand" />2. Add the server</span>}
+          title={
+            <span className="flex items-center gap-2">
+              <Zap className="h-4 w-4 text-brand" />
+              2. Add the server
+            </span>
+          }
           description="Paste into Claude Code (~/.claude.json) or Cursor as an HTTP MCP server."
         />
         <PanelBody>
-          <CodeBlock>{snippet}</CodeBlock>
+          <pre className="scrollbar-thin overflow-x-auto rounded-lg border border-line/80 bg-bg-muted p-4 font-mono text-xs leading-relaxed text-ink">
+            {snippet}
+          </pre>
           <div className="mt-4 flex items-center justify-between gap-3">
             <p className="text-sm text-faint">
-              Endpoint <span className="font-mono">{mcpUrl}</span> · same-origin, cookie-free (Bearer auth).
+              Endpoint <span className="font-mono">{mcpUrl}</span> · same-origin,
+              cookie-free (Bearer auth).
             </p>
             <Button variant="outline" onClick={copyConfig} disabled={!secret}>
-              <CheckCircle2 className="h-4 w-4" />
               {copied ? "Copied" : "Copy config"}
             </Button>
           </div>
@@ -163,7 +237,8 @@ export default function McpPage() {
       </Panel>
 
       <p className="text-center text-sm text-faint">
-        Or from the terminal: <code className="font-mono text-xs">lf mcp layerflow --api-key=&lt;key&gt;</code>
+        Or from the terminal:{" "}
+        <code className="font-mono text-xs">lf mcp layerflow --api-key=&lt;key&gt;</code>
       </p>
     </div>
   );
