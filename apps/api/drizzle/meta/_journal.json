@@ -232,6 +232,13 @@
       "when": 1790400010000,
       "tag": "0032_job_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1792459200000,
+      "tag": "0033_terminal_patches",
+      "breakpoints": true
     }
   ]
 }

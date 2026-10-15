@@ -33,6 +33,8 @@ import { projectsRouter } from "./workspace/projects";
 import { workspacesRouter } from "./workspace/workspaces";
 import { syncRouter } from "./sync/sync";
 import { terminalRouter } from "./terminal/terminal";
+import { terminalGenerateRouter } from "./terminal/generate";
+import { terminalPatchesRouter } from "./terminal/patches";
 import { teamRouter } from "./team/team";
 import { adminRouter } from "./admin/analytics";
 import { adminSecurityRouter } from "./admin/security";
@@ -85,6 +87,8 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/v1", gatewayRouter);
   app.route("/api/v1/sync", syncRouter);
   app.route("/api/v1/terminal", terminalRouter);
+  app.route("/api/v1/terminal", terminalGenerateRouter);
+  app.route("/api/v1/terminal", terminalPatchesRouter);
   app.route("/api/v1/auth", deviceAuthRouter);
   app.route("/api/memory", memoryRouter);
   app.route("/api/search", searchRouter);

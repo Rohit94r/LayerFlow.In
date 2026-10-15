@@ -6,6 +6,7 @@ import { deviceCommands, type DeviceCommandRow } from "../../db/schema/terminal"
 import { formSubmissions } from "../../db/schema/autosubmit";
 import { sendAutoSubmitConfirmation } from "../../services/email/gmail";
 import { syncDevices } from "../../db/schema/sync";
+import { localExecEnabled, runCommandLocally } from "../../services/terminal/local-exec";
 import { requireSyncAuth } from "../../middleware/auth-sync";
 import { AppError } from "../../middleware/app-error";
 import type { AppEnv } from "../../types";
@@ -25,7 +26,21 @@ import type { AppEnv } from "../../types";
 
 const createSchema = z
   .object({
-    command: z.string().trim().min(1).max(4000),
+    /**
+     * Raised from 4,000 to 256,000 characters.
+     *
+     * The old cap made patches impossible. A diff travels base64-encoded
+     * through this field, which inflates by 4/3, and 4,000 characters works
+     * out to roughly 60 lines of code — under the threshold for any change
+     * worth generating. The limit was the only thing stopping it: the column is
+     * TEXT with no database constraint, and the daemon spawns the string
+     * directly, so nothing downstream cares.
+     *
+     * 256,000 leaves room for a ~190KB diff, which is a large real change.
+     * Anything past it still fails cleanly and the UI falls back to offering a
+     * download rather than a push.
+     */
+    command: z.string().trim().min(1).max(256_000),
     device_id: z.string().trim().max(128).nullable().optional(),
     cwd: z.string().trim().max(1000).nullable().optional(),
   })
@@ -104,6 +119,29 @@ terminalRouter.post("/commands", async (c) => {
     .returning();
 
   if (!row) throw new AppError(500, "insert_failed", "Could not create the command");
+
+  // Dev-only local execution (LF_TERMINAL_EXEC=local, never in production):
+  // when no `lf` daemon is running, execute here so the web terminal still
+  // responds. The normal path returns the row as `pending` for a daemon to
+  // claim — see POST /commands/poll.
+  if (localExecEnabled()) {
+    const result = await runCommandLocally(body.command, body.cwd ?? undefined);
+    const [done] = await db
+      .update(deviceCommands)
+      .set({
+        status: result.exitCode === 0 ? "succeeded" : "failed",
+        output: result.output,
+        exitCode: result.exitCode,
+        errorMessage: result.error,
+        deviceId: "local",
+        startedAt: new Date(),
+        completedAt: new Date(),
+      })
+      .where(eq(deviceCommands.id, row.id))
+      .returning();
+    return c.json({ command: toDto(done ?? row) }, 201);
+  }
+
   return c.json({ command: toDto(row) }, 201);
 });
 
@@ -120,6 +158,21 @@ terminalRouter.get("/commands", async (c) => {
     .limit(limit);
 
   return c.json({ commands: rows.map(toDto) });
+});
+
+// GET /api/v1/terminal/commands/:id — poll a single command's live status/output.
+// Used by the web Virtual Terminal to stream one command's output cheaply
+// instead of re-fetching the whole list on every tick.
+terminalRouter.get("/commands/:id", async (c) => {
+  const workspaceId = c.get("workspaceId");
+  const id = c.req.param("id");
+
+  const row = await db.query.deviceCommands.findFirst({
+    where: and(eq(deviceCommands.id, id), eq(deviceCommands.workspaceId, workspaceId)),
+  });
+  if (!row) throw new AppError(404, "not_found", "Command not found");
+
+  return c.json({ command: toDto(row) });
 });
 
 // POST /api/v1/terminal/commands/poll — claim one pending command atomically.

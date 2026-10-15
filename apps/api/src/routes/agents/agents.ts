@@ -371,6 +371,12 @@ agentsRouter.post("/", async (c) => {
     temperature: body.temperature,
     tools: body.tools ?? [],
     schedule: body.schedule,
+    // These three were accepted by the contract and never forwarded, so an
+    // agent created as "scheduled" came back with cron null and enabled
+    // false. The create form showed a schedule the agent did not have.
+    scheduleCron: body.scheduleCron,
+    scheduleTz: body.scheduleTz,
+    schedulingEnabled: body.schedulingEnabled,
     expectedActivity: body.expectedActivity,
     estimatedUsage: body.estimatedUsage,
     onboarding: body.onboarding,

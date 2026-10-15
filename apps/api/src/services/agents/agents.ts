@@ -36,7 +36,11 @@ import { recordActivity } from "../workspace/activity";
  * marketplace metadata, progress projections, approvals, and document links.
  */
 
-export const AGENT_MARKETPLACE_TEMPLATES: AgentTemplate[] = [
+/**
+ * `tools` is omitted here on purpose — it is derived from `permissions` in
+ * listAgentTemplates so the two can never disagree.
+ */
+export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = [
   {
     key: "common_assistant",
     name: "Common Assistant",
@@ -145,7 +149,9 @@ export const AGENT_MARKETPLACE_TEMPLATES: AgentTemplate[] = [
     defaultSchedule: "On demand",
     permissions: [
       { key: "search", label: "Find competitors", description: "Search for the competitors you name.", category: "Discovery", mode: "allow_always" },
-      { key: "fetch_url", label: "Measure pages", description: "Open your site and theirs and read the on-page signals.", category: "Discovery", mode: "allow_always" },
+      { key: "audit_page", label: "Measure a page", description: "Pull real on-page signals — title, meta, canonical, headings, word count, structured data — instead of guessing what a page contains.", category: "Measurement", mode: "allow_always" },
+      { key: "compare_sites", label: "Compare against rivals", description: "Audit your site against up to 12 competitors and get measured gaps in priority order.", category: "Measurement", mode: "allow_always" },
+      { key: "fetch_url", label: "Open pages", description: "Read a page directly when the measured signals are not enough.", category: "Discovery", mode: "allow_always" },
       { key: "read_file", label: "Read your notes", description: "Read a requirements or brand-notes file when you upload one.", category: "Your machine", mode: "allow_once" },
       { key: "write_file", label: "Save the report", description: "Save the findings brief for you to review.", category: "Writing", mode: "allow_always" },
       { key: "shell", label: "Run commands", description: "Never runs shell commands and never contacts anyone.", category: "High risk", mode: "deny" },
@@ -165,7 +171,22 @@ function asJsonObject(value: unknown): Record<string, unknown> {
 }
 
 export async function listAgentTemplates(): Promise<AgentTemplate[]> {
-  return AGENT_MARKETPLACE_TEMPLATES;
+  // Tools are derived from each template's own permissions rather than listed
+  // a second time. Two lists for one fact is a list that disagrees with
+  // itself: the web app would offer `write_file` for a template whose
+  // permissions deny it, or withhold `read_file` from a template that grants
+  // it, and neither would error. A permission whose mode is `deny` is not
+  // something the builder should pre-select, so it is excluded.
+  return AGENT_MARKETPLACE_TEMPLATES.map((template) => ({
+    ...template,
+    tools: [
+      ...new Set(
+        template.permissions
+          .filter((permission) => permission.mode !== "deny")
+          .map((permission) => permission.key),
+      ),
+    ],
+  }));
 }
 
 export async function listAgents(
@@ -268,6 +289,16 @@ export async function createAgent(
     title: `Created agent "${input.name}"`,
     meta: { agentId: agent.id, role: agent.role, templateKey: agent.templateKey },
   });
+
+  // Register the BullMQ scheduler if this agent was born scheduled.
+  //
+  // updateAgent does this and the create path did not, so an agent created
+  // with a cron expression silently never fired — the columns were written,
+  // the UI showed a schedule, and nothing was ever enqueued. Nothing errors,
+  // because storing a schedule the queue does not know about is a perfectly
+  // valid database state. It is only wrong later, when the agent that was
+  // supposed to check something every morning has not checked anything.
+  await syncAgentSchedule(agent);
 
   return agent;
 }
