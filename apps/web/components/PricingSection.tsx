@@ -3,12 +3,7 @@ export default function PricingSection() {
     <section className="v2s" id="pricing">
       <div className="wrap">
         <div className="wrap-narrow">
-          <span
-            className="kicker rv"
-            style={{ color: "#c2410c", borderColor: "rgba(249,115,22,0.2)" }}
-          >
-            Pricing
-          </span>
+          
           <h2 className="rv rv-d1">
             Transparent pricing.{" "}
             <span className="serif" style={{ color: "#ea580c" }}>
@@ -31,7 +26,7 @@ export default function PricingSection() {
               <span className="once">no card needed</span>
             </div>
             <ul>
-              <li>100% BYOK (OpenAI, Claude, DeepSeek, Groq)</li>
+              <li>100%  BYOK (OpenAI, Claude, DeepSeek, Groq)</li>
               <li>Gateway capped at 20 messages/day — proof it works</li>
               <li>Hard budget caps + 50/80/100% alerts</li>
               <li>Usage history</li>

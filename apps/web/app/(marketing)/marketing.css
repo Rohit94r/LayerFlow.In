@@ -3150,13 +3150,84 @@
     --radius-control-sm: 8px;
     --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
     --font-display: "Satoshi", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-serif: "Fraunces", Georgia, serif
+    --font-serif: "Fraunces", Georgia, serif;
+
+    /* ── Type scale ────────────────────────────────────────────────────────
+       One value per role, so a section is re-typed from a single place instead
+       of from scattered px values. globals.css sets `body { line-height: 28px }`
+       for the dense app dashboard; every marketing rule below therefore sets its
+       own leading, otherwise 13px captions and 56px headings end up sharing the
+       same 28px rhythm. */
+
+    /* Section heading — the big editorial statement under the hero. */
+    --fs-section: clamp(34px, 5vw, 56px);
+    /* Card / step / column heading. One size everywhere; it used to be 21, 19,
+       20 and 17 depending on the section. */
+    --fs-card-title: 20px;
+    /* Paragraph copy inside cards, columns and lists. */
+    --fs-body: 15px;
+    /* Standfirst directly under a section heading. */
+    --fs-lead: 17px;
+    /* Captions, labels and metadata. */
+    --fs-meta: 13px;
+    /* Small labels and navigation links — one step above metadata. */
+    --fs-small: 14px;
+
+    --lh-section: 1.04;
+    --lh-title: 1.24;
+    --lh-body: 1.6;
+
+    /* The app shell defines these in globals.css for a dark dashboard. Public
+       pages must not inherit that, so every token the marketing components use
+       (text-ink, text-brand, bg-surface, border-border, ...) is remapped here to
+       the cream palette. Tailwind utilities compile to var(--color-*), so one
+       block recolours the whole page without touching a single component. */
+    --color-bg: #f6f4ee;
+    --color-bg-soft: #efece3;
+    --color-surface: #fff;
+    --color-surface-1: #fbfaf7;
+    --color-surface-2: #f2f0e9;
+    --color-border: #00000014;
+    --color-border-strong: #00000026;
+    --color-ink: #1d1d1f;
+    --color-muted: #1d1d1f9e;
+    --color-faint: #1d1d1f6b;
+    --color-brand: #f97316;
+    --color-brand-2: #1e4a9c;
+    --color-crimson: #ea580c;
+    --color-magenta: #9a3412;
+    --color-mint: #1f7a4d;
+    --color-dim: #1d1d1f6b;
+    --color-success-fg: #1f7a4d;
+    --color-success-bg: #ddf2e6;
+    --color-warning-fg: #8a6d1f;
+    --color-warning-bg: #f6ecd3;
+    --fade-mid: #f6f4ee8c;
+    --fade-end: #f6f4ee;
+    --card-shadow: 0 24px 60px -40px rgba(29, 29, 31, 0.28);
+    --btn-primary-bg: #1d1d1f;
+    --btn-primary-fg: #fff;
+    --glass-bg: #ffffffe0;
+    --glass-border: #00000014;
+    --glow-amber: rgba(249, 115, 22, 0.16);
+    --glow-mint: rgba(30, 74, 156, 0.08);
+    --logo-invert: 0
+}
+
+/* Kills any dark sliver above/below a public page: globals.css paints <body>
+   with the dashboard background, which would otherwise show at the viewport
+   edges on a short page. */
+body:has(.landing) {
+    --bg: #f6f4ee;
+    background-color: var(--bg);
+    color-scheme: light
 }
 
 .landing {
     background: var(--bg);
     color: var(--text);
-    font-family: var(--font-system)
+    font-family: var(--font-system);
+    min-height: 100vh
 }
 
 .landing h1,
@@ -3321,6 +3392,50 @@
     max-width: 480px;
 }
 
+/* Closing newsletter block. Deliberately below the section-heading scale — it
+   is a CTA panel, not a section — but tokenised rather than left as an
+   arbitrary rem value so it still scales with the rest of the page. */
+.waitlist-title {
+    font-family: var(--font-display);
+    letter-spacing: -.02em;
+    font-size: clamp(22px, 3vw, 28px);
+    line-height: 1.18;
+    font-weight: var(--font-weight-bold);
+    color: var(--text);
+    text-wrap: balance
+}
+
+.waitlist-sub {
+    color: var(--text-secondary);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body)
+}
+
+/* Footer small print. These were 11/12/13px with no leading, so they inherited
+   globals.css' 28px line box and ran at ratios of 2.15–2.55 — far too loose to
+   read as nav text. */
+.foot-heading {
+    color: var(--accent);
+    font-size: var(--fs-meta);
+    line-height: 1.4;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    font-weight: 600
+}
+
+.foot-link {
+    color: #ffffffd9;
+    font-size: var(--fs-small);
+    line-height: 1.5;
+    text-decoration: none
+}
+
+.foot-meta {
+    color: #ffffff99;
+    font-size: var(--fs-meta);
+    line-height: 1.5
+}
+
 @media (prefers-reduced-motion:reduce) {
 
     .cta-pill,
@@ -3357,7 +3472,8 @@
     border-radius: var(--radius-pill);
     margin-bottom: 20px;
     padding: 6px 14px;
-    font-size: 12px;
+    font-size: var(--fs-meta);
+    line-height: 1.35;
     font-weight: 700;
     display: inline-block
 }
@@ -3365,9 +3481,10 @@
 .v2s h2 {
     font-family: var(--font-display);
     letter-spacing: -.028em;
-    font-size: clamp(34px, 5vw, 56px);
+    font-size: var(--fs-section);
     font-weight: 700;
-    line-height: 1.04
+    line-height: var(--lh-section);
+    text-wrap: balance
 }
 
 .v2s h2 .serif {
@@ -3381,8 +3498,8 @@
     color: var(--text-secondary);
     max-width: 560px;
     margin: 20px auto 0;
-    font-size: 17px;
-    line-height: 1.6
+    font-size: var(--fs-lead);
+    line-height: var(--lh-body)
 }
 
 .v2s .lede b {
@@ -3392,27 +3509,30 @@
 
 .hero-v2 {
     text-align: center;
-    background: linear-gradient(180deg, #d7e6f8 0%, #e6edf5 26%, #f3efe5 58%, var(--bg) 100%);
+    background: linear-gradient(180deg, #d3e2f8 0%, #e4ecf4 22%, #f0ead9 52%, #f6f4ee 78%, var(--bg) 100%);
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     min-height: 100svh;
-    padding: 112px 24px 0;
+    padding: 104px 24px 0;
     display: flex;
     position: relative;
     overflow: hidden
 }
 
-/* The painting is a normal-flow block at its own aspect ratio (1916 / 821).
-   Nothing stretches it and nothing crops it, so it renders identically at any
-   viewport width, browser zoom, or device pixel ratio. */
+/* The painting keeps its own aspect ratio (1916 / 821) and is anchored to the
+   bottom of the hero, so it is never cropped or squashed at any viewport width,
+   browser zoom, or device pixel ratio — and it always lands inside the first
+   screen instead of pushing the page down. */
 .hero-art {
     z-index: 1;
-    width: 100%;
-    margin-top: 56px;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
     pointer-events: none;
-    position: relative;
-    -webkit-mask-image: linear-gradient(180deg, #0000 0%, #000 26%);
-    mask-image: linear-gradient(180deg, #0000 0%, #000 26%)
+    -webkit-mask-image: linear-gradient(180deg, #0000 0%, #000 30%);
+    mask-image: linear-gradient(180deg, #0000 0%, #000 30%)
 }
 
 .hero-art picture,
@@ -3429,8 +3549,8 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 34%;
-    background: linear-gradient(180deg, #f6f4ee00 0%, var(--bg) 88%);
+    height: 30%;
+    background: linear-gradient(180deg, #f6f4ee00 0%, var(--bg) 86%);
     pointer-events: none
 }
 
@@ -3440,6 +3560,32 @@
     max-width: 1120px;
     margin: 0 auto;
     position: relative
+}
+
+/* Navbar links live here rather than on `md:`/`lg:` Tailwind variants: this file
+   is loaded after globals.css and re-declares `.hidden` later in the same layer,
+   which beats the `md:`/`lg:` utilities from the other sheet. Below 768px the
+   links used to wrap onto two lines and overflow the viewport. */
+.nav-links {
+    display: none;
+    align-items: center;
+    gap: 4px
+}
+
+.nav-links .nav-link-extra {
+    display: none
+}
+
+@media (min-width: 48rem) {
+    .nav-links {
+        display: flex
+    }
+}
+
+@media (min-width: 64rem) {
+    .nav-links .nav-link-extra {
+        display: block
+    }
 }
 
 .stars-line {
@@ -3492,22 +3638,6 @@
     line-height: 1.55
 }
 
-.hero-panel-wrap {
-    z-index: 2;
-    perspective: 1200px;
-    margin-top: 64px;
-    position: relative
-}
-
-.panel-shot {
-    filter: drop-shadow(0 44px 60px #101e406b)drop-shadow(0 12px 24px #101e4047);
-    width: 320px;
-    max-width: 100%;
-    margin: 0 auto;
-    display: block;
-    transform: rotateX(5deg)rotate(-1deg)
-}
-
 .badge-row {
     flex-wrap: wrap;
     justify-content: center;
@@ -3525,19 +3655,22 @@
     font-family: var(--font-display);
     letter-spacing: -.02em;
     font-size: 26px;
+    line-height: 1.2;
     font-weight: 900
 }
 
 .badge .small {
     color: var(--text-secondary);
     margin-top: 2px;
-    font-size: 12px
+    font-size: var(--fs-meta);
+    line-height: 1.45
 }
 
 .badge .s {
     color: var(--accent);
     letter-spacing: 2px;
-    font-size: 14px
+    font-size: 18px;
+    line-height: 1.7
 }
 
 .badge-sep {
@@ -3764,7 +3897,8 @@
 .tcard .step {
     letter-spacing: .1em;
     color: var(--accent-deep);
-    font-size: 11px;
+    font-size: var(--fs-meta);
+    line-height: 1.35;
     font-weight: 700
 }
 
@@ -3772,13 +3906,16 @@
     font-family: var(--font-display);
     letter-spacing: -.02em;
     margin: 8px 0;
-    font-size: 21px;
-    font-weight: 700
+    font-size: var(--fs-card-title);
+    line-height: var(--lh-title);
+    font-weight: 700;
+    text-wrap: balance
 }
 
 .tcard p {
     color: var(--text-secondary);
-    font-size: 14px
+    font-size: var(--fs-body);
+    line-height: var(--lh-body)
 }
 
 @keyframes settleIn {
@@ -4015,13 +4152,16 @@
     font-family: var(--font-display);
     letter-spacing: -.02em;
     margin: 0 0 8px;
-    font-size: 19px;
-    font-weight: 700
+    font-size: var(--fs-card-title);
+    line-height: var(--lh-title);
+    font-weight: 700;
+    text-wrap: balance
 }
 
 .fmini p {
     color: var(--text-secondary);
-    font-size: 13.5px
+    font-size: var(--fs-body);
+    line-height: var(--lh-body)
 }
 
 .fmini .foot {
@@ -4029,7 +4169,8 @@
     align-items: center;
     gap: 6px;
     margin-top: 16px;
-    font-size: 12px;
+    font-size: var(--fs-meta);
+    line-height: 1.45;
     font-weight: 600;
     display: flex
 }
@@ -4173,9 +4314,10 @@
 
 .diff-col h4 {
     font-family: var(--font-display);
-    letter-spacing: -.01em;
+    letter-spacing: -.02em;
     margin-bottom: 20px;
-    font-size: 17px;
+    font-size: var(--fs-card-title);
+    line-height: var(--lh-title);
     font-weight: 700
 }
 
@@ -4188,7 +4330,8 @@
     align-items: baseline;
     gap: 10px;
     margin-bottom: 13px;
-    font-size: 13.5px;
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
     display: flex
 }
 
@@ -4288,6 +4431,7 @@
     letter-spacing: -.03em;
     color: #fff;
     font-size: clamp(30px, 4vw, 44px);
+    line-height: 1.1;
     font-weight: 900
 }
 
@@ -4301,7 +4445,8 @@
 .stat .l {
     color: #edeff58c;
     margin-top: 6px;
-    font-size: 13px
+    font-size: var(--fs-meta);
+    line-height: 1.45
 }
 
 .public-links {
@@ -4314,7 +4459,8 @@
 
 .public-links a {
     color: #edeff5b3;
-    font-size: 13.5px;
+    font-size: var(--fs-meta);
+    line-height: 1.45;
     font-weight: 600;
     text-decoration: none;
     transition: color .2s
@@ -4396,14 +4542,16 @@
 .plan h3 {
     font-family: var(--font-display);
     letter-spacing: -.02em;
-    font-size: 20px;
+    font-size: var(--fs-card-title);
+    line-height: var(--lh-title);
     font-weight: 700
 }
 
 .plan .macs {
     color: var(--text-secondary);
     margin-top: 2px;
-    font-size: 12.5px
+    font-size: var(--fs-meta);
+    line-height: 1.45
 }
 
 .plan .price {
@@ -4435,14 +4583,15 @@
 .plan li {
     color: var(--text-secondary);
     padding: 5px 0 5px 24px;
-    font-size: 13.5px;
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
     position: relative
 }
 
 .plan li:before {
     content: "✓";
     color: var(--accent);
-    font-size: 12px;
+    font-size: var(--fs-meta);
     font-weight: 700;
     position: absolute;
     left: 2px
@@ -4480,12 +4629,13 @@
 
 .faq-list details summary {
     cursor: pointer;
-    letter-spacing: -.01em;
+    letter-spacing: -.012em;
     justify-content: space-between;
     align-items: center;
     gap: 20px;
     padding: 22px 4px;
-    font-size: 15.5px;
+    font-size: var(--fs-card-title);
+    line-height: var(--lh-title);
     font-weight: 600;
     list-style: none;
     transition: color .2s;
@@ -4524,8 +4674,8 @@
 .faq-list details .a {
     color: var(--text-secondary);
     padding: 0 40px 22px 4px;
-    font-size: 14.5px;
-    line-height: 1.6
+    font-size: var(--fs-body);
+    line-height: var(--lh-body)
 }
 
 .page-hero {
@@ -4667,10 +4817,6 @@
 
     .stars-line {
         margin-bottom: 20px
-    }
-
-    .hero-panel-wrap {
-        margin-top: 48px
     }
 }
 

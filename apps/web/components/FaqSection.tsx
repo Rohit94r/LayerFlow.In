@@ -37,12 +37,7 @@ export default function FaqSection() {
   return (
     <section className="v2s" id="faq">
       <div className="wrap-narrow">
-        <span
-          className="kicker rv"
-          style={{ color: "#c2410c", borderColor: "rgba(249,115,22,0.2)" }}
-        >
-          FAQ
-        </span>
+        
         <h2 className="rv rv-d1">
           Everything you would ask{" "}
           <span className="serif" style={{ color: "#ea580c" }}>

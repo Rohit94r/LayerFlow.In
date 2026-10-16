@@ -20,7 +20,7 @@ const jsonLd = [
     name: "About LayerFlow",
     url: "https://layerflow.dev/about",
     description:
-      "LayerFlow builds the AI workspace that never forgets — BYOK keys, hard budget caps, rescue for dead AI sessions, and multi-agent coding that runs in the background.",
+      "LayerFlow is an OpenAI-compatible AI spend firewall — BYOK keys, hard budget caps that block at 100%, per-project attribution, and usage history you can trust.",
     isPartOf: { "@id": "https://layerflow.dev/#website" },
     about: { "@id": "https://layerflow.dev/#org" },
   },
@@ -36,9 +36,9 @@ const jsonLd = [
 ];
 
 export const metadata: Metadata = {
-  title: "About LayerFlow — The AI Workspace That Never Forgets",
+  title: "About LayerFlow — The AI Spend Firewall",
   description:
-    "LayerFlow is built by Rohit Jadhav to end lost context, token waste, and dead AI chats. BYOK keys, hard budget limits, session sync, and agents that do the background work.",
+    "LayerFlow is built by Rohit Jadhav: one OpenAI-compatible gateway in front of every model, your own keys, hard monthly caps, alerts at 50/80/100%, and usage history you can trust.",
   alternates: { canonical: "/about" },
   openGraph: { url: "/about", type: "website" },
   twitter: { card: "summary_large_image" },
@@ -81,13 +81,13 @@ export default function AboutPage() {
               About LayerFlow
             </span>
             <h1 className="mt-6 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
-              The AI workspace that{" "}
-              <span className="text-brand">never forgets.</span>
+              Your keys. Your models.{" "}
+              <span className="text-brand">Your limits.</span>
             </h1>
             <p className="mt-4 text-lg leading-relaxed text-muted">
-              LayerFlow is a bring-your-own-key AI workspace where context
-              survives, budgets hold, dead chats get rescued, and agents do the
-              background work instead of you.
+              LayerFlow is an OpenAI-compatible gateway that sits in front of
+              every model call — so budgets hold, spend is attributed per
+              project, and no request is ever allowed to run away.
             </p>
           </div>
         </Reveal>
@@ -102,24 +102,24 @@ export default function AboutPage() {
                     Our story
                   </p>
                   <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink">
-                    Started because 11&nbsp;PM rate limits kept eating the work
+                    It started with a bill nobody could explain
                   </h2>
                   <div className="mt-5 space-y-4 text-base leading-relaxed text-muted">
                     <p>
-                      LayerFlow began with a simple frustration: every time an
-                      AI chat hit a rate limit, switched models, or lost
-                      context, the same project had to be re-explained from
-                      scratch — and the same tokens paid for twice.
+                      The first version of LayerFlow was a proxy. We wanted one
+                      endpoint in front of every model, so switching providers
+                      stopped meaning rewriting code — and so every single
+                      request left a row we could actually read.
                     </p>
                     <p>
-                      So we built the workspace we wanted. Plain English in,
-                      improved prompts out. One shared memory between the
-                      browser and the terminal. Agents that plan, write, review
-                      and test — or hunt a job and pitch a client while you
-                      sleep.
+                      What we did not expect was the second thing it gave us: a
+                      place to put a limit. Once every call was metered, setting
+                      a monthly cap and hard-blocking requests at 100% took an
+                      afternoon. The surprise bill stopped being a monthly
+                      event.
                     </p>
                     <p>
-                      Every decision since has followed one rule:{" "}
+                      That is the whole product:{" "}
                       <Link
                         href="/docs"
                         className="font-medium text-brand hover:underline"
@@ -131,7 +131,7 @@ export default function AboutPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-col justify-end rounded-xl border border-border bg-surface-2/60 p-6">
+                <div className="flex flex-col gap-5 rounded-xl border border-border bg-surface-2/60 p-6">
                   <div className="flex items-center gap-3">
                     <div className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface-2 text-brand">
                       <Sparkles size={18} />
@@ -143,10 +143,26 @@ export default function AboutPage() {
                       <p className="text-xs text-muted">Founder</p>
                     </div>
                   </div>
-                  <p className="mt-4 text-sm leading-relaxed text-muted">
-                    &ldquo;We don&rsquo;t sell tokens. We sell the last time you
-                    re-explain your project to an AI.&rdquo;
+                  <p className="text-sm leading-relaxed text-muted">
+                    &ldquo;We don&rsquo;t sell tokens. We make sure the tokens you
+                    buy are the ones you meant to buy.&rdquo;
                   </p>
+                  <dl className="mt-auto grid grid-cols-2 gap-4 border-t border-border pt-5">
+                    <div>
+                      <dt className="text-[11px] font-semibold uppercase tracking-widest text-faint">
+                        Markup
+                      </dt>
+                      <dd className="mt-1 text-lg font-semibold text-ink">Zero</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] font-semibold uppercase tracking-widest text-faint">
+                        Alert tiers
+                      </dt>
+                      <dd className="mt-1 text-lg font-semibold text-ink">
+                        50 / 80 / 100%
+                      </dd>
+                    </div>
+                  </dl>
                 </div>
               </div>
             </div>

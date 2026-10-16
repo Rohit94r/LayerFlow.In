@@ -51,13 +51,8 @@ export default function WaitlistSection() {
 
   return (
     <section className="flex flex-col items-center px-6 pb-24 pt-4 sm:pb-28">
-      <h2
-        className="text-[1.5rem] leading-[1.15] tracking-[-0.5px] text-text"
-        style={{ fontWeight: "var(--font-weight-bold)" }}
-      >
-        Stay ahead of frontier models.
-      </h2>
-      <p className="mt-2.5 max-w-[420px] text-center text-[14px] leading-relaxed text-text-secondary">
+      <h2 className="waitlist-title">Stay ahead of frontier models.</h2>
+      <p className="waitlist-sub mt-2.5 max-w-[420px] text-center text-text-secondary">
         Get an email when new model integrations, CLI workflows, and prompt templates drop. Zero noise.
       </p>
       <div className="mt-7 w-full max-w-md">

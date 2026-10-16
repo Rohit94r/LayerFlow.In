@@ -2,12 +2,7 @@ export default function PublicBand() {
   return (
     <section className="v2s public-band">
       <div className="wrap-narrow">
-        <span
-          className="kicker rv"
-          style={{ color: "#fdba74", borderColor: "rgba(253,186,116,0.3)" }}
-        >
-          Engineered in the open
-        </span>
+      
         <h2 className="rv rv-d1">
           No lock-in.
           <br />
@@ -28,7 +23,7 @@ export default function PublicBand() {
         <div className="stat-row">
           <div className="stat rv">
             <div className="n" style={{ color: "#fff" }}>
-              100% <em>BYOK</em>
+              100% <em> BYOK</em>
             </div>
             <div className="l">your keys, your providers, your data</div>
           </div>

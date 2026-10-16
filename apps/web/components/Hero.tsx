@@ -38,10 +38,12 @@ export default function Hero() {
 
           <button
             onClick={handleCopy}
-            className="flex items-center gap-2.5 rounded-[var(--radius-pill)] border border-black/10 bg-white/80 px-4 py-3 text-[13px] font-mono text-stone-700 shadow-sm backdrop-blur transition-all hover:bg-white hover:shadow hover:border-orange-500/40"
+            className="flex w-full max-w-full flex-wrap items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-black/10 bg-white/80 px-4 py-3 text-stone-700 shadow-sm backdrop-blur transition-all hover:bg-white hover:shadow hover:border-orange-500/40 sm:w-auto sm:flex-nowrap sm:gap-2.5 sm:text-[13px]"
           >
             <span className="text-orange-500 font-bold">$</span>
-            <span>curl -fsSL https://layerflow.dev/install | bash</span>
+            <span className="whitespace-nowrap font-mono text-[10px] sm:text-[13px]">
+              curl -fsSL https://layerflow.dev/install | bash
+            </span>
             <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700">
               {copied ? "Copied! ✓" : "Copy"}
             </span>

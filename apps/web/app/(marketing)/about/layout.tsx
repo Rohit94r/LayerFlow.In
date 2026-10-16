@@ -1,16 +1,9 @@
-import Navbar from "@/components/marketing/Navbar";
-import Footer from "@/components/landing/footer";
+import Shell from "@/components/marketing/Shell";
 
 export default function AboutLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <>
-      <Navbar />
-      <main>{children}</main>
-      <Footer />
-    </>
-  );
+  return <Shell>{children}</Shell>;
 }

@@ -7,8 +7,11 @@ export default function Footer() {
           transition, not a tall shadow band. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-20"
-        style={{ background: "linear-gradient(180deg, var(--bg) 0%, rgba(24,24,27,0) 100%)" }}
+        className="pointer-events-none absolute inset-x-0 top-0 h-28"
+        style={{
+          background:
+            "linear-gradient(180deg, var(--bg) 0%, rgba(246,244,238,0.9) 24%, rgba(246,244,238,0.52) 52%, rgba(24,24,27,0) 100%)",
+        }}
       />
 
       {/* Dusk painting, anchored to the bottom at its own aspect ratio so it is
@@ -27,8 +30,8 @@ export default function Footer() {
             height={821}
             className="block w-full h-auto"
             style={{
-              WebkitMaskImage: "linear-gradient(180deg, #0000 0%, #000 30%)",
-              maskImage: "linear-gradient(180deg, #0000 0%, #000 30%)",
+              WebkitMaskImage: "linear-gradient(180deg, #0000 0%, #000 13%)",
+              maskImage: "linear-gradient(180deg, #0000 0%, #000 13%)",
             }}
             loading="lazy"
           />
@@ -37,7 +40,7 @@ export default function Footer() {
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(180deg, rgba(24,24,27,0) 0%, rgba(24,24,27,0.72) 42%, rgba(24,24,27,0.88) 100%)",
+              "linear-gradient(180deg, rgba(24,24,27,0.5) 0%, rgba(24,24,27,0.7) 38%, rgba(24,24,27,0.86) 100%)",
           }}
         ></div>
       </div>
@@ -58,36 +61,36 @@ export default function Footer() {
         <div className="mx-auto mt-12 grid max-w-[720px] grid-cols-2 gap-x-12 gap-y-10 text-center sm:grid-cols-3 sm:text-left">
           {/* Column 1: Product */}
           <nav className="flex flex-col gap-2.5">
-            <span className="text-[11px] uppercase tracking-[0.09em] text-orange-400 font-semibold">
+            <span className="foot-heading">
               Product
             </span>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/sign-in"
             >
               Web Workspace
             </a>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="#terminal"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              href="/#terminal"
             >
               Terminal CLI
             </a>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="#features"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              href="/#features"
             >
               Chat Rescue
             </a>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="#how"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              href="/#how"
             >
               How it works
             </a>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="#pricing"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              href="/#pricing"
             >
               Pricing
             </a>
@@ -95,29 +98,29 @@ export default function Footer() {
 
           {/* Column 2: Resources */}
           <nav className="flex flex-col gap-2.5">
-            <span className="text-[11px] uppercase tracking-[0.09em] text-orange-400 font-semibold">
+            <span className="foot-heading">
               Resources
             </span>
             <Link
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/docs"
             >
               Documentation
             </Link>
             <Link
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/keys"
             >
               API Keys
             </Link>
             <Link
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/blog"
             >
               Blog
             </Link>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="https://x.com/layerflow"
               target="_blank"
               rel="noopener noreferrer"
@@ -128,23 +131,23 @@ export default function Footer() {
 
           {/* Column 3: Trust & Legal */}
           <nav className="flex flex-col gap-2.5">
-            <span className="text-[11px] uppercase tracking-[0.09em] text-orange-400 font-semibold">
+            <span className="foot-heading">
               Security
             </span>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="https://layerflow.dev/privacy"
             >
               Privacy Policy
             </a>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="https://layerflow.dev/terms"
             >
               Terms of Service
             </a>
             <a
-              className="text-[13px] text-white/85 no-underline transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
+              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/docs"
             >
               BYOK Security Model
@@ -152,7 +155,7 @@ export default function Footer() {
           </nav>
         </div>
 
-        <div className="mt-12 flex flex-col items-center gap-2 border-t border-white/10 pt-6 text-[12px] text-white/60 sm:flex-row sm:justify-between">
+        <div className="foot-meta mt-12 flex flex-col items-center gap-2 border-t border-white/10 pt-6 sm:flex-row sm:justify-between">
           <span>© 2026 LayerFlow. All rights reserved.</span>
           <span>Engineered for developers &amp; AI teams</span>
         </div>

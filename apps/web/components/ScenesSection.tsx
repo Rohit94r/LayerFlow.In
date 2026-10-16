@@ -3,12 +3,6 @@ export default function ScenesSection() {
     <section className="v2s workbench-sec" id="terminal">
       <div className="wrap">
         <div className="wrap-narrow">
-          <span
-            className="kicker rv"
-            style={{ color: "#c2410c", borderColor: "rgba(249,115,22,0.2)" }}
-          >
-            Browser + Terminal
-          </span>
           <h2 className="rv rv-d1">
             A terminal that
             <br />

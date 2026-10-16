@@ -8,27 +8,27 @@ export default function Navbar() {
         <Link className="mr-2 flex items-center no-underline" href="/">
           <Logo size={26} />
         </Link>
-        <div className="hidden items-center gap-1 sm:flex">
+        <div className="nav-links">
           <a
-            href="#how"
+            href="/#how"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             How it works
           </a>
           <a
-            href="#terminal"
+            href="/#terminal"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Terminal
           </a>
           <a
-            href="#features"
+            href="/#features"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Features
           </a>
           <a
-            href="#pricing"
+            href="/#pricing"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Pricing
@@ -47,7 +47,7 @@ export default function Navbar() {
           </Link>
           <Link
             href="/pricing/models"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
+            className="nav-link-extra rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Model prices
           </Link>

@@ -2,9 +2,7 @@ export default function ProblemSection() {
   return (
     <section className="v2s" id="how">
       <div className="wrap-narrow">
-        <span className="kicker rv" style={{ color: "#c2410c", borderColor: "rgba(249,115,22,0.2)" }}>
-          The problem
-        </span>
+        
         <h2 className="rv rv-d1">
           AI is powerful.
           <br />

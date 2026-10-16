@@ -22,7 +22,9 @@ export function CodeBlock({ code, prompt = "$" }: { code: string; prompt?: strin
         type="button"
         onClick={copy}
         aria-label="Copy command"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border text-faint transition-colors hover:border-border-strong hover:text-ink"
+        // The block is always dark, so this button opts out of the page palette
+        // (text-faint/border-border are cream tokens and vanished against it).
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/15 text-white/55 transition-colors hover:border-white/30 hover:text-white"
       >
         {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
       </button>
