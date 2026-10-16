@@ -43,7 +43,12 @@ export function emitThemeToggle(): void {
 }
 
 /**
- * Inline bootstrap script — runs before paint.
- * Enforces dark mode always to match landing page.
+ * Inline bootstrap script — runs before paint, so the first frame already has
+ * the right theme. Respects an explicit choice first, then the OS preference.
+ *
+ * This used to force `dark` on every page and overwrite the stored value, which
+ * made light mode unreachable and left every public marketing page rendering in
+ * the dark dashboard palette. Public pages are now theme-immune (`.landing`
+ * remaps the palette), so honouring the preference here is safe.
  */
-export const THEME_BOOTSTRAP_SCRIPT = `(function(){try{document.documentElement.classList.remove('light');localStorage.setItem('lf-theme', 'dark');}catch(e){}})();`;
+export const THEME_BOOTSTRAP_SCRIPT = `(function(){try{var s=localStorage.getItem('${THEME_STORAGE_KEY}');var t=(s==='light'||s==='dark')?s:(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.classList.toggle('light',t==='light');}catch(e){}})();`;
