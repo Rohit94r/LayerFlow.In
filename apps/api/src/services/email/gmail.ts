@@ -36,12 +36,42 @@ export interface AgentRunSummaryEmailPayload {
   to: string;
   userName: string;
   agentName: string;
-  status: "succeeded" | "failed";
+  status: "succeeded" | "failed" | "waiting_input";
   summary: string;
   model?: string | null;
   costUsd?: number | null;
   detailsUrl?: string;
+  /**
+   * The run's actual output, not a description of it.
+   *
+   * The email used to carry only `summary`, so "Found 3 matching roles; Nexus
+   * is the top match" arrived as a caption with nothing to act on — the three
+   * roles were in `run.output` and stayed on the server. The summary is the
+   * email's subject line; the output is its content.
+   */
+  output?: string | null;
+  /** Rendered PDF of `output`, attached when available. */
+  attachment?: { filename: string; content: Buffer } | null;
 }
+
+/**
+ * Escape for HTML.
+ *
+ * `output` is model output. Putting it into an email body without escaping
+ * means a run whose text happens to contain a tag can inject markup into
+ * someone's inbox, which is a far worse outcome than a stray angle bracket.
+ */
+function esc(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** How much of the result to inline before deferring to the attachment. */
+const INLINE_RESULT_CHARS = 4000;
 
 /**
  * Best-effort run summary email. Unlike the AutoSubmit email this never
@@ -53,12 +83,23 @@ export async function sendAgentRunSummaryEmail(payload: AgentRunSummaryEmailPayl
     const mailOptions = {
       from: `"LayerFlow Agents" <${process.env.GMAIL_USER || getEnv().FROM_EMAIL}>`,
       to: payload.to,
-      subject: `Agent run ${payload.status === "succeeded" ? "finished" : "failed"}: ${payload.agentName}`,
+      subject:
+        payload.status === "succeeded"
+          ? `Agent result: ${payload.agentName}`
+          : payload.status === "waiting_input"
+            ? `Agent needs your input: ${payload.agentName}`
+            : `Agent run failed: ${payload.agentName}`,
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #1f2937; border-radius: 16px; background-color: #090d16; color: #f3f4f6;">
           <div style="text-align: center; margin-bottom: 24px;">
             <h1 style="color: #f97316; margin: 0; font-size: 24px;">LayerFlow Agent Summary</h1>
-            <p style="color: #9ca3af; font-size: 14px; margin-top: 4px;">${payload.status === "succeeded" ? "Your agent finished a run" : "One of your agents needs attention"}</p>
+            <p style="color: #9ca3af; font-size: 14px; margin-top: 4px;">${
+                payload.status === "succeeded"
+                  ? "Your agent finished a run"
+                  : payload.status === "waiting_input"
+                    ? "Your agent stopped — it needs something from you"
+                    : "One of your agents needs attention"
+              }</p>
           </div>
 
           <p style="font-size: 16px; color: #e5e7eb;">Hi <strong>${payload.userName}</strong>,</p>
@@ -69,13 +110,36 @@ export async function sendAgentRunSummaryEmail(payload: AgentRunSummaryEmailPayl
 
             <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #1f2937;">
               <p style="margin: 0 0 8px 0; font-size: 13px; color: #9ca3af;"><strong>Status:</strong></p>
-              <span style="display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; ${payload.status === "succeeded" ? "background-color: rgba(16,185,129,0.15); color: #34d399;" : "background-color: rgba(244,63,94,0.15); color: #fb7185;"}">${payload.status === "succeeded" ? "Completed" : "Failed"}</span>
+              <span style="display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; ${
+                payload.status === "succeeded"
+                  ? "background-color: rgba(16,185,129,0.15); color: #34d399;"
+                  : payload.status === "waiting_input"
+                    ? "background-color: rgba(245,158,11,0.15); color: #fbbf24;"
+                    : "background-color: rgba(244,63,94,0.15); color: #fb7185;"
+              }">${payload.status === "succeeded" ? "Completed" : payload.status === "waiting_input" ? "Waiting on you" : "Failed"}</span>
             </div>
 
             <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #1f2937;">
               <p style="margin: 0 0 8px 0; font-size: 13px; color: #9ca3af;"><strong>Summary:</strong></p>
               <p style="margin: 0; font-size: 14px; color: #d1d5db; white-space: pre-wrap; line-height: 1.6;">${payload.summary}</p>
             </div>
+
+            ${
+              payload.output && payload.status === "succeeded"
+                ? `
+              <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #1f2937;">
+                <p style="margin: 0 0 8px 0; font-size: 13px; color: #9ca3af;"><strong>Result:</strong></p>
+                <pre style="margin: 0; padding: 12px; background-color: #0b1220; border: 1px solid #1f2937; border-radius: 8px; font-family: -apple-system, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; color: #e5e7eb; white-space: pre-wrap; word-break: break-word; max-height: 520px; overflow: hidden;">${esc(payload.output.slice(0, INLINE_RESULT_CHARS))}${payload.output.length > INLINE_RESULT_CHARS ? "\n\n… truncated — the full result is attached or linked below" : ""}</pre>
+              </div>`
+                : ""
+            }
+
+            ${payload.attachment ? `
+              <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #1f2937;">
+                <p style="margin: 0; font-size: 12px; color: #9ca3af;">
+                  Full result attached: <strong style="color: #d1d5db;">${esc(payload.attachment.filename)}</strong>
+                </p>
+              </div>` : ""}
 
             ${(payload.model ?? payload.costUsd) ? `
               <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #1f2937; display: flex; gap: 16px; flex-wrap: wrap;">
@@ -98,7 +162,22 @@ export async function sendAgentRunSummaryEmail(payload: AgentRunSummaryEmailPayl
       `,
     };
 
-    const info = await getTransporter().sendMail(mailOptions);
+    // Attach only when there is something worth attaching. A 0-byte or
+    // missing-content attachment is worse than none: mail clients render it
+    // as a broken paperclip and people report the email as corrupt.
+    const attachments = payload.attachment?.content
+      ? [
+          {
+            filename: payload.attachment.filename,
+            content: payload.attachment.content,
+            contentType: "application/pdf",
+          },
+        ]
+      : undefined;
+
+    const info = await getTransporter().sendMail(
+      attachments ? { ...mailOptions, attachments } : mailOptions,
+    );
     logger.info({ to: payload.to, agent: payload.agentName, messageId: info.messageId }, "Agent run summary Gmail sent successfully");
     return { success: true };
   } catch (err) {
