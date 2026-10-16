@@ -71,6 +71,8 @@ apps/api/.data/
 # was started from, which is the repo root when run by hand. Start it elsewhere
 # (redis-server --dir /tmp) rather than relying on this line to hide it.
 dump.rdb
+# Redis 7 with appendonly yes writes the AOF here, same story as dump.rdb.
+appendonlydir/
 terminal/bin/
 terminal/dist/
 
