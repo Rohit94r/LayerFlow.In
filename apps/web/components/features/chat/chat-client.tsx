@@ -10,17 +10,17 @@ import type {
   ImprovePromptResponse,
 } from "@layerflow/contracts";
 import {
-  AiChat,
   ClipboardPaste,
   LifeBuoy,
+  History,
   Loader2,
-  Plus,
   Trash2,
 } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { formatMoney, timeAgo } from "@/lib/data/providers";
+import { formatMoney } from "@/lib/data/providers";
 import { chatService, streamChatMessage } from "@/lib/services/chat";
+import { ApiClientError } from "@/lib/api/client";
 import { improveService } from "@/lib/services/improve";
 import { memoryService } from "@/lib/services/memory";
 import { rescueService } from "@/lib/services/rescue";
@@ -29,10 +29,22 @@ import { Composer } from "./composer";
 import { ImprovePanel } from "./improve-panel";
 import { MessageBubble, TypingIndicator, type UiMessage } from "./message-bubble";
 import { ModelPicker } from "./model-picker";
-import { PICKER_MODELS } from "./chat-models";
+import { PICKER_MODELS, hasAnyUsableProvider } from "./chat-models";
 import { RescueDialog } from "./rescue-dialog";
+import { ChatAccessNotice } from "./access-notice";
+import { Landing } from "./landing";
+import { SessionList, SessionRailHeader } from "./session-list";
+import { sessionDisplayTitle } from "./session-grouping";
 
-const SESSION_HEIGHT = "h-[calc(100dvh-7rem)]";
+/**
+ * Height available to this page.
+ *
+ * The shell above it is a `h-14` topbar plus `<main>` padding — `py-6` on a
+ * phone and `md:py-7` from md up. One flat `100dvh - 7rem` was therefore 8px too
+ * tall below md, and because `<main>` already scrolls, the overflow showed up as
+ * a second scrollbar on a page that has no reason to scroll at all.
+ */
+const SESSION_HEIGHT = "h-[calc(100dvh-6.5rem)] md:h-[calc(100dvh-7rem)]";
 
 function toUi(m: ChatMessageRecord): UiMessage {
   return {
@@ -47,97 +59,6 @@ function toUi(m: ChatMessageRecord): UiMessage {
     error: m.errorMessage,
     switchedFrom: m.switchedFrom,
   };
-}
-
-function SessionItem({
-  session,
-  active,
-  onClick,
-}: {
-  session: ChatSession;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "w-full rounded-lg px-2.5 py-2 text-left transition-colors",
-        active ? "bg-surface-2 text-ink" : "text-muted hover:bg-surface-2/60 hover:text-ink",
-      )}
-    >
-      <div className="flex items-center gap-2">
-        <AiChat className={cn("h-4 w-4 shrink-0", active ? "text-ink" : "text-faint")} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-medium">{session.title || "New Chat"}</p>
-          <p className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-faint">
-            {session.messageCount} msg{session.messageCount === 1 ? "" : "s"}
-            {session.cost > 0 ? <> · {formatMoney(session.cost)}</> : null}
-            {session.lastMessageAt ? <> · {timeAgo(session.lastMessageAt)}</> : null}
-            {session.source === "rescue" ? (
-              <>
-                {" "}
-                · <LifeBuoy className="inline h-3 w-3" />
-              </>
-            ) : null}
-          </p>
-        </div>
-      </div>
-    </button>
-  );
-}
-
-function Hero({
-  onRescueImport,
-  onNewChat,
-  onOpenRescue,
-  busy,
-}: {
-  onRescueImport: () => void;
-  onNewChat: () => void;
-  onOpenRescue: () => void;
-  busy: "rescue" | "new" | null;
-}) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
-      <AiChat className="h-7 w-7 text-faint" />
-      <h2 className="mt-2 text-xl font-semibold tracking-tight text-ink">Continue any chat, on any AI</h2>
-      <p className="max-w-md text-sm leading-relaxed text-muted">
-        Pick a model per message — or let LayerFlow auto-switch when a key runs out. Your thread and
-        context never get lost.
-      </p>
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-        <Button
-          size="sm"
-          onClick={onNewChat}
-          icon={busy === "new" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-        >
-          New chat
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onOpenRescue}
-          icon={<LifeBuoy className="h-3.5 w-3.5" />}
-        >
-          Rescue a past chat
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRescueImport}
-          icon={busy === "rescue" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardPaste className="h-3.5 w-3.5" />}
-        >
-          Import from my rescue
-        </Button>
-      </div>
-      <p className="mt-4 text-[11px] text-faint">
-        Rescue brings a dead conversation back to life — a report loads it straight into a new thread here.{" "}
-        <span className="text-brand">⌘I</span> improves any prompt before it runs.
-      </p>
-    </div>
-  );
 }
 
 export function ChatClient() {
@@ -164,6 +85,15 @@ export function ChatClient() {
 
   const [saveBusy, setSaveBusy] = useState(false);
   const [lastReply, setLastReply] = useState<{ userText: string; text: string } | null>(null);
+
+  // Onboarding + limit surfaces.
+  const [noKeysDismissed, setNoKeysDismissed] = useState(false);
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
+
+  // The sessions rail used to be `hidden lg:flex` — no drawer, no toggle, so
+  // on a phone there was no way to reach a previous chat at all. The whole
+  // point of this screen is picking a thread back up away from a desk.
+  const [railOpen, setRailOpen] = useState(false);
 
   const [stream, setStream] = useState<{
     placeholderId: string;
@@ -363,6 +293,29 @@ export function ChatClient() {
     }
   }
 
+  /**
+   * Archive a chat from the list.
+   *
+   * Removing a thread used to mean opening it and finding the trash icon in
+   * its header, which is a strange amount of ceremony for "get this out of my
+   * way". Archiving rather than deleting is deliberate — it is recoverable,
+   * so a mis-click is not a lost conversation.
+   *
+   * The row disappears locally on failure to avoid a flash-back, and is put
+   * back if the call did not actually succeed.
+   */
+  async function archiveSession(session: ChatSession) {
+    const previous = sessions;
+    setSessions((prev) => prev.filter((s) => s.id !== session.id));
+    try {
+      await chatService.archive(session.id);
+    } catch {
+      setSessions(previous);
+    }
+    if (session.id === sessionId) router.push("/chat");
+    void refreshSessions();
+  }
+
   async function deleteSession() {
     if (!sessionId) return;
     try {
@@ -549,6 +502,11 @@ export function ChatClient() {
       }
       const hasContent = contentRef.current.length > 0;
       const msg = err instanceof Error ? err.message : "";
+      const code = err instanceof ApiClientError ? err.code : "";
+      // Surface the Upgrade / Top-up surface for usage-limit errors.
+      if (code === "demo_daily_limit_reached" || code === "budget_exceeded") {
+        setLimitNotice(msg || "Your usage limit was reached.");
+      }
       const friendlyMsg =
         /fetch|network|ECONNREFUSED|Failed to fetch/i.test(msg)
           ? "Cannot reach the API server. Make sure the backend is running."
@@ -575,52 +533,72 @@ export function ChatClient() {
 
   return (
     <div className={cn("flex overflow-hidden", SESSION_HEIGHT)}>
-      {/* Sessions rail */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-border bg-surface/60 lg:flex">
-        <div className="p-3">
-          <Button
-            size="sm"
-            className="w-full"
-            onClick={newSession}
-            icon={busy === "new" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-          >
-            New chat
-          </Button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {sessions.length === 0 ? (
-            <p className="px-2.5 py-3 text-[11.5px] leading-relaxed text-faint">
-              No chats yet. Start with a prompt, or import a rescued conversation.
-            </p>
-          ) : (
-            <div className="space-y-0.5">
-              {sessions.map((s) => (
-                <SessionItem key={s.id} session={s} active={s.id === sessionId} onClick={() => openSession(s.id)} />
-              ))}
-            </div>
+      {/* Sessions rail.
+
+          A fixed column on wide screens, a drawer below lg. It used to carry
+          `hidden lg:flex`, which is not "responsive" so much as "absent on
+          phones" — and this is precisely the screen you open on a phone to
+          pick up a thread you started on a laptop. */}
+      <>
+        {railOpen ? (
+          <button
+            type="button"
+            aria-label="Close chats"
+            onClick={() => setRailOpen(false)}
+            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+          />
+        ) : null}
+
+        <aside
+          className={cn(
+            // 256px — wide enough for a real title plus its metadata, narrow
+            // enough that the thread stays the focus on a 1280 screen.
+            "flex w-64 shrink-0 flex-col border-r border-border bg-surface/60",
+            "fixed inset-y-0 left-0 z-40 transition-transform lg:static lg:z-auto lg:translate-x-0",
+            railOpen ? "translate-x-0" : "-translate-x-full",
           )}
-        </div>
-        <div className="space-y-1.5 border-t border-border p-3">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="w-full"
-            onClick={() => setRescueOpen(true)}
-            icon={<LifeBuoy className="h-3.5 w-3.5" />}
-          >
-            Rescue a past chat
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full"
-            onClick={importRescue}
-            icon={busy === "rescue" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardPaste className="h-3.5 w-3.5" />}
-          >
-            Import last rescue
-          </Button>
-        </div>
-      </aside>
+        >
+          <SessionRailHeader count={sessions.length} onNew={newSession} busy={busy === "new"} />
+
+          <SessionList
+            sessions={sessions}
+            activeId={sessionId}
+            loading={loading && sessions.length === 0}
+            onOpen={(id) => {
+              setRailOpen(false);
+              openSession(id);
+            }}
+            onArchive={(session) => void archiveSession(session)}
+          />
+
+          {/* Secondary. These are recovery paths, not the main way in, so they
+              read as quiet text actions rather than two more full-weight
+              buttons competing with the conversation list. */}
+          <div className="shrink-0 space-y-0.5 border-t border-border p-2.5">
+            <button
+              type="button"
+              onClick={() => setRescueOpen(true)}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-faint" />
+              Rescue a past chat
+            </button>
+            <button
+              type="button"
+              onClick={importRescue}
+              disabled={busy === "rescue"}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-60"
+            >
+              {busy === "rescue" ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-faint" />
+              ) : (
+                <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-faint" />
+              )}
+              Import last rescue
+            </button>
+          </div>
+        </aside>
+      </>
 
       {/* Thread */}
       <section className="flex min-w-0 flex-1 flex-col bg-bg">
@@ -629,23 +607,53 @@ export function ChatClient() {
             <Loader2 className="h-5 w-5 animate-spin text-muted" />
           </div>
         ) : !sessionId || !active ? (
-          <Hero onRescueImport={importRescue} onNewChat={newSession} onOpenRescue={() => setRescueOpen(true)} busy={busy} />
+          <Landing
+            sessions={sessions}
+            onOpen={(id) => openSession(id)}
+            onArchive={(session) => void archiveSession(session)}
+            onOpenRail={() => setRailOpen(true)}
+            onRescueImport={importRescue}
+            onNewChat={newSession}
+            onOpenRescue={() => setRescueOpen(true)}
+            busy={busy}
+          />
         ) : (
           <>
             {/* Header */}
             <div className="flex items-center gap-3 border-b border-border px-4 py-2.5 md:px-6">
+              {/* The only way to reach your other chats on a phone. */}
+              <button
+                type="button"
+                onClick={() => setRailOpen(true)}
+                aria-label="Open chats"
+                aria-expanded={railOpen}
+                className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink lg:hidden"
+              >
+                <History className="h-4 w-4" />
+              </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h1 className="truncate text-sm font-semibold text-ink">{active.title || "New Chat"}</h1>
+                  <h1 className="truncate text-[15px] font-semibold leading-6 text-ink">
+                    {sessionDisplayTitle(active)}
+                  </h1>
                   {active.source === "rescue" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-muted">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted">
                       <LifeBuoy className="h-3 w-3" /> Rescue import
                     </span>
                   ) : null}
                 </div>
-                <p className="text-[10.5px] text-faint">
-                  {active.messageCount} messages
-                  {active.cost ? ` · ~${formatMoney(active.cost)}` : ""}
+                {/* Metadata only when it exists — "0 messages · $0.00" on a
+                    brand-new thread is noise, not information. */}
+                <p className="truncate text-[12px] leading-5 text-faint">
+                  {[
+                    active.messageCount > 0
+                      ? `${active.messageCount} message${active.messageCount === 1 ? "" : "s"}`
+                      : null,
+                    active.cost > 0 ? `~${formatMoney(active.cost)}` : null,
+                    PICKER_MODELS.find((m) => m.id === (currentModel ?? "auto"))?.label ?? null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
               </div>
               <div className="flex-1" />
@@ -674,9 +682,14 @@ export function ChatClient() {
             >
               <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6 md:px-6">
                 {messages.length === 0 ? (
-                  <div className="flex h-full items-center justify-center">
-                    <p className="max-w-xs py-20 text-center text-xs leading-relaxed text-faint">
-                      This thread is brand new — type the first question and pick a model.
+                  /* A brand-new thread. The composer is already on screen
+                     directly below this, so the copy is one line and then gets
+                     out of the way — the thing to do is type, not read. */
+                  <div className="flex flex-col items-center pt-10 text-center">
+                    <h2 className="text-[15px] font-semibold text-ink">New chat</h2>
+                    <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-muted">
+                      Pick a model, type your question below, and LayerFlow keeps
+                      the thread together across providers.
                     </p>
                   </div>
                 ) : (
@@ -691,6 +704,29 @@ export function ChatClient() {
                 {streaming ? <TypingIndicator /> : null}
                 <div ref={bottomRef} className="h-px" aria-hidden="true" />
               </div>
+            </div>
+
+            {/* Access notices: onboarding when no key, or limit reached. */}
+            <div className="mx-auto w-full max-w-3xl px-4 md:px-6">
+              {limitNotice ? (
+                <ChatAccessNotice
+                  variant="limit"
+                  message={limitNotice}
+                  onDismiss={() => setLimitNotice(null)}
+                  className="mb-3"
+                />
+              ) : !noKeysDismissed && health.length > 0 && !hasAnyUsableProvider(health) ? (
+                <ChatAccessNotice
+                  variant="no-keys"
+                  onUsePlatformKeys={() => {
+                    // Switch this session to Auto so LayerFlow's platform keys are used.
+                    void chooseModel("auto");
+                    setNoKeysDismissed(true);
+                  }}
+                  onDismiss={() => setNoKeysDismissed(true)}
+                  className="mb-3"
+                />
+              ) : null}
             </div>
 
             {/* Composer */}
