@@ -5,12 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Mail, Users, CheckCircle2, Loader2, Plus, Trash2, ShieldCheck } from "@/components/ui/icons";
 import { Button, IconButton } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
-import { Avatar } from "@/components/ui/avatar";
+import { Avatar, initialsFor } from "@/components/ui/avatar";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { Badge } from "@/components/ui/badge";
 import type { TeamInvitation, TeamMember } from "@layerflow/contracts";
 import { teamService } from "@/lib/services/team";
-import { doodleForName } from "@/lib/doodles";
 import { timeAgo } from "@/lib/data/providers";
 
 function RoleBadge({ role }: { role: string }) {
@@ -144,8 +143,7 @@ export function TeamManager({
             {members.map((member) => (
               <li key={member.id} className="flex items-center gap-3.5 px-5 py-3.5">
                 <Avatar
-                  src={member.name ? doodleForName(member.name) : undefined}
-                  initials={(member.name ?? member.email ?? "?").slice(0, 2).toUpperCase()}
+                  initials={initialsFor(member.name ?? member.email, "?")}
                   size="sm"
                 />
                 <div className="min-w-0 flex-1">

@@ -5,9 +5,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, LogOut, Settings } from "@/components/ui/icons";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
-import { Avatar, LogoMark } from "@/components/ui/avatar";
+import { Avatar, LogoMark, initialsFor } from "@/components/ui/avatar";
 import { useSession, signOut } from "@/lib/auth-client";
-import { doodleForName } from "@/lib/doodles";
 import { cn } from "@/lib/utils";
 import { SidebarNav } from "./sidebar-nav";
 
@@ -114,8 +113,8 @@ export function Sidebar() {
             >
               <LogoMark className="h-6 w-6 shrink-0" />
               <span className={cn("min-w-0 flex-1", expanded ? "block" : "hidden")}>
-                <span className="block truncate text-[13px] font-semibold text-ink">Personal</span>
-                <span className="block text-[10px] text-faint">Free plan</span>
+                <span className="block truncate text-[13px] font-semibold text-ink">LayerFlow</span>
+                <span className="block text-[10px] text-faint">Personal</span>
               </span>
               <ChevronDown
                 className={cn(
@@ -152,8 +151,7 @@ export function Sidebar() {
       <div className="shrink-0 border-t border-border p-2 lg:p-3">
         <div className="flex items-center gap-2.5 rounded-xl px-2 py-2">
           <Avatar
-            src={doodleForName(user?.name)}
-            initials={(user?.name ?? "LF").slice(0, 2).toUpperCase()}
+            initials={initialsFor(user?.name)}
             color="#f97316"
             size="sm"
           />

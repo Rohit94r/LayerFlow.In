@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { LogOut, Menu, X } from "@/components/ui/icons";
-import { Avatar, LogoMark } from "@/components/ui/avatar";
+import { Avatar, LogoMark, initialsFor } from "@/components/ui/avatar";
 import { useSession, signOut } from "@/lib/auth-client";
-import { doodleForName } from "@/lib/doodles";
 import { SidebarNav } from "./sidebar-nav";
 
 /**
@@ -55,8 +54,8 @@ export function MobileNav() {
             <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border px-3">
               <LogoMark className="h-6 w-6" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-semibold text-ink">Personal</span>
-                <span className="block text-[10px] text-faint">Free plan</span>
+                <span className="block truncate text-[13px] font-semibold text-ink">LayerFlow</span>
+                <span className="block text-[10px] text-faint">Personal</span>
               </span>
               <button
                 type="button"
@@ -74,8 +73,7 @@ export function MobileNav() {
             <div className="shrink-0 border-t border-border p-3">
               <div className="flex items-center gap-2.5 rounded-xl px-2 py-2">
                 <Avatar
-                  src={doodleForName(user?.name)}
-                  initials={(user?.name ?? "LF").slice(0, 2).toUpperCase()}
+                  initials={initialsFor(user?.name)}
                   color="#f97316"
                   size="sm"
                 />

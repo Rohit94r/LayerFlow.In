@@ -7,10 +7,9 @@ import { Bell, Search } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { Kbd } from "@/components/ui/kbd";
-import { Avatar } from "@/components/ui/avatar";
+import { Avatar, initialsFor } from "@/components/ui/avatar";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useSession, signOut } from "@/lib/auth-client";
-import { doodleForName } from "@/lib/doodles";
 import { timeAgo } from "@/lib/data/providers";
 import { notificationsService } from "@/lib/services/notifications";
 import { MobileNav } from "./mobile-nav";
@@ -166,8 +165,7 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
               className="ml-1 rounded-full ring-brand/50 transition-shadow duration-150 hover:ring-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
             >
               <Avatar
-                src={doodleForName(user?.name)}
-                initials={(user?.name ?? "LF").slice(0, 2).toUpperCase()}
+                initials={initialsFor(user?.name)}
                 color="#f97316"
                 size="sm"
               />
