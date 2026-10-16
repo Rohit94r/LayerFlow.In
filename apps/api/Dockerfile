@@ -35,7 +35,17 @@ COPY packages/model-registry/package.json ./packages/model-registry/
 
 # Full install including dev deps (tsup, drizzle-kit, tsx) for the build and
 # the release-migration step.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN pnpm install --frozen-lockfile
+
+# Chromium for server-side PDF export (agent results).
+#
+# The Playwright *package* lands in node_modules, but the browser binary does
+# not — it is downloaded to a cache directory outside it. An image that copies
+# node_modules therefore has the JavaScript and not the browser, and the first
+# PDF export fails with "Executable doesn't exist", which does not mention that.
+# Fixed path so the runtime stage can copy it in one line.
+RUN pnpm --filter @layerflow/api exec playwright install --with-deps chromium
 
 # Copy sources needed to build the API bundle. tsup resolves the API's own
 # apps/api/tsconfig.json; there is deliberately no repo-root tsconfig.
@@ -49,6 +59,9 @@ RUN pnpm --filter @layerflow/api build
 FROM node:22-slim AS runtime
 ENV NODE_ENV=production
 ENV PORT=8787
+# Same path the builder installed to. Without this Playwright looks in its
+# default cache, finds nothing, and every export fails.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
 
 RUN corepack enable
@@ -67,6 +80,9 @@ COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/drizzle ./apps/api/drizzle
 COPY --from=builder /app/apps/api/drizzle.config.ts ./apps/api/drizzle.config.ts
 COPY --from=builder /app/apps/api/src ./apps/api/src
+
+# The chromium binary, from the fixed path set above.
+COPY --from=builder /ms-playwright /ms-playwright
 
 # Drop root privileges (the `node` user ships with the base image).
 USER node
