@@ -173,3 +173,12 @@ export const STATUS_META: Record<
 };
 
 export type ClientHealth = ChatKeyHealth;
+
+/**
+ * True when at least one provider has a usable key (healthy or rate-limited
+ * but working). Used to decide whether to show the "no keys set up" onboarding
+ * instead of letting the user hit an opaque send error.
+ */
+export function hasAnyUsableProvider(health: ChatKeyHealth[]): boolean {
+  return health.some((h) => h.status === "healthy" || h.status === "degrading");
+}
