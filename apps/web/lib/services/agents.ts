@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   agentToolCatalogResponseSchema,
   agentApprovalDecisionResponseSchema,
@@ -214,6 +215,51 @@ export const agentsService = {
 
   getRun: async (runId: string): Promise<GetAgentRunResponse> =>
     apiFetch<GetAgentRunResponse>(`/api/agents/runs/${runId}`, {}, getAgentRunResponseSchema),
+
+  /** Agents stopped on a question, workspace-wide. */
+  listPendingClarifications: async () =>
+    apiFetch(
+      "/api/agents/clarifications/pending",
+      {},
+      z.object({
+        clarifications: z.array(
+          z.object({
+            id: z.string(),
+            agentId: z.string(),
+            agentName: z.string(),
+            runId: z.string(),
+            reason: z.string(),
+            createdAt: z.string(),
+            questions: z.array(
+              z.object({
+                id: z.string(),
+                question: z.string(),
+                hint: z.string().optional(),
+                example: z.string().optional(),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+
+  /** Answering starts a continuation run and returns its id. */
+  answerClarification: async (
+    runId: string,
+    clarificationId: string,
+    answers: Array<{ id: string; answer: string }>,
+  ) =>
+    apiFetch<{ resumed: { runId: string; previousRunId: string }; status: string }>(
+      `/api/agents/runs/${runId}/clarifications/${clarificationId}/answer`,
+      { method: "POST", body: { answers } },
+    ),
+
+  /** Dismissing finishes the run as cancelled rather than leaving it blocked. */
+  dismissClarification: async (runId: string, clarificationId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/agents/runs/${runId}/clarifications/${clarificationId}`,
+      { method: "DELETE" },
+    ),
 
   getSchedule: async (id: string): Promise<GetAgentScheduleResponse> =>
     apiFetch<GetAgentScheduleResponse>(

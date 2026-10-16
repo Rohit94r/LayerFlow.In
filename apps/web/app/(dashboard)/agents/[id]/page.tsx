@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney, timeAgo } from "@/lib/data/providers";
 import { agentsService } from "@/lib/services/agents";
+import { ClarificationCard, ResultPanel } from "@/components/features/agents/results";
 import { ApiClientError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +32,10 @@ const RUN_STATUS: Record<AgentRun["status"], { label: string; className: string 
   queued: { label: "Queued", className: "bg-surface-2 text-muted" },
   running: { label: "Running", className: "bg-emerald-500/10 text-emerald-400" },
   succeeded: { label: "Done", className: "bg-sky-500/10 text-sky-400" },
+  // Not a failure. The agent is fine, the run is fine — it is waiting on you,
+  // and rendering it red next to genuine failures is what made the original
+  // problem invisible.
+  waiting_input: { label: "Needs your input", className: "bg-amber-500/10 text-amber-400" },
   failed: { label: "Failed", className: "bg-rose-500/10 text-rose-400" },
 };
 
@@ -336,6 +341,11 @@ export default function AgentDetailPage() {
         })}
       </section>
 
+      {/* A blocked run is the most important thing on this page and it goes
+          first. It used to appear nowhere at all: the run was recorded as
+          succeeded, so there was nothing to show. */}
+      <ClarificationCard />
+
       <section className="grid gap-5 xl:grid-cols-[1fr_380px]">
         <div className="space-y-5">
           <div className="rounded-2xl border border-border bg-surface shadow-sm">
@@ -514,19 +524,52 @@ export default function AgentDetailPage() {
               ) : (
                 recentRuns.map((run) => {
                   const status = RUN_STATUS[run.status];
+                  // A run with real output is not a log line — it is the
+                  // work product, and it gets the full panel. Only runs with
+                  // nothing to show stay collapsed behind a summary.
+                  const hasResult = Boolean(run.output?.trim()) && run.status === "succeeded";
                   return (
-                    <details key={run.id} className="rounded-xl border border-border bg-surface-2 p-3">
-                      <summary className="cursor-pointer text-xs font-semibold text-ink">
-                        <span className={cn("mr-2 rounded-full px-2 py-0.5 text-[10px]", status.className)}>
-                          {status.label}
+                    <div
+                      key={run.id}
+                      className="rounded-xl border border-border bg-surface-2 p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex items-center gap-2">
+                          <span className={cn("rounded-full px-2 py-0.5 text-[10px]", status.className)}>
+                            {status.label}
+                          </span>
+                          <span className="text-[11px] text-faint">
+                            {timeAgo(run.createdAt)}
+                          </span>
                         </span>
-                        {timeAgo(run.createdAt)}
-                      </summary>
-                      <p className="mt-2 text-[11px] leading-5 text-muted" role="status">{run.output || run.errorMessage || run.input}</p>
-                      <p className="mt-2 text-[10px] text-faint">
-                        {run.inputTokens.toLocaleString()} in · {run.outputTokens.toLocaleString()} out · {formatMoney(run.cost)}
-                      </p>
-                    </details>
+                        <span className="text-[10px] text-faint">
+                          {run.inputTokens.toLocaleString()} in · {run.outputTokens.toLocaleString()} out ·{" "}
+                          {formatMoney(run.cost)}
+                        </span>
+                      </div>
+
+                      {hasResult ? (
+                        <div className="mt-2.5">
+                          <ResultPanel
+                            runId={run.id}
+                            agentName={agent?.name ?? "Agent"}
+                            output={run.output}
+                            model={run.model ?? null}
+                            costMicro={run.costMicro ?? null}
+                            createdAt={run.createdAt}
+                          />
+                        </div>
+                      ) : (
+                        <details className="mt-2">
+                          <summary className="cursor-pointer text-[11px] text-muted">
+                            Show details
+                          </summary>
+                          <p className="mt-1.5 text-[11px] leading-5 text-muted" role="status">
+                            {run.output || run.errorMessage || run.input}
+                          </p>
+                        </details>
+                      )}
+                    </div>
                   );
                 })
               )}
