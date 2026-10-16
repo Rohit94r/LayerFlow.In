@@ -9,6 +9,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createdAtOnly, idColumn, microDollars, timestamps } from "./_helpers";
 import { users } from "./auth";
 import { files } from "./files";
@@ -123,7 +124,7 @@ export const agentTemplates = pgTable(
   (t) => [index("agent_templates_key_idx").on(t.key)],
 );
 
-/** One agent run: queued -> running -> succeeded/failed. */
+/** One agent run: queued -> running -> waiting_input | succeeded | failed. */
 export const agentRuns = pgTable(
   "ai_agent_runs",
   {
@@ -149,7 +150,7 @@ export const agentRuns = pgTable(
     input: text("input").notNull(),
     output: text("output"),
     status: text("status")
-      .$type<"queued" | "running" | "succeeded" | "failed">()
+      .$type<"queued" | "running" | "waiting_input" | "succeeded" | "failed">()
       .notNull()
       .default("queued"),
     errorMessage: text("error_message"),
@@ -512,3 +513,69 @@ export const agentBuilderSessions = pgTable(
 );
 
 export type AgentBuilderSessionRow = typeof agentBuilderSessions.$inferSelect;
+
+/**
+ * An agent run that stopped because it needs something from a human.
+ *
+ * The alternative — and what used to happen — is that the model notices it is
+ * missing information, writes a sentence about it into its output, and finishes
+ * with `succeeded`. That is the worst outcome available: the operator gets a
+ * confident-looking email saying the run completed, and the only warning is
+ * buried in prose they have no reason to distrust.
+ *
+ * This is the same shape as an approval gate on purpose. An approval asks
+ * "may I?" and a clarification asks "what do you need?" — both block a run
+ * until a human acts, and an operator who has met one meets the other
+ * immediately.
+ */
+export const agentClarifications = pgTable(
+  "agent_clarifications",
+  {
+    id: idColumn("aclar"),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    runId: text("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+
+    /** What the agent was trying to do when it got stuck. */
+    reason: text("reason").notNull(),
+    /** `[{ id, question, hint?, example? }]` */
+    questions: jsonb("questions")
+      .$type<Array<{ id: string; question: string; hint?: string; example?: string }>>()
+      .notNull()
+      .default([]),
+    status: text("status")
+      .$type<"pending" | "answered" | "cancelled">()
+      .notNull()
+      .default("pending"),
+    /** `[{ id, answer }]` */
+    answers: jsonb("answers")
+      .$type<Array<{ id: string; answer: string }>>()
+      .notNull()
+      .default([]),
+
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    answeredAt: timestamp("answered_at", { withTimezone: true }),
+  },
+  (t) => [
+    // The dashboard's live question is "what is blocked right now".
+    index("agent_clarifications_workspace_status_idx").on(
+      t.workspaceId,
+      t.status,
+      t.createdAt,
+    ),
+    index("agent_clarifications_run_idx").on(t.runId),
+    // One pending clarification per run. A retried tool call must not open a
+    // second blocking prompt for the same blocked run.
+    uniqueIndex("agent_clarifications_one_pending_per_run")
+      .on(t.runId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
+);
+
+export type AgentClarificationRow = typeof agentClarifications.$inferSelect;

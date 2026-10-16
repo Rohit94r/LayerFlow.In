@@ -55,6 +55,15 @@ export type AgentStatus = z.infer<typeof agentStatusSchema>;
 export const agentRunStatusSchema = z.enum([
   "queued",
   "running",
+  /**
+   * Stopped because it is missing information, and a human has been asked.
+   *
+   * Not a failure and not a success. Recording this run as `succeeded` — which
+   * is what happened when an agent wrote "insufficient information" into its
+   * output and carried on — is how an operator ends up with an email saying
+   * "Completed" and nothing to act on.
+   */
+  "waiting_input",
   "succeeded",
   "failed",
 ]);
@@ -167,6 +176,16 @@ export const agentTemplateSchema = z.object({
   estimatedCost: z.string(),
   expectedOutcome: z.string(),
   defaultSchedule: z.string(),
+  /**
+   * Tools this template pre-selects.
+   *
+   * Declared here so the builder can pre-select them, rather than in the web
+   * app. A template's whole value proposition is that it arrives knowing what
+   * its work needs — and the work needs tools. Without this the builder either
+   * grants nothing (the agent cannot search) or grants everything (the agent
+   * can run shell commands because a list somewhere said to).
+   */
+  tools: z.array(z.string()),
 });
 export type AgentTemplate = z.infer<typeof agentTemplateSchema>;
 

@@ -19,7 +19,16 @@ export type AgentState =
   | "verifying"
   | "done"
   | "failed"
-  | "waiting_approval";
+  | "waiting_approval"
+  /**
+   * Stopped because it is missing information, not because it needs
+   * permission. Deliberately a different state from `waiting_approval`: the
+   * two look identical in the data and need completely different responses.
+   * An approval asks "may I?" and the operator answers yes or no. A
+   * clarification asks "what do you need?" and the operator has to supply
+   * content. Collapsing them means showing a permission prompt for a question.
+   */
+  | "waiting_input";
 
 export type AgentRunMeta = {
   agentId: string;
@@ -143,14 +152,17 @@ export class AgentStateMachine {
     // Valid state transitions.
     const valid: Record<AgentState, AgentState[]> = {
       idle: ["planning"],
-      planning: ["acting", "waiting_approval", "failed"],
-      acting: ["observing", "verifying", "waiting_approval", "failed"],
+      planning: ["acting", "waiting_approval", "waiting_input", "failed"],
+      acting: ["observing", "verifying", "waiting_approval", "waiting_input", "failed"],
       observing: ["deciding", "failed"],
       deciding: ["acting", "verifying", "done", "failed"],
       verifying: ["done", "acting", "failed"],
       done: [],
       failed: [],
       waiting_approval: ["acting", "planning", "failed"],
+      // Resumes into planning: the answers change what the run should do, so
+      // it re-plans rather than continuing mid-thought.
+      waiting_input: ["planning", "failed"],
     };
 
     const allowed = valid[from];
@@ -175,9 +187,11 @@ export class AgentStateMachine {
       step: this._currentState,
       status: this._currentState === "waiting_approval"
         ? "waiting_approval"
-        : this._currentState === "done" || this._currentState === "failed"
-          ? "paused"
-          : "running",
+        : this._currentState === "waiting_input"
+          ? "waiting_input"
+          : this._currentState === "done" || this._currentState === "failed"
+            ? "paused"
+            : "running",
       ts: new Date().toISOString(),
     };
   }

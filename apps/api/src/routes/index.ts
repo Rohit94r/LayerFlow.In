@@ -3,6 +3,7 @@ import { gatewayRouter } from "../gateway/router";
 import type { AppEnv } from "../types";
 import { mcpRouter } from "../mcp/server";
 import { mcpClientRouter } from "./mcp/servers";
+import { agentResultsRouter } from "./agents/results";
 import { budgetsRouter } from "./budgets/budgets";
 import { savingsRouter, usageRouter } from "./budgets/usage";
 import { promptCloneRouter } from "./prompts/clone";
@@ -67,6 +68,7 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/report", reportsRouter);
   app.route("/api/mcp", mcpRouter);
   app.route("/api/v1/mcp", mcpClientRouter);
+  app.route("/api/agents", agentResultsRouter);
   app.route("/api/workspaces", workspacesRouter);
   app.route("/api/domains", domainsRouter);
   app.route("/api/projects", projectsRouter);

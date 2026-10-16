@@ -147,7 +147,7 @@ export const notifications = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind")
-      .$type<"agent_run_completed" | "agent_run_failed" | "system">()
+      .$type<"agent_run_completed" | "agent_run_failed" | "agent_needs_input" | "system">()
       .notNull()
       .default("system"),
     agentId: text("agent_id").references(() => agents.id, { onDelete: "set null" }),

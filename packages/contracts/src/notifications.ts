@@ -3,6 +3,12 @@ import { idSchema, timestampSchema } from "./common";
 
 export const notificationKindSchema = z.enum([
   "agent_run_completed",
+  /**
+   * The run stopped because it needs information, and a human has been asked.
+   * Distinct from both completion and failure: nothing is wrong with the agent
+   * and nothing is wrong with the run — it is waiting.
+   */
+  "agent_needs_input",
   "agent_run_failed",
   "system",
 ]);

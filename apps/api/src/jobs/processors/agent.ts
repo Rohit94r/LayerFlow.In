@@ -27,6 +27,10 @@ import { recordActivity } from "../../services/workspace/activity";
 import { createNotification } from "../../services/notifications/notifications";
 import { workspaces } from "../../db/schema/tenancy";
 import { sendAgentRunSummaryEmail } from "../../services/email/gmail";
+// Registration is an import side effect. Without this the `request_clarification`
+// tool never exists at runtime — no error, no tool, the agent just carries on
+// guessing, which is the exact failure this is meant to fix.
+import "../../services/agents/clarification-tool";
 import { users } from "../../db/schema/auth";
 import {
   executeTool,
@@ -63,7 +67,7 @@ async function notifyRunFinished(input: {
   agentName: string;
   workspaceId: string;
   userId?: string;
-  status: "agent_run_completed" | "agent_run_failed";
+  status: "agent_run_completed" | "agent_run_failed" | "agent_needs_input";
   message?: string;
 }): Promise<void> {
   // Post the result into the chat thread that owns this run's job, before any
@@ -88,7 +92,9 @@ async function notifyRunFinished(input: {
       title:
         input.status === "agent_run_completed"
           ? `Agent "${input.agentName}" completed a run`
-          : `Agent "${input.agentName}" run failed`,
+          : input.status === "agent_needs_input"
+            ? `Agent "${input.agentName}" needs your input`
+            : `Agent "${input.agentName}" run failed`,
       body: input.message?.slice(0, 300) ?? null,
       agentId: input.agentId,
     });
@@ -111,7 +117,7 @@ async function emailRunSummary(input: {
   agentName: string;
   workspaceId: string;
   userId?: string;
-  status: "succeeded" | "failed";
+  status: "succeeded" | "failed" | "waiting_input";
   summary: string;
   model?: string | null;
   costMicro?: number;
@@ -132,12 +138,54 @@ async function emailRunSummary(input: {
     const webUrl = process.env.WEB_URL ?? getEnv().WEB_URL;
     const detailsUrl = `${webUrl.replace(/\/$/, "")}/agents/${input.agentId}`;
 
+    // The actual work product, not a caption for it.
+    //
+    // The email used to carry `summary` alone, so "Found 3 matching roles;
+    // Nexus Tech Solutions is the top match" arrived with nothing attached and
+    // nothing to act on — the three roles were in `run.output` and stayed on
+    // the server. The summary is the email's subject; the output is its body.
+    let output: string | null = null;
+    try {
+      const row = await db.query.agentRuns.findFirst({
+        where: eq(agentRuns.id, input.runId),
+        columns: { output: true },
+      });
+      output = row?.output ?? null;
+    } catch {
+      /* the email is best-effort; a failed read must not fail the job */
+    }
+
+    // A PDF attachment is worth having and not worth failing the email over —
+    // a missing chromium in a container must not swallow the result itself.
+    let attachment: { filename: string; content: Buffer } | null = null;
+    if (input.status === "succeeded" && output) {
+      try {
+        const { renderResultPdf } = await import("../../services/agents/render");
+        const buffer = await renderResultPdf({
+          agentName: input.agentName,
+          title: `${input.agentName} — ${new Date().toLocaleDateString("en-GB")}`,
+          body: output,
+          model: input.model,
+          costUsd: typeof input.costMicro === "number" ? input.costMicro / 1_000_000 : undefined,
+        });
+        const slug = input.agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agent";
+        attachment = { filename: `${slug}-result.pdf`, content: buffer };
+      } catch (err) {
+        logger.warn(
+          { agentRunId: input.runId, err: err instanceof Error ? err.message : err },
+          "agent result PDF skipped — sending the result inline instead",
+        );
+      }
+    }
+
     await sendAgentRunSummaryEmail({
       to: user.email,
       userName: user.name || input.agentName,
       agentName: input.agentName,
       status: input.status,
       summary: input.summary.slice(0, 4000) || "No summary captured for this run.",
+      output,
+      attachment,
       model: input.model,
       costUsd: typeof input.costMicro === "number" ? input.costMicro / 1_000_000 : undefined,
       detailsUrl,
@@ -840,6 +888,11 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
   let totalOutputTokens = 0;
   let totalCostMicro = 0;
   let lastProvider: string | null = null;
+  /**
+   * Set when the agent calls `request_clarification`. The run is left in
+   * `waiting_input` and this stops the completion path from overwriting it.
+   */
+  let awaitingInput = false;
   const conversationHistory: RunMessage[] = [
     { role: "system", content: agent.systemPrompt },
     { role: "user", content: run.input },
@@ -956,6 +1009,43 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
 
         conversationHistory.push({ role: "tool", content: resultStr });
 
+        // The agent is blocked on a human. Park the run and stop.
+        //
+        // This has to happen before the run is persisted as succeeded. The
+        // previous behaviour was to fall through, write the model's "I need
+        // more information" prose into `output`, and mark the run succeeded —
+        // so the operator got an email saying Completed and a result they had
+        // to notice was unusable.
+        if (result.ok && toolInput.name === "request_clarification") {
+          const questions = Array.isArray(toolInput.args?.questions)
+            ? (toolInput.args.questions as unknown[]).length
+            : 0;
+
+          await db
+            .update(agentRuns)
+            .set({
+              status: "waiting_input",
+              output: String(toolInput.args?.reason ?? "").slice(0, 4000) ||
+                "The agent needs more information to continue.",
+              completedAt: null,
+            })
+            .where(eq(agentRuns.id, agentRunId));
+
+          await recordAgentStep({
+            agentId, workspaceId, agentRunId,
+            type: "run.waiting_input",
+            title: `Waiting on you — ${questions} question${questions === 1 ? "" : "s"}`,
+            description: String(toolInput.args?.reason ?? "").slice(0, 240),
+            status: "pending",
+            severity: "warning",
+            data: { questions: toolInput.args?.questions, reason: toolInput.args?.reason },
+          });
+
+          stateMachine.transition("waiting_input", "agent asked for more information");
+          awaitingInput = true;
+          break;
+        }
+
         await recordAgentStep({
           agentId, workspaceId, agentRunId,
           type: "tool.result",
@@ -971,6 +1061,45 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       if (conversationHistory.length > 20) {
         conversationHistory.splice(1, conversationHistory.length - 15);
       }
+    }
+
+    // The run is parked on a human. Everything below this point would
+    // overwrite `waiting_input` with `succeeded`, which is the exact bug this
+    // state exists to prevent — so stop here and leave the run as it is.
+    if (awaitingInput) {
+      // Tell someone. A run that stops and says nothing is indistinguishable
+      // from a run that was never started — and the whole point of blocking is
+      // that a human is expected to come back and answer.
+      await notifyRunFinished({
+        runId: agentRunId,
+        agentId,
+        agentName: agent.name,
+        workspaceId,
+        userId,
+        status: "agent_needs_input",
+        message: finalOutput || "The agent stopped to ask a question.",
+      });
+      await emailRunSummary({
+        runId: agentRunId,
+        agentId,
+        agentName: agent.name,
+        workspaceId,
+        userId,
+        status: "waiting_input",
+        summary: finalOutput || "The agent stopped to ask a question.",
+        model,
+        costMicro: totalCostMicro,
+      });
+
+      try {
+        broadcastEvent(
+          agentCompletedEvent(agentId, agentRunId, false, "Waiting on your answer") as unknown as LayerFlowEvent,
+          { workspaceId },
+        );
+      } catch {
+        /* best-effort */
+      }
+      return;
     }
 
     // If we ran out of iterations, mark as done with whatever we have
