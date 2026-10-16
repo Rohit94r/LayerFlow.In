@@ -1,9 +1,5 @@
 
-<!--
-SUPERSEDED. This file documents the old Fly.io + Vercel + Upstash setup.
-LayerFlow now runs on a single VPS. The current runbook is infra/README.md.
-Kept only for the reasoning behind current decisions. Do not follow it.
--->
+
 # LayerFlow — Production Go (Phase 2 runbook)
 
 Everything the Phase-2 "make production actually work" steps need, in order.
@@ -17,6 +13,8 @@ any secret: required keys, the same-origin auth URLs, and that `.vercel.env` and
 decryption work on both hosts).
 
 ---
+
+
 
 ## Run order
 
@@ -33,11 +31,15 @@ decryption work on both hosts).
 
 ---
 
+
+
 ## Step 0 — Authenticate Fly (one-time)
 
 ```bash
 flyctl auth login        # opens browser; needed by the deploy script
 ```
+
+
 
 ## Step 1 — Preflight
 
@@ -62,20 +64,23 @@ sets required + optional secrets from `.vercel.env` → `flyctl deploy` (Docker
 build, DB migrations as release command) → ensures `app=1 worker=1`.
 
 **Done when:**
+
 ```bash
 curl -s https://layerflow-api.fly.dev/health          # {"status":"ok",...}
 curl -s https://layerflow-api.fly.dev:9091/health     # {"status":"ok",...} (worker)
 curl -s https://layerflow-api.fly.dev/health/live     # 200
 ```
 
-## Step 3 — DNS + TLS for api.layerflow.dev
+
+
+## Step 3 — DNS + TLS for [api.layerflow.dev](http://api.layerflow.dev)
 
 1. Registrar → DNS → add **CNAME**: **Name** `api`, **Target** `layerflow-api.fly.dev`.
 2. Then:
-   ```bash
+  ```bash
    flyctl certs add api.layerflow.dev --app layerflow-api
    flyctl certs show api.layerflow.dev --app layerflow-api   # until "Issued"
-   ```
+  ```
 3. `dig +short api.layerflow.dev` returns the Fly address.
 
 **Done when:** `curl https://api.layerflow.dev/health` returns `{"status":"ok"}`.
@@ -95,9 +100,9 @@ Vercel → LayerFlow project → Settings → Environment Variables (Production)
 
 - `NEXT_PUBLIC_API_URL=https://layerflow.dev` — **not** `api.layerflow.dev`
 - `BETTER_AUTH_URL=https://layerflow.dev`, `WEB_URL=https://layerflow.dev`,
-  `API_URL=https://layerflow.dev`
+`API_URL=https://layerflow.dev`
 - `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_SECRET`, `PROVIDER_KEYS_KEK` —
-  **identical** to Fly (the preflight keeps them in sync)
+**identical** to Fly (the preflight keeps them in sync)
 - `CORS_ORIGINS=https://layerflow.dev`
 
 Redeploy Vercel (env changes apply only to new deploys). Then in Google Cloud
@@ -118,16 +123,17 @@ https://layerflow.dev/api/auth/callback/google
 1. Sign in at `layerflow.dev` (Google).
 2. Dashboard → API keys → mint a key (`lf_live_…`).
 3. Gateway request:
-   ```bash
+  ```bash
    curl https://api.layerflow.dev/v1/models -H "Authorization: Bearer lf_live_..."
    curl https://api.layerflow.dev/v1/chat/completions \
      -H "Authorization: Bearer lf_live_..." -H "Content-Type: application/json" \
      -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}'
-   ```
+  ```
 4. Dashboard shows the usage + cost for that request.
 5. Set a $1 budget cap → burn past it → the **next** request is blocked.
 
 Terminal:
+
 ```bash
 cd terminal && go build ./... && ./lf
 ./lf login            # paste platform key (or --browser for device flow)
@@ -135,38 +141,48 @@ cd terminal && go build ./... && ./lf
 ./lf cost             # cap + progress + plan
 ```
 
+
+
 ## Step 7 — Uptime monitors (free tier)
 
-### UptimeRobot (5 monitors) — https://uptimerobot.com
 
-| # | Friendly name | URL | Keyword / code |
-|---|---|---|---|
-| 1 | Frontend | `https://layerflow.dev/sign-in` | 200 |
-| 2 | API health | `https://api.layerflow.dev/health` | contains `"ok"` |
-| 3 | API liveness | `https://api.layerflow.dev/health/live` | 200 |
-| 4 | Worker | `https://layerflow-api.fly.dev:9091/health` | contains `"ok"` |
-| 5 | Same-origin check | `https://layerflow.dev/api/lf-health` | contains `"ok"` |
 
-### Healthchecks.io (crash watchdog) — https://healthchecks.io
+### UptimeRobot (5 monitors) — [https://uptimerobot.com](https://uptimerobot.com)
+
+
+| #   | Friendly name     | URL                                         | Keyword / code  |
+| --- | ----------------- | ------------------------------------------- | --------------- |
+| 1   | Frontend          | `https://layerflow.dev/sign-in`             | 200             |
+| 2   | API health        | `https://api.layerflow.dev/health`          | contains `"ok"` |
+| 3   | API liveness      | `https://api.layerflow.dev/health/live`     | 200             |
+| 4   | Worker            | `https://layerflow-api.fly.dev:9091/health` | contains `"ok"` |
+| 5   | Same-origin check | `https://layerflow.dev/api/lf-health`       | contains `"ok"` |
+
+
+
+
+### Healthchecks.io (crash watchdog) — [https://healthchecks.io](https://healthchecks.io)
 
 - API worker job: a **cron** on the worker pings a Healthchecks URL; if the
-  rollup/alert jobs stop, you get pinged. Simpler alternative for the exact
-  same protection: monitor #4 above and set UptimeRobot alerts to email + push.
+rollup/alert jobs stop, you get pinged. Simpler alternative for the exact
+same protection: monitor #4 above and set UptimeRobot alerts to email + push.
 
 Alert emails go to your address; add Slack/Discord pushes later (Phase 3 alerts
 are a *product* feature, these are *infrastructure*).
 
 ---
 
+
+
 ## If something fails mid-run
 
 - **Deploy fails at image build** → rerun with `REMOTE_BUILD=1` (no local Docker).
 - **Machines crash-loop** → `flyctl logs -a layerflow-api`; check the release
-  command (migrations) output first.
+command (migrations) output first.
 - **Preflight ✗** → fix secrets, re-run preflight, never deploy over a ✗.
 - **Auth broken after deploy** → run preflight; the #1 cause is `BETTER_AUTH_URL`
-  vs `WEB_URL` mismatch or a secret that isn't byte-identical on both hosts.
+vs `WEB_URL` mismatch or a secret that isn't byte-identical on both hosts.
 - **Full rollback** → `flyctl rollback -a layerflow-api`; for the web, deploy the
-  previous Vercel deploy.
+previous Vercel deploy.
 
 Deployment details, env matrix, rollback, and failure testing: `docs/DEPLOYMENT.md`.
