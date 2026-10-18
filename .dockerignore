@@ -18,5 +18,10 @@ apps/web/e2e
 docs
 scripts
 content
-terminal
+# The Go CLI's build output — 190 MB of bin/ and dist/ that neither the web nor
+# the api image has any use for. Excluded by directory rather than ignoring
+# `terminal` outright: apps/web needs terminal/scripts/, which the runtime image
+# COPYs in to serve /install.sh and /install.ps1.
+terminal/bin
+terminal/dist
 infra

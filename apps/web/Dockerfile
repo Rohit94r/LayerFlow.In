@@ -97,7 +97,13 @@ COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
 # only the three COPY lines above, so the read found nothing and every install
 # route 500'd. Copy them to /app/terminal/scripts, which is the path that loader
 # resolves from WORKDIR /app.
-COPY --from=builder --chown=nextjs:nodejs /app/terminal/scripts ./terminal/scripts
+#
+# Taken from the build context, not the builder stage: the builder never has a
+# terminal/ directory (it COPYs only packages/, apps/web and apps/api), so
+# `--from=builder /app/terminal/scripts` failed the build outright with
+# "/app/terminal/scripts: not found". .dockerignore keeps terminal/bin and
+# terminal/dist out of the context but lets terminal/scripts through.
+COPY --chown=nextjs:nodejs terminal/scripts ./terminal/scripts
 
 USER nextjs
 
