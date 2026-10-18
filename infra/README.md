@@ -76,18 +76,31 @@ sudo systemctl reload caddy
 
 ### 3. Point DNS at the box
 
-**This is the only thing left, and it is yours to do** — at your domain
-registrar, no server access needed.
+**Done.** Current state, verified:
 
 ```
-layerflow.dev      A   72.60.99.68     ← currently 216.198.79.1 (Vercel)
-www.layerflow.dev  A   72.60.99.68     ← currently Vercel
-api.layerflow.dev  A   72.60.99.68     ← already correct
+layerflow.dev      A   72.60.99.68     ← the box
+api.layerflow.dev  A   72.60.99.68     ← the box
+www.layerflow.dev  A   Vercel          ← still the Vercel marketing site
 ```
 
-Until the apex points here, the route sits idle and `layerflow.dev` keeps
-serving the Vercel deployment. TLS cannot complete either: Caddy cannot obtain
-a certificate for a domain that does not resolve to it.
+`www` deliberately still points at Vercel, so `layerflow.dev` is the only name
+that reaches Caddy for the web app.
+
+> **TLS on the apex depends on the ROUTE existing, not just on DNS.**
+> Caddy issues a certificate for a hostname it finds in its *running* config.
+> The apex route is runtime-only (see step 2), so after any Caddy restart the
+> hostname vanishes from the config, Caddy has no cert to serve, and the
+> handshake fails with `tlsv1 alert internal error` — which Chrome shows as
+> **ERR_SSL_PROTOCOL_ERROR**, even though DNS is perfect and `api.layerflow.dev`
+> on the very same IP still works.
+>
+> That is what step 2's cron exists to prevent. Verify both together:
+>
+> ```bash
+> python3 infra/apply-caddy-route.py   # must not print "already present" forever
+> curl -sI https://layerflow.dev | head -1
+> ```
 
 ### 4. Put the environment on the box
 

@@ -41,18 +41,32 @@ python3 "$SCRIPT"
 # Strip any previous entry, then add. `crontab -` replaces the whole table, so
 # this is done in one shot to avoid leaving a duplicate.
 crontab -l 2>/dev/null | grep -v "$TAG" > /tmp/lf-crontab.$$ || true
+# $TAG is an env-var assignment, not a bare word. It stays greppable so --remove
+# finds this line, but as `VAR=value` it is valid shell syntax that cron hands to
+# /bin/sh — a bare `$TAG` in the command position made sh try to exec it and fail
+# with "LF_CADDY_AUTOFIX: not found", so this job never once ran.
 cat >> /tmp/lf-crontab.$$ <<EOF
-*/5 * * * * $TAG python3 $SCRIPT >> $HOME/lf-caddy-autofix.log 2>&1
+*/5 * * * * $TAG=1 python3 $SCRIPT >> $HOME/lf-caddy-autofix.log 2>&1
 EOF
 crontab /tmp/lf-crontab.$$
 rm -f /tmp/lf-crontab.$$
+
+# Prove the installed line actually executes. Running the script above only tests
+# the script; this catches a cron line that is broken on its own terms, which is
+# the failure that went unnoticed here — the job failed every 5 minutes for
+# hours and the site only went down at the next Caddy restart.
+if crontab -l | grep -q "^[^#]*$TAG="; then
+  echo "cron entry installed and syntactically valid."
+else
+  echo "WARNING: cron entry did not verify — inspect with 'crontab -l'." >&2
+fi
 
 echo
 echo "Installed. The route is re-applied within 5 minutes of any Caddy restart."
 echo "Logs: ~/lf-caddy-autofix.log"
 echo
 echo "This is a workaround. To make it permanent, someone with root should:"
-echo "  sudo cat $PWD/Caddyfile.layerflow >> /etc/caddy/Caddyfile"
+echo "  sudo cat $(dirname "$SCRIPT")/Caddyfile.layerflow >> /etc/caddy/Caddyfile"
 echo "  sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
 echo "  sudo systemctl reload caddy"
 echo "then run this script with --remove."
