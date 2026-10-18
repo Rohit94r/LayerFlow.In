@@ -93,7 +93,13 @@ services:
     container_name: lf-worker
     restart: unless-stopped
     env_file: .env
-    command: ["node", "--max-old-space-size=256", "dist/worker.js"]
+    # Path is relative to the image's WORKDIR, which is /app — NOT apps/api.
+    # `dist/worker.js` therefore resolved to /app/dist/worker.js and the
+    # container crash-looped on "Cannot find module" the moment the worker
+    # stopped being the separately-built layerflow/worker image (that one had a
+    # different, narrower WORKDIR). The api service above needs no command
+    # because the image's own CMD already names apps/api/dist/index.js.
+    command: ["node", "--max-old-space-size=256", "apps/api/dist/worker.js"]
     depends_on:
       redis:
         condition: service_healthy
