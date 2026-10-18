@@ -17,7 +17,11 @@ import { signUpViaUi } from "./support/helpers";
 
 /** Send one message and return the resulting session id. */
 async function createChat(page: import("@playwright/test").Page, text: string): Promise<string> {
-  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  // Two "New chat" buttons exist — the rail's header and the landing's — and
+  // below `lg` the rail is a drawer translated off-screen, so `.first()` can
+  // resolve to a button that can never be clicked. The landing's is the last
+  // one in the DOM, and this helper is only ever called from the landing.
+  await page.getByRole("button", { name: "New chat", exact: true }).last().click();
   await page.getByLabel("Message").fill(text);
   await page.getByRole("button", { name: "Send" }).click();
   // The session exists as soon as the first message lands.
@@ -57,7 +61,9 @@ test.describe("chat sessions", () => {
     await expect(page.getByText("a question I need to come back to")).toBeVisible();
   });
 
-  test("the rail is reachable on a phone — it used to be display:none below lg", async ({ page }) => {
+  test("previous chats are reachable on a phone — the rail used to be display:none below lg", async ({
+    page,
+  }) => {
     await signUpViaUi(page);
     // Explicit. The default Playwright viewport is 1280 wide, which is above the
     // `lg` breakpoint, so without this the test would assert on a desktop.
@@ -65,18 +71,30 @@ test.describe("chat sessions", () => {
     await page.goto("/chat");
     expect(page.viewportSize()?.width ?? 0).toBeLessThan(1024);
 
-    const rail = page.locator("aside").first();
+    const id = await createChat(page, "a thread I want to come back to");
+
+    // On the landing the previous chats are simply listed — the rail is a
+    // second copy of the same list below lg, so there is nothing to open.
+    await page.goto("/chat");
+    await expect(page.getByText("Pick up where you left off")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/1 chat in this workspace/)).toBeVisible();
+
+    // Inside a thread the rail is a drawer, and the header toggle is the only
+    // way in, so it has to exist here.
+    await page.goto(`/chat/${id}`);
+    const rail = page.getByRole("complementary", { name: "Chat history" });
 
     // Before opening, the rail is translated off-screen.
     await expect(rail).not.toBeInViewport();
 
-    // The header toggle is the only way in, so it has to exist here.
     const toggle = page.getByRole("button", { name: "Open chats" });
     await expect(toggle).toBeVisible({ timeout: 20_000 });
     await toggle.click();
 
     await expect(rail).toBeInViewport();
-    await page.getByRole("button", { name: "Close chats" }).click();
+    // The dismiss layer covers the whole screen and sits *under* the drawer, so
+    // its centre point is covered by the rail. Click clear of it.
+    await page.getByRole("button", { name: "Close chats" }).click({ position: { x: 340, y: 300 } });
     await expect(rail).not.toBeInViewport();
   });
 
@@ -90,7 +108,9 @@ test.describe("chat sessions", () => {
       await createChat(page, `chat number ${i}`);
     }
 
-    const rail = page.locator("aside").first();
+    // Scoped by name: the dashboard shell has an `aside` too, and scoping to
+    // `.first()` was silently searching the wrong column.
+    const rail = page.getByRole("complementary", { name: "Chat history" });
     const search = rail.getByLabel("Search chats");
     await expect(search).toBeVisible({ timeout: 20_000 });
 
@@ -111,16 +131,18 @@ test.describe("chat sessions", () => {
     await createChat(page, "a chat I want to clear out");
     await createChat(page, "a chat that should stay");
 
-    const rows = page.locator("li").filter({ hasText: "Untitled" });
+    // Scoped to the rail. The landing renders the same list as a second,
+    // wider copy, so an unscoped `li` matches both and doubles the count.
+    const rail = page.getByRole("complementary", { name: "Chat history" });
+    const rows = rail.locator("li").filter({ hasText: "Untitled" });
     await expect(rows).toHaveCount(2, { timeout: 20_000 });
 
-    // The row's archive control. Previously only reachable by opening the chat
-    // and finding the trash icon in its header.
-    // Two clicks: the first arms it, the second confirms — archiving a
-    // conversation should not be one stray tap on a phone.
+    // The row's archive control, behind the hover-revealed "⋯". Previously it
+    // was only reachable by opening the chat and finding the trash icon in its
+    // header; a menu also keeps archiving from being one stray tap.
     const firstRow = rows.first();
-    await firstRow.getByRole("button", { name: /^Archive/ }).click({ force: true });
-    await firstRow.getByRole("button", { name: /^Archive/ }).click({ force: true });
+    await firstRow.getByRole("button", { name: /^More actions/ }).click({ force: true });
+    await page.getByRole("menuitem", { name: /Archive chat/ }).first().click();
 
     await expect(rows).toHaveCount(1, { timeout: 20_000 });
   });
