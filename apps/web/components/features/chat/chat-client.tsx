@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useParams, useRouter } from "next/navigation";
 import type {
   ChatEvent,
@@ -10,13 +10,17 @@ import type {
   ImprovePromptResponse,
 } from "@layerflow/contracts";
 import {
+  Archive,
   ClipboardPaste,
   LifeBuoy,
   History,
   Loader2,
+  MoreHorizontal,
+  Sparkles,
   Trash2,
 } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Modal } from "@/components/ui/modal";
 import { formatMoney } from "@/lib/data/providers";
 import { chatService, streamChatMessage } from "@/lib/services/chat";
@@ -35,6 +39,7 @@ import { ChatAccessNotice } from "./access-notice";
 import { Landing } from "./landing";
 import { SessionList, SessionRailHeader } from "./session-list";
 import { sessionDisplayTitle } from "./session-grouping";
+import { CHAT_STARTERS } from "./starters";
 
 /**
  * Height available to this page.
@@ -45,6 +50,32 @@ import { sessionDisplayTitle } from "./session-grouping";
  * a second scrollbar on a page that has no reason to scroll at all.
  */
 const SESSION_HEIGHT = "h-[calc(100dvh-6.5rem)] md:h-[calc(100dvh-7rem)]";
+
+/** The `lg` breakpoint, where the chat rail stops being a drawer. */
+const RAIL_STATIC_QUERY = "(min-width: 1024px)";
+
+/**
+ * Whether the rail is pinned as a column rather than a drawer.
+ *
+ * SSR-safe in the same shape as the shell's sidebar: server and first hydration
+ * render assume wide (so the rail is never briefly inert on a desktop), then it
+ * flips from `matchMedia`. Needed in JS because `inert` is a real attribute, not
+ * a style — CSS can move the drawer off-screen but cannot take it out of the tab
+ * order, which is how it used to be reachable behind a closed panel.
+ */
+function useRailIsStatic(): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    const mql = window.matchMedia(RAIL_STATIC_QUERY);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(RAIL_STATIC_QUERY).matches,
+    () => true,
+  );
+}
 
 function toUi(m: ChatMessageRecord): UiMessage {
   return {
@@ -94,6 +125,9 @@ export function ChatClient() {
   // on a phone there was no way to reach a previous chat at all. The whole
   // point of this screen is picking a thread back up away from a desk.
   const [railOpen, setRailOpen] = useState(false);
+  const railIsStatic = useRailIsStatic();
+  /** A closed drawer — off-screen, and about to be taken out of the tab order. */
+  const railHidden = !railIsStatic && !railOpen;
 
   const [stream, setStream] = useState<{
     placeholderId: string;
@@ -107,6 +141,13 @@ export function ChatClient() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
   const wasStreamingRef = useRef(false);
+  /**
+   * A prompt chosen on the landing screen, carried across the session create +
+   * route change so it lands in the composer of the new thread. A ref rather
+   * than state because the value must survive the navigation without being
+   * rendered anywhere in between.
+   */
+  const pendingPromptRef = useRef<string | null>(null);
 
   const streaming = stream !== null;
   const currentModel = active?.defaultModel ?? null;
@@ -162,6 +203,13 @@ export function ChatClient() {
         if (cancelled) return;
         setActive(res.session);
         setMessages(res.messages.map(toUi));
+        // A starter chosen on the landing screen arrives here as a filled
+        // composer, not an auto-sent message — the user picked a direction, not
+        // a finished question, and should get to edit it before it costs money.
+        if (pendingPromptRef.current) {
+          setDraft(pendingPromptRef.current);
+          pendingPromptRef.current = null;
+        }
         const lastUser = [...res.messages].reverse().find((m) => m.role === "user");
         const lastAssistant = [...res.messages].reverse().find((m) => m.role === "assistant");
         setLastReply(
@@ -232,6 +280,34 @@ export function ChatClient() {
           ? "Cannot reach the API server. Make sure the backend is running (npm run dev)."
           : msg || "Could not create the chat. Please try again.";
       setToast(friendly);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /**
+   * Start a chat from a prompt chosen on the landing screen.
+   *
+   * Same create-then-route as `newSession`, but the text is carried through so
+   * the new thread opens with a filled composer. Filling rather than sending is
+   * deliberate: the suggestion is a direction, and the user should get to shape
+   * it before it costs anything.
+   */
+  async function startWithPrompt(prompt: string) {
+    if (busy) return;
+    setBusy("new");
+    try {
+      const created = await chatService.create({});
+      pendingPromptRef.current = prompt;
+      streamAbortRef.current?.abort();
+      router.push(`/chat/${created.session.id}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setToast(
+        /fetch|network|ECONNREFUSED|Failed to fetch/i.test(msg)
+          ? "Cannot reach the API server. Make sure the backend is running."
+          : msg || "Could not create the chat. Please try again.",
+      );
     } finally {
       setBusy(null);
     }
@@ -550,6 +626,16 @@ export function ChatClient() {
         ) : null}
 
         <aside
+          // Named so it is not just "the first aside on the page" — the
+          // dashboard shell has one too, which made this column unreachable to
+          // assistive tech (and to every test that tried to scope to it).
+          aria-label="Chat history"
+          // Off-screen is not the same as out of the way: without this the
+          // closed drawer stayed tabbable and kept answering to `getByRole`,
+          // so "New chat" matched the copy behind the drawer before the one on
+          // the page. Static from lg up, where it must stay interactive.
+          inert={railHidden || undefined}
+          aria-hidden={railHidden || undefined}
           className={cn(
             // 256px — wide enough for a real title plus its metadata, narrow
             // enough that the thread stays the focus on a 1280 screen.
@@ -614,13 +700,14 @@ export function ChatClient() {
             onOpenRail={() => setRailOpen(true)}
             onRescueImport={importRescue}
             onNewChat={newSession}
+            onStart={(prompt) => void startWithPrompt(prompt)}
             onOpenRescue={() => setRescueOpen(true)}
             busy={busy}
           />
         ) : (
           <>
             {/* Header */}
-            <div className="flex items-center gap-3 border-b border-border px-4 py-2.5 md:px-6">
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 md:px-5">
               {/* The only way to reach your other chats on a phone. */}
               <button
                 type="button"
@@ -631,9 +718,9 @@ export function ChatClient() {
               >
                 <History className="h-4 w-4" />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <h1 className="truncate text-[15px] font-semibold leading-6 text-ink">
+                  <h1 className="truncate text-[14.5px] font-semibold leading-6 text-ink">
                     {sessionDisplayTitle(active)}
                   </h1>
                   {active.source === "rescue" ? (
@@ -643,35 +730,61 @@ export function ChatClient() {
                   ) : null}
                 </div>
                 {/* Metadata only when it exists — "0 messages · $0.00" on a
-                    brand-new thread is noise, not information. */}
-                <p className="truncate text-[12px] leading-5 text-faint">
+                    brand-new thread is noise, not information. The model is NOT
+                    repeated here; it has its own control on the right, and the
+                    same string twice in a 40px band reads as a rendering bug. */}
+                <p className="truncate text-[11.5px] leading-5 text-faint">
                   {[
                     active.messageCount > 0
                       ? `${active.messageCount} message${active.messageCount === 1 ? "" : "s"}`
                       : null,
-                    active.cost > 0 ? `~${formatMoney(active.cost)}` : null,
-                    PICKER_MODELS.find((m) => m.id === (currentModel ?? "auto"))?.label ?? null,
+                    active.cost > 0 ? `~${formatMoney(active.cost)} spent` : null,
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(" · ") || "New conversation"}
                 </p>
               </div>
-              <div className="flex-1" />
+
+              {/* The composer carries its own model chip below sm, so hiding
+                  this one there costs nothing and stops the header wrapping. */}
               <button
                 type="button"
                 onClick={() => setPickerOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-[11px] font-medium text-ink transition-colors hover:bg-surface-2"
+                title="Change the model for this chat"
+                className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2.5 text-[11.5px] font-medium text-ink transition-colors hover:bg-surface-2 sm:inline-flex"
               >
                 {PICKER_MODELS.find((m) => m.id === (currentModel ?? "auto"))?.label}
               </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                aria-label="Delete chat"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-rose-400"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+
+              <DropdownMenu
+                align="end"
+                trigger={() => (
+                  <button
+                    type="button"
+                    aria-label="Chat actions"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-2 hover:text-ink"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                )}
+                items={[
+                  {
+                    id: "archive",
+                    label: "Archive chat",
+                    description: "Removes it from your list",
+                    icon: <Archive className="h-3.5 w-3.5" />,
+                    onSelect: () => void archiveSession(active),
+                  },
+                  {
+                    id: "delete",
+                    label: "Delete chat",
+                    description: "Permanently removes it and its messages",
+                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                    destructive: true,
+                    onSelect: () => setConfirmDelete(true),
+                  },
+                ]}
+              />
             </div>
 
             {/* Messages */}
@@ -682,20 +795,42 @@ export function ChatClient() {
             >
               <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6 md:px-6">
                 {messages.length === 0 ? (
-                  /* A brand-new thread. The composer is already on screen
-                     directly below this, so the copy is one line and then gets
-                     out of the way — the thing to do is type, not read. */
-                  <div className="flex flex-col items-center pt-10 text-center">
-                    <h2 className="text-[15px] font-semibold text-ink">New chat</h2>
-                    <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-muted">
-                      Pick a model, type your question below, and LayerFlow keeps
-                      the thread together across providers.
+                  /* A brand-new thread. The composer sits directly below, so
+                     the copy states the situation once and the openers do the
+                     actual work of getting someone started. */
+                  <div className="flex flex-col items-center pt-6 text-center">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-surface-2 text-brand">
+                      <Sparkles className="h-5 w-5" />
+                    </span>
+                    <h2 className="mt-4 text-[15px] font-semibold text-ink">
+                      Start a new conversation
+                    </h2>
+                    <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted">
+                      Any model, one thread. LayerFlow keeps the context together
+                      even when it switches providers mid-answer.
                     </p>
+                    <div className="mt-6 grid w-full max-w-lg gap-2 sm:grid-cols-2">
+                      {CHAT_STARTERS.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setDraft(s)}
+                          className="rounded-xl border border-border bg-surface/60 px-3.5 py-2.5 text-left text-[12.5px] leading-snug text-muted transition-colors hover:border-border-strong hover:bg-surface-2 hover:text-ink"
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
-                  messages.map((m) => (
+                  messages.map((m, i) => (
                     <MessageBubble
                       key={m.id}
+                      showMeta={
+                        i === 0 ||
+                        messages[i - 1].role !== m.role ||
+                        (m.role === "assistant" && messages[i - 1].provider !== m.provider)
+                      }
                       message={m.id === stream?.placeholderId ? { ...m, content: stream.content } : m}
                     />
                   ))

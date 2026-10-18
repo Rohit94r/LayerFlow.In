@@ -6,6 +6,20 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PICKER_MODELS } from "./chat-models";
 
+/**
+ * The message box.
+ *
+ * Two things were wrong with the previous one, both visible on a phone:
+ * a control row of six labelled items (`Auto (best available)`, `Auto-switch`
+ * plus a switch, `Save`, `Improve`, send) that overflowed 390px and pushed the
+ * send button off the edge, and full text labels on actions that are used a
+ * handful of times per account. The row is now: model on the left, then send —
+ * with the rest as icons that reveal their label once there is room for it.
+ *
+ * The textarea keeps `aria-label="Message"`; the placeholder disappears as soon
+ * as anything is typed, and an input with no accessible name is an input a
+ * screen reader cannot describe.
+ */
 export function Composer({
   value,
   onChange,
@@ -44,14 +58,18 @@ export function Composer({
   };
 
   return (
-    <div className="rounded-2xl border border-border bg-surface p-2.5 transition-colors focus-within:border-border-strong">
+    <div
+      className={cn(
+        "rounded-2xl border border-border bg-surface transition-colors",
+        "focus-within:border-border-strong",
+        disabled && "opacity-90",
+      )}
+    >
       <textarea
         ref={areaRef}
         rows={1}
         value={value}
         disabled={disabled}
-        // The placeholder disappears the moment you type, which leaves the main
-        // input of the app with no accessible name at all for a screen reader.
         aria-label="Message"
         onChange={(e) => {
           onChange(e.target.value);
@@ -72,61 +90,78 @@ export function Composer({
           }
         }}
         placeholder="Ask anything…"
-        className="max-h-[200px] w-full resize-none bg-transparent px-2 py-2 text-sm leading-relaxed text-ink placeholder:text-faint focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        className="max-h-[200px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14.5px] leading-relaxed text-ink placeholder:text-faint focus:outline-none disabled:cursor-not-allowed"
       />
 
-      <div className="mt-1 flex items-center gap-1.5">
+      <div className="flex items-center gap-1 px-2 pb-2 pt-1">
         <button
           type="button"
           onClick={onOpenModel}
-          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+          title="Choose the model for this chat"
+          className="flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
         >
-          {current?.label ?? "Auto"}
-          <ChevronDown className="h-3 w-3 text-faint" />
+          <span className="truncate">{current?.label ?? "Auto"}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 text-faint" />
         </button>
 
+        {/* Auto-switch is a standing preference, not a per-message choice, so it
+            reads as a status light rather than a fourth button competing with
+            send. The switch stays: the setting is on the critical path when a
+            key runs out mid-session. */}
         <span
-          className="inline-flex h-7 cursor-default items-center gap-1.5 rounded-lg px-2 text-[10.5px] font-medium text-faint"
-          title="When a key runs out, switch to the next working model automatically"
+          className="hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-faint sm:flex"
+          title="When a key runs out, continue on the next working model"
         >
-          <Zap className="h-3 w-3" />
-          Auto-switch
-          <Switch checked={autoSwitch} onCheckedChange={onToggleAutoSwitch} className="scale-75" />
+          <Zap className={cn("h-3 w-3", autoSwitch && "text-brand")} />
+          <span className="hidden md:inline">Auto-switch</span>
+          <Switch
+            checked={autoSwitch}
+            onCheckedChange={onToggleAutoSwitch}
+            label="Auto-switch models"
+            className="scale-[0.7]"
+          />
         </span>
 
-        <span className="flex-1" />
+        <span className="min-w-2 flex-1" />
 
         <button
           type="button"
           onClick={onSaveMemory}
           disabled={disabled || saveBusy}
           aria-label="Save to memory"
-          title="Save this reply as a permanent memory"
+          title="Save the last reply as a permanent memory"
           className={cn(
-            "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium transition-colors",
             disabled
-              ? "cursor-not-allowed text-faint"
+              ? "cursor-not-allowed text-faint/60"
               : "text-muted hover:bg-surface-2 hover:text-brand-2",
           )}
         >
-          {saveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-          Save
+          {saveBusy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Save className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden md:inline">Save</span>
         </button>
 
         <button
           type="button"
           onClick={onImprove}
           disabled={!canImprove}
+          aria-label="Improve prompt"
           title="Improve this prompt with AI (⌘I)"
           className={cn(
-            "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors",
-            canImprove
-              ? "text-brand hover:bg-brand/10"
-              : "cursor-not-allowed text-faint",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium transition-colors",
+            canImprove ? "text-brand hover:bg-brand/10" : "cursor-not-allowed text-faint/60",
           )}
         >
-          {improveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-          Improve
+          {improveBusy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden md:inline">Improve</span>
         </button>
 
         <button
@@ -135,9 +170,9 @@ export function Composer({
           disabled={!canSend}
           aria-label="Send"
           className={cn(
-            "inline-flex h-8 w-8 items-center justify-center rounded-xl transition-all",
+            "ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-all",
             canSend
-              ? "bg-ink text-bg hover:opacity-85"
+              ? "bg-brand text-white hover:brightness-110 active:scale-95"
               : "bg-surface-2 text-faint",
           )}
         >

@@ -132,11 +132,13 @@ export function SessionList({
         ) : (
           groups.map((group) => (
             <section key={group.label} className="mb-3">
-              <h3 className="sticky top-0 z-10 bg-surface/95 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-faint backdrop-blur">
-                {group.label}
-                <span className="ml-1.5 font-normal normal-case tracking-normal">
-                  {group.sessions.length}
-                </span>
+              {/* A label and a hairline rule, not a filled bar. The band was
+                  `bg-surface/95` across the full width, which read as a table
+                  row with no cells; it is a date, so it should look like one. */}
+              <h3 className="sticky top-0 z-10 flex items-center gap-2 bg-surface/90 px-2.5 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-wider text-faint backdrop-blur">
+                <span>{group.label}</span>
+                <span className="h-px flex-1 bg-border" />
+                <span className="font-normal tabular-nums">{group.sessions.length}</span>
               </h3>
               <ul className="space-y-0.5">
                 {group.sessions.map((session) => {
@@ -161,12 +163,18 @@ export function SessionList({
                         onDoubleClick={() => onArchive(session)}
                         aria-current={active ? "true" : undefined}
                         className={cn(
-                          "flex w-full items-start gap-2.5 rounded-lg py-2 pl-2.5 pr-8 text-left transition-colors",
+                          "relative flex w-full items-start gap-2.5 rounded-lg py-2 pl-3 pr-8 text-left transition-colors",
                           active
                             ? "bg-surface-2 text-ink"
                             : "text-muted hover:bg-surface-2/60 hover:text-ink",
                         )}
                       >
+                        {active ? (
+                          <span
+                            aria-hidden
+                            className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-full bg-brand"
+                          />
+                        ) : null}
                         <AiChat
                           className={cn(
                             "mt-0.5 h-4 w-4 shrink-0",
@@ -202,36 +210,46 @@ export function SessionList({
                           icon. Rename is deliberately absent: the API exposes no
                           rename endpoint, and a control that cannot work is
                           worse than no control. */}
-                      <DropdownMenu
-                        align="end"
+                      {/* Wrapper carries the positioning. The menu's own root
+                          is `relative`, and `cn` is a plain joiner with no
+                          tailwind-merge — so passing `absolute` through
+                          `className` produced "relative … absolute …" and the
+                          browser applied `relative`. The popup then laid out in
+                          the flow, ~190px to the left, underneath the app
+                          sidebar, where it could not be clicked at all. */}
+                      <div
                         className={cn(
                           "absolute right-1.5 top-1.5",
                           "opacity-0 transition-opacity focus-within:opacity-100 group-hover/item:opacity-100",
                           "[@media(hover:none)]:opacity-100",
                         )}
-                        trigger={() => (
-                          <button
-                            type="button"
-                            aria-label={`More actions for ${title}`}
-                            className={cn(
-                              "flex h-6 w-6 items-center justify-center rounded-md text-faint",
-                              "transition-colors hover:bg-surface-2 hover:text-ink",
-                            )}
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        items={[
-                          {
-                            id: "archive",
-                            label: "Archive chat",
-                            description: "Removes it from this list",
-                            icon: <Trash2 className="h-3.5 w-3.5" />,
-                            destructive: true,
-                            onSelect: () => onArchive(session),
-                          },
-                        ]}
-                      />
+                      >
+                        <DropdownMenu
+                          align="end"
+                          trigger={() => (
+                            <button
+                              type="button"
+                              aria-label={`More actions for ${title}`}
+                              className={cn(
+                                "flex h-6 w-6 items-center justify-center rounded-md text-faint",
+                                "transition-colors hover:bg-surface-2 hover:text-ink",
+                              )}
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          items={[
+                            {
+                              id: "archive",
+                              label: "Archive chat",
+                              description: "Removes it from this list",
+                              icon: <Trash2 className="h-3.5 w-3.5" />,
+                              destructive: true,
+                              onSelect: () => onArchive(session),
+                            },
+                          ]}
+                        />
+                      </div>
                     </li>
                   );
                 })}
