@@ -9,18 +9,30 @@ import { join } from "node:path";
  * The scripts live in terminal/scripts/ (single source of truth — the same
  * files GoReleaser attaches to GitHub releases). On Vercel they are
  * force-included in the serverless bundle via outputFileTracingIncludes in
- * next.config.mjs.
+ * next.config.mjs; in Docker they are COPYed to /app/terminal/scripts.
  *
- * cwd is apps/web (workspace root), so the scripts sit two levels up; the
- * second candidate covers being run from the repo root (`next dev apps/web`).
+ * cwd is apps/web (workspace root) locally, and /app in the runtime image, so
+ * the candidates below cover both plus being run from the repo root.
  */
 export async function readInstallScript(
   name: "install.sh" | "install.ps1",
 ): Promise<string> {
-  const script = [
+  const candidates = [
     join(process.cwd(), "..", "..", "terminal", "scripts", name),
     join(process.cwd(), "terminal", "scripts", name),
-  ].find((p) => existsSync(p))!;
+  ];
+  const script = candidates.find((p) => existsSync(p));
+  if (!script) {
+    // Previously this was `find(...)!` — a non-null assertion that only lies to
+    // the type checker. At runtime it handed `undefined` to readFile, which
+    // failed as "The path argument must be of type string... Received undefined":
+    // a 500 that pointed nowhere near the real cause. Name every path we tried.
+    throw new Error(
+      `readInstallScript: ${name} not found. Tried:\n` +
+        candidates.map((p) => `  - ${p}`).join("\n") +
+        "\nIn the Docker image, terminal/scripts must be COPYed into /app.",
+    );
+  }
   return readFile(script, "utf8");
 }
 

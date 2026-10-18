@@ -85,10 +85,19 @@ RUN groupadd --system --gid 1001 nodejs \
 # the first request after a cold start fails on a permission error.
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
-# Public assets (favicon, og image, install scripts) are not part of
-# `standalone`, and forgetting them produces a site that loads but 404s on
-# every icon and social card.
+# Public assets (favicon, og image) are not part of `standalone`, and forgetting
+# them produces a site that loads but 404s on every icon and social card.
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
+
+# The CLI installer scripts, for /install, /install.sh and /install.ps1.
+#
+# These are NOT public assets and NOT in standalone either — they live in
+# terminal/scripts/ and are read at request time by lib/server/install-scripts.ts.
+# `outputFileTracingIncludes` covers Vercel, but the Docker runtime image gets
+# only the three COPY lines above, so the read found nothing and every install
+# route 500'd. Copy them to /app/terminal/scripts, which is the path that loader
+# resolves from WORKDIR /app.
+COPY --from=builder --chown=nextjs:nodejs /app/terminal/scripts ./terminal/scripts
 
 USER nextjs
 
