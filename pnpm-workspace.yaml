@@ -35,3 +35,10 @@ onlyBuiltDependencies:
   - unrs-resolver
   - msgpackr-extract
   - "@playwright/browser-chromium"
+# Security floors for transitive dependencies (pnpm audit, 2026-12-04). Each
+# stays inside the major its parent asks for; drop an entry once the parent
+# ships with the patched version.
+overrides:
+  cross-spawn@7: ^7.1.2
+  body-parser@2: ^2.4.0
+  fast-uri@3: ^3.1.9
