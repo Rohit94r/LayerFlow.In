@@ -1,0 +1,7 @@
+{
+  "title": "Find the effective settings of one job in a 4,000-line file",
+  "category": "long context",
+  "turns": [
+    "Fill in BILLING_SYNC_ATTEMPTS and BILLING_SYNC_BACKOFF_MS in .env.example with the retry attempts and the backoff in milliseconds that the `billing-sync` job really runs with, as resolved by `resolveJob` in src/jobs.js. Use plain integers. Do not change other lines."
+  ]
+}

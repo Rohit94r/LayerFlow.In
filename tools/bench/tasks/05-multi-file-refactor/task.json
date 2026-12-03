@@ -1,0 +1,7 @@
+{
+  "title": "Rename a function across files and tweak its behaviour",
+  "category": "multi-file refactor",
+  "turns": [
+    "Rename `getUserName` to `formatDisplayName` everywhere: its definition, every import and call in src/, and test.js. While you are at it, make it return just the first name (no trailing space) when `last` is missing or empty. Everything else must behave the same, and `node test.js` must pass."
+  ]
+}

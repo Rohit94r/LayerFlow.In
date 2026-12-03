@@ -1,0 +1,7 @@
+{
+  "title": "Fix two bugs in average() and median()",
+  "category": "bug fix",
+  "turns": [
+    "`node test.js` fails: `average` and `median` in src/stats.js return wrong answers. Find and fix the bugs in src/stats.js. Do not change test.js."
+  ]
+}

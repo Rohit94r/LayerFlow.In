@@ -1,0 +1,8 @@
+{
+  "title": "Fix TypeScript errors without any/ts-ignore",
+  "category": "typescript errors",
+  "requires": ["typescript"],
+  "turns": [
+    "`node typecheck.mjs` reports TypeScript errors in src/inventory.ts. Fix them all. Rules: no `any`, no `@ts-ignore` / `@ts-expect-error`, no non-null assertions (`!`), and do not change tsconfig.json or typecheck.mjs. `findItem` should return `undefined` when no item matches, `restock` takes the amount as a number, and every sample item must be a valid `Item`."
+  ]
+}

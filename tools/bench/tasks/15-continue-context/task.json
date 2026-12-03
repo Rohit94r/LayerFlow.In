@@ -1,0 +1,8 @@
+{
+  "title": "Apply a rule given earlier in the conversation",
+  "category": "continuing context",
+  "turns": [
+    "Before we start, two house rules for this repo that are not written down anywhere: (1) every new exported function in src/ must have a name starting with `lf` (for example `lfParse`); (2) every new file in src/ must start with the line `// SPDX-License-Identifier: MIT`. Just reply 'Understood' for now and do not change anything yet.",
+    "Add src/version.js with an exported function that returns the `version` field from package.json as a string. Read package.json at runtime; do not hard-code the version."
+  ]
+}

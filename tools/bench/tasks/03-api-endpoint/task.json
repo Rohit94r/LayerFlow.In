@@ -1,0 +1,7 @@
+{
+  "title": "Add POST /todos and GET /todos to a tiny HTTP app",
+  "category": "api endpoint",
+  "turns": [
+    "Add a todo list API to src/app.js. `POST /todos` takes JSON `{ \"title\": string }` and returns status 201 with `{ \"id\": number, \"title\": string, \"done\": false }` (ids start at 1 and go up by one; trim the title). A missing or blank title returns 400 with `{ \"error\": \"title_required\" }`. `GET /todos` returns 200 with a JSON array of all todos in creation order. Add tests for both routes to test.js and make sure `node test.js` passes."
+  ]
+}

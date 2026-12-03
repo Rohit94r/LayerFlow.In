@@ -1,0 +1,1 @@
+{ "name": "bench-cli", "private": true, "type": "module", "bin": { "stats": "bin/stats.js" }, "scripts": { "test": "node test.js" } }

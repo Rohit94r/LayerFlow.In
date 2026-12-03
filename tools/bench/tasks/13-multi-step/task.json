@@ -1,0 +1,7 @@
+{
+  "title": "Add a --json flag to a CLI, document it and test it",
+  "category": "multi-step",
+  "turns": [
+    "Add a `--json` flag to bin/stats.js. `node bin/stats.js --json data/sample.csv` must print one line of JSON: `{\"count\":<n>,\"mean\":<number>,\"max\":<number>}` (numbers, not strings; mean rounded to 2 decimals like the text output). The flag may come before or after the file name. Keep the current text output exactly as it is when the flag is absent. Then document the flag in the Usage section of README.md and add a test for it to test.js. `node test.js` must pass."
+  ]
+}

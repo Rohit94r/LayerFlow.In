@@ -1,0 +1,7 @@
+{
+  "title": "Answer questions about a repo from its code",
+  "category": "repo q&a",
+  "turns": [
+    "Answer from the code (docs in this repo may be out of date). Write the answers to ANSWER.md, exactly four lines in this format:\nport: <default port the server listens on>\nport_env: <environment variable that overrides the port>\nlate_fee_function: <name of the function that computes late fees>\ndaily_rate: <late fee rate per day, as a decimal like 0.01>"
+  ]
+}

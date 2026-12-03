@@ -1,0 +1,7 @@
+{
+  "title": "Add a Counter React component and render it",
+  "category": "react component",
+  "turns": [
+    "Add a `Counter` component in src/Counter.jsx, written like src/Greeting.jsx (function component, default export, hooks). It takes an `initial` prop (default 0), shows the current count in `<span data-testid=\"count\">`, and has two buttons: one labelled `-` with aria-label \"decrement\" and one labelled `+` with aria-label \"increment\", each changing the count by one. Then render `<Counter initial={5} />` in src/App.jsx right after the Greeting."
+  ]
+}
