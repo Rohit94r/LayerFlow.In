@@ -53,7 +53,16 @@ function microToUsd(micro: number): number {
   return micro / 1_000_000;
 }
 
-export const PRICE_ROWS: PriceRow[] = REGISTRY_MODELS.map((m) => ({
+/**
+ * Providers kept out of the public price pages. OpenCode Zen is a promotional
+ * endpoint LayerFlow has no rights to resell (docs/PRODUCT-V1.md §2), so it
+ * must not appear as something LayerFlow offers.
+ */
+const HIDDEN_PUBLIC_PROVIDERS: ReadonlySet<Provider> = new Set<Provider>(["opencode"]);
+
+export const PRICE_ROWS: PriceRow[] = REGISTRY_MODELS.filter(
+  (m) => !HIDDEN_PUBLIC_PROVIDERS.has(m.provider),
+).map((m) => ({
   id: m.id,
   provider: m.provider,
   providerLabel: PROVIDER_LABEL[m.provider],

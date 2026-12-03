@@ -12,21 +12,18 @@ const SITE_URL = "https://layerflow.dev";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "LayerFlow — Stop Surprise AI Bills. Cap Spend Per Project.",
+    default: "LayerFlow — Think. Build. Automate.",
     template: "%s | LayerFlow",
   },
   description:
-    "The AI spend firewall. One OpenAI-compatible gateway in front of every model — bring your own keys, set hard budget caps, get alerts at 50/80/100%, and trust your usage history.",
+    "A persistent AI development workspace. Plan in chat, build from your terminal, and hand recurring work to agents, all on one shared project context.",
   keywords: [
-    "AI spend",
-    "LLM cost control",
-    "AI budget caps",
-    "BYOK",
-    "OpenAI-compatible gateway",
-    "AI usage history",
-    "LLM cost monitoring",
-    "per-project AI spend",
-    "AI spend firewall",
+    "AI coding agent",
+    "AI development workspace",
+    "AI terminal",
+    "coding CLI",
+    "project memory",
+    "developer agents",
     "LayerFlow",
   ],
   authors: [{ name: "Rohit Jadhav" }],
@@ -37,16 +34,16 @@ export const metadata: Metadata = {
     type: "website",
     url: SITE_URL,
     siteName: "LayerFlow",
-    title: "LayerFlow — Stop Surprise AI Bills. Cap Spend Per Project.",
+    title: "LayerFlow — Think. Build. Automate.",
     description:
-      "The AI spend firewall. Your keys, hard budget caps, alerts at 50/80/100%, and usage history you can trust — one OpenAI-compatible gateway in front of every model.",
+    "A persistent AI development workspace. Plan in chat, build from your terminal, and hand recurring work to agents, all on one shared project context.",
     images: [{ url: "/og.png", width: 1200, height: 630, alt: "LayerFlow" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "LayerFlow — Stop Surprise AI Bills. Cap Spend Per Project.",
+    title: "LayerFlow — Think. Build. Automate.",
     description:
-      "The AI spend firewall. Your keys, hard budget caps, alerts at 50/80/100%, and usage history you can trust.",
+    "A persistent AI development workspace. Plan in chat, build from your terminal, and hand recurring work to agents, all on one shared project context.",
     images: ["/og.png"],
   },
   robots: {
@@ -79,7 +76,7 @@ export default function RootLayout({
     applicationCategory: "DeveloperApplication",
     operatingSystem: "Web",
     description:
-      "Cap AI spend per project in minutes. One OpenAI-compatible gateway — your own keys, hard budget caps, alerts at 50/80/100%, and usage history you can trust.",
+      "A persistent AI development workspace. Plan in chat, build from your terminal, and hand recurring work to agents, all on one shared project context.",
     offers: {
       "@type": "Offer",
       price: "0",
