@@ -7,7 +7,11 @@ import {
   type UpdateBudgetScopesResponse,
 } from "@layerflow/contracts";
 import { requireAuth } from "../../middleware/auth";
-import { buildCurrentBudgetResponse, updateCurrentBudget } from "../../services/budgets/current";
+import {
+  assertBudgetWithinPlanCap,
+  buildCurrentBudgetResponse,
+  updateCurrentBudget,
+} from "../../services/budgets/current";
 import { trackEvent } from "../../services/analytics/posthog";
 import { listBudgetScopes, replaceBudgetScopes } from "../../services/budgets/scopes";
 import type { AppEnv } from "../../types";
@@ -24,6 +28,7 @@ budgetsRouter.get("/current", async (c) => {
 // PUT /api/budgets/current
 budgetsRouter.put("/current", async (c) => {
   const body = updateBudgetRequestSchema.parse(await c.req.json());
+  await assertBudgetWithinPlanCap(c.get("workspaceId"), body.monthlyLimitMicro);
   const response = await updateCurrentBudget(c.get("workspaceId"), body);
   trackEvent({
     distinctId: c.get("userId") || c.get("workspaceId"),
