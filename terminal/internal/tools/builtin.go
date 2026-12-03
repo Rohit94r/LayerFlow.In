@@ -715,8 +715,3 @@ func exitCode(err error) int {
 	}
 	return -1
 }
-
-// ShellCommand builds the command that runs a shell string on this machine.
-func ShellCommand(ctx context.Context, command string) *exec.Cmd {
-	return exec.CommandContext(ctx, "sh", "-c", command)
-}
