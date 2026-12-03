@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   createJobRequestSchema,
   listJobsQuerySchema,
@@ -19,6 +19,7 @@ import {
   type JobOrigin,
   type JobState,
 } from "../../db/schema/jobs";
+import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/app-error";
 import { trackEvent } from "../analytics/posthog";
 import { readAll } from "./blackboard";
@@ -548,6 +549,83 @@ export async function releaseJobBudget(jobId: string, estimateMicro: number): Pr
     .update(jobs)
     .set({ reservedMicro: sql`greatest(0, ${jobs.reservedMicro} - ${amount})` })
     .where(eq(jobs.id, jobId));
+}
+
+// ── agent runs ────────────────────────────────────────────────────────
+
+/** The job links an agent run carries. */
+export interface AgentRunJobLink {
+  workspaceId: string;
+  jobId: string | null;
+  jobAgentId: string | null;
+}
+
+/** Participant states that still have work ahead of them. */
+const LIVE_PARTICIPANT_STATES: JobAgentStatus[] = ["pending", "running", "blocked"];
+
+/**
+ * An agent run started: its participant is running, and so is a job the run
+ * opened for itself (origin "agent"). Best-effort: job bookkeeping must never
+ * fail the run.
+ */
+export async function startAgentRunJob(run: AgentRunJobLink): Promise<void> {
+  if (!run.jobId) return;
+  try {
+    if (run.jobAgentId) {
+      await setJobAgentStatus(run.workspaceId, run.jobId, run.jobAgentId, "running", "agent run started");
+    }
+    const job = await getJob(run.workspaceId, run.jobId);
+    if (job.origin === "agent" && (job.state === "open" || job.state === "blocked")) {
+      await transitionJob(run.workspaceId, run.jobId, "running", "agent run started");
+    }
+  } catch (err) {
+    logger.warn({ err, jobId: run.jobId }, "job start bookkeeping failed for agent run");
+  }
+}
+
+/**
+ * An agent run ended: settle its participant, then the job, when the run
+ * opened that job and nothing else in it is still live. A run that joined a
+ * chat's job settles only its own participant: the conversation goes on.
+ *
+ * `blocked` is a run waiting on a human (clarification); its job waits too.
+ */
+export async function settleAgentRunJob(
+  run: AgentRunJobLink,
+  outcome: "completed" | "failed" | "blocked",
+  reason?: string,
+): Promise<void> {
+  if (!run.jobId) return;
+  try {
+    if (run.jobAgentId) {
+      await setJobAgentStatus(run.workspaceId, run.jobId, run.jobAgentId, outcome, reason);
+    }
+    const job = await getJob(run.workspaceId, run.jobId);
+    if (job.origin !== "agent") return;
+
+    if (outcome === "blocked") {
+      if (job.state === "running") await transitionJob(run.workspaceId, run.jobId, "blocked", reason);
+      return;
+    }
+
+    const [live] = await db
+      .select({ id: jobAgents.id })
+      .from(jobAgents)
+      .where(and(eq(jobAgents.jobId, run.jobId), inArray(jobAgents.status, LIVE_PARTICIPANT_STATES)))
+      .limit(1);
+    if (live) return;
+
+    // A run that never started (queue down, agents paused) leaves its job
+    // open, and open → completed/failed is not a legal move.
+    if (job.state === "open" || job.state === "blocked") {
+      await transitionJob(run.workspaceId, run.jobId, "running", "agent run finished");
+    }
+    if (job.state !== "completed" && job.state !== "failed" && job.state !== "cancelled") {
+      await transitionJob(run.workspaceId, run.jobId, outcome, reason);
+    }
+  } catch (err) {
+    logger.warn({ err, jobId: run.jobId }, "job settle bookkeeping failed for agent run");
+  }
 }
 
 export { jobBlackboard, jobHandoffs };

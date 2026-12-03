@@ -1,5 +1,5 @@
 import type { Job } from "bullmq";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { LayerFlowEvent, RunMessage } from "@layerflow/contracts";
 import { getModel } from "@layerflow/model-registry";
 import { logger } from "../../config/logger";
@@ -45,6 +45,12 @@ import {
 } from "../../services/agents/state-machine";
 import { broadcastEvent } from "../../routes/ws/ws";
 import { checkToolPermission } from "../../services/agents/permissions";
+import { RUN_CANCELLED_MESSAGE } from "../../services/agents/agents";
+import { getProjectContextText } from "../../services/agents/project-context-hook";
+import { isServerAgentTool } from "../../services/agents/spec";
+import { settleAgentRunJob, startAgentRunJob } from "../../services/jobs/jobs";
+import { AGENTS_PAUSED_MESSAGE, isAgentsPaused } from "../platform-flags";
+import { enqueue } from "../queues";
 
 export interface AgentJobPayload {
   agentRunId: string;
@@ -110,6 +116,9 @@ async function notifyRunFinished(input: {
  * Best-effort run summary email to the requesting user / workspace owner.
  * Missing Gmail config or an unknown recipient just logs a warning — the
  * email must never fail the underlying run job.
+ *
+ * At most one email per run: `email_sent_at` is claimed before sending, so a
+ * redelivered job or a second finish path cannot mail the same result twice.
  */
 async function emailRunSummary(input: {
   runId: string;
@@ -135,6 +144,16 @@ async function emailRunSummary(input: {
     });
     if (!user?.email) return;
 
+    const [claimed] = await db
+      .update(agentRuns)
+      .set({ emailSentAt: new Date() })
+      .where(and(eq(agentRuns.id, input.runId), isNull(agentRuns.emailSentAt)))
+      .returning({ id: agentRuns.id });
+    if (!claimed) {
+      logger.info({ agentRunId: input.runId }, "run summary email already sent");
+      return;
+    }
+
     const webUrl = process.env.WEB_URL ?? getEnv().WEB_URL;
     const detailsUrl = `${webUrl.replace(/\/$/, "")}/agents/${input.agentId}`;
 
@@ -157,7 +176,9 @@ async function emailRunSummary(input: {
 
     // A PDF attachment is worth having and not worth failing the email over —
     // a missing chromium in a container must not swallow the result itself.
+    // The run is already final here, so a PDF failure never retries the run.
     let attachment: { filename: string; content: Buffer } | null = null;
+    let pdfNote = "";
     if (input.status === "succeeded" && output) {
       try {
         const { renderResultPdf } = await import("../../services/agents/render");
@@ -171,6 +192,7 @@ async function emailRunSummary(input: {
         const slug = input.agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agent";
         attachment = { filename: `${slug}-result.pdf`, content: buffer };
       } catch (err) {
+        pdfNote = "\n\n(No PDF attached: the PDF renderer is unavailable right now. The full result is below.)";
         logger.warn(
           { agentRunId: input.runId, err: err instanceof Error ? err.message : err },
           "agent result PDF skipped — sending the result inline instead",
@@ -183,7 +205,7 @@ async function emailRunSummary(input: {
       userName: user.name || input.agentName,
       agentName: input.agentName,
       status: input.status,
-      summary: input.summary.slice(0, 4000) || "No summary captured for this run.",
+      summary: (input.summary.slice(0, 4000) || "No summary captured for this run.") + pdfNote,
       output,
       attachment,
       model: input.model,
@@ -414,6 +436,7 @@ async function processJobApplyingAgent(input: {
   agent: AgentRow;
   workspaceId: string;
   userId?: string;
+  systemPrompt: string;
 }): Promise<void> {
   const { run, agent, workspaceId, userId } = input;
   const started = Date.now();
@@ -452,11 +475,14 @@ async function processJobApplyingAgent(input: {
       model,
       source: "agent",
       messages: [
-        { role: "system", content: `${agent.systemPrompt}\n\n${JOB_AGENT_OUTPUT_SCHEMA}` },
+        { role: "system", content: `${input.systemPrompt}\n\n${JOB_AGENT_OUTPUT_SCHEMA}` },
         { role: "user", content: run.input },
       ],
       routingReason: "agent",
       allowRouting: false,
+      // An agent run acts on the world as it is now; a cached answer to the
+      // same prompt is yesterday's search results.
+      skipCache: true,
       // Phase 2: charge this call to the run's job and, when present, its
       // participant — so "which agent is expensive?" has a real answer.
       jobId: run.jobId ?? null,
@@ -481,6 +507,8 @@ async function processJobApplyingAgent(input: {
     });
     throw err;
   }
+
+  await checkpoint(run.id);
 
   const parsed = extractJsonObject(output);
   let discovered = parsed ? parseJobCandidates(parsed.jobs) : [];
@@ -565,25 +593,8 @@ async function processJobApplyingAgent(input: {
       .where(eq(agentRuns.id, run.id));
 
     // Phase 2: close out this participant and, if it was the only one, the
-    // job too. Best-effort — a job-lifecycle failure must not fail a run that
-    // already produced a good result.
-    try {
-      const { setJobAgentStatus, recordTransition } = await import("../../services/jobs/jobs");
-      if (run.jobId) {
-        if (run.jobAgentId) {
-          await setJobAgentStatus(workspaceId, run.jobId, run.jobAgentId, "completed");
-        }
-        await recordTransition(run.jobId, {
-          subjectId: run.jobAgentId ?? null,
-          toState: "completed",
-          costMicro: executed.costMicro ?? 0,
-          reason: `agent_run:${run.id}`,
-          detail: { agentId: agent.id },
-        });
-      }
-    } catch (err) {
-      logger.warn({ err, runId: run.id }, "job close-out failed after agent success");
-    }
+    // job too (best-effort inside).
+    await settleAgentRunJob(run, "completed", `agent_run:${run.id}`);
 
     await notifyRunFinished({
       runId: run.id,
@@ -744,6 +755,7 @@ async function processJobApplyingAgent(input: {
       completedAt: new Date(),
     })
     .where(eq(agentRuns.id, run.id));
+  await settleAgentRunJob(run, "completed", `agent_run:${run.id}`);
 
   await notifyRunFinished({
     runId: run.id,
@@ -797,31 +809,102 @@ async function pendingApprovalCount(workspaceId: string, agentId: string): Promi
   return rows[0]?.count ?? 0;
 }
 
+/** Template agents run one structured discovery call instead of the tool loop. */
+const TEMPLATE_AGENTS = new Set(["job_applying", "freelancer_pipeline", "job_finder", "product_finder"]);
+
+/** How long a run waits before trying again when its workspace is at its concurrency cap. */
+export const BUSY_REQUEUE_DELAY_MS = 30_000;
+
+/** Thrown at a checkpoint when the run must stop: cancelled, or no longer `running` (reaped). */
+class RunStopped extends Error {
+  constructor(readonly reason: "cancelled" | "not_running") {
+    super(reason === "cancelled" ? RUN_CANCELLED_MESSAGE : "The run is no longer running.");
+  }
+}
+
 /**
- * Execute one agent run: load run + agent → model pick → state machine →
- * tool-augmented LLM loop → persist output/cost/latency. Fails the run row
- * (with a clear message) when the provider call errors.
+ * Between steps: prove the run is alive (the heartbeat the reaper reads) and
+ * stop if it was cancelled or reaped meanwhile. A step already in flight
+ * finishes; nothing after it starts.
  */
+async function checkpoint(runId: string): Promise<void> {
+  const [row] = await db
+    .update(agentRuns)
+    .set({ heartbeatAt: new Date() })
+    .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "running")))
+    .returning({ cancelRequestedAt: agentRuns.cancelRequestedAt });
+  if (!row) throw new RunStopped("not_running");
+  if (row.cancelRequestedAt) throw new RunStopped("cancelled");
+}
+
+/**
+ * Trim the conversation to stop token overflow, keeping the system prompt and
+ * the goal (the first user message). Dropping the goal left a long run
+ * working from tool output alone, with no idea what it was for.
+ */
+export function trimHistory(history: RunMessage[], max = 20, keep = 15): void {
+  if (history.length > max) history.splice(2, history.length - keep);
+}
+
+export type ClaimResult = { kind: "claimed"; run: AgentRunRow } | { kind: "busy" } | { kind: "gone" };
+
+/**
+ * Claim a queued run: `queued → running` in one conditional UPDATE, so two
+ * deliveries of the same job run it once. Claims in one workspace take an
+ * advisory lock first, so the count of running runs is exact and the cap
+ * holds under concurrent claims.
+ */
+export async function claimAgentRun(
+  runId: string,
+  workspaceId: string,
+  cap = getEnv().AGENT_WORKSPACE_CONCURRENCY,
+): Promise<ClaimResult> {
+  return db.transaction(async (tx): Promise<ClaimResult> => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`agent-claim:${workspaceId}`}))`);
+    const [{ running }] = await tx
+      .select({ running: sql<number>`count(*)::int` })
+      .from(agentRuns)
+      .where(and(eq(agentRuns.workspaceId, workspaceId), eq(agentRuns.status, "running")));
+    if (running >= cap) {
+      const row = await tx.query.agentRuns.findFirst({
+        where: and(eq(agentRuns.id, runId), eq(agentRuns.workspaceId, workspaceId)),
+        columns: { status: true },
+      });
+      return row?.status === "queued" ? { kind: "busy" } : { kind: "gone" };
+    }
+    const now = new Date();
+    const [run] = await tx
+      .update(agentRuns)
+      .set({ status: "running", startedAt: now, heartbeatAt: now })
+      .where(and(eq(agentRuns.id, runId), eq(agentRuns.workspaceId, workspaceId), eq(agentRuns.status, "queued")))
+      .returning();
+    return run ? { kind: "claimed", run } : { kind: "gone" };
+  });
+}
+
+/** `agent` processor. Agent runs execute here, in the worker, and nowhere else (D8). */
 export async function processAgent(job: Job<AgentJobPayload>): Promise<void> {
   return runAgent(job.data);
 }
 
 /**
- * Run one agent from its payload, with no BullMQ `Job` wrapper.
- *
- * The queue is the normal path (see `enqueue("agent", ...)`). This entry
- * point exists for callers that already hold a run row and want execution
- * without fabricating a Job object — e.g. the in-process fallback when no
- * worker is running in local dev.
+ * Execute one agent run: claim → (template discovery | tool loop) → persist
+ * output/cost/latency. Fails the run row (with a clear message) when a step
+ * errors; a cancelled run stops at its next checkpoint.
  */
 export async function runAgent(payload: AgentJobPayload): Promise<void> {
   const { agentRunId, agentId, workspaceId, userId } = payload;
 
-  const run = await db.query.agentRuns.findFirst({
-    where: and(eq(agentRuns.id, agentRunId), eq(agentRuns.workspaceId, workspaceId)),
-  });
-  if (!run) {
-    logger.warn({ agentRunId }, "agent run missing");
+  if (await isAgentsPaused()) {
+    // Fail the run, don't retry it: retrying against a paused platform is a
+    // storm, and the person should see why nothing happened.
+    const [paused] = await db
+      .update(agentRuns)
+      .set({ status: "failed", errorMessage: AGENTS_PAUSED_MESSAGE, completedAt: new Date() })
+      .where(and(eq(agentRuns.id, agentRunId), eq(agentRuns.workspaceId, workspaceId), eq(agentRuns.status, "queued")))
+      .returning();
+    if (paused) await settleAgentRunJob(paused, "failed", "agents paused");
+    logger.info({ agentRunId }, "agent run skipped: agents are paused by the operator");
     return;
   }
 
@@ -833,20 +916,129 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
     return;
   }
 
-  await db
-    .update(agentRuns)
-    .set({ status: "running", startedAt: new Date() })
-    .where(eq(agentRuns.id, agentRunId));
-
-  if (
-    agent.templateKey === "job_applying" ||
-    agent.templateKey === "freelancer_pipeline" ||
-    agent.templateKey === "job_finder" ||
-    agent.templateKey === "product_finder"
-  ) {
-    await processJobApplyingAgent({ run, agent, workspaceId, userId });
+  const claim = await claimAgentRun(agentRunId, workspaceId);
+  if (claim.kind === "gone") {
+    logger.info({ agentRunId }, "agent run not claimable: missing, already claimed, or cancelled");
     return;
   }
+  if (claim.kind === "busy") {
+    // The workspace is at its concurrency cap: wait, don't fail.
+    await enqueue("agent", payload, { delay: BUSY_REQUEUE_DELAY_MS });
+    logger.info({ agentRunId, workspaceId }, "workspace at its agent concurrency cap; run re-queued");
+    return;
+  }
+
+  const run = claim.run;
+  const started = Date.now();
+  await startAgentRunJob(run);
+
+  try {
+    let systemPrompt = agent.systemPrompt;
+    if (run.projectId) {
+      const context = await getProjectContextText(workspaceId, run.projectId);
+      if (context) systemPrompt = `${systemPrompt}\n\n${context}`;
+    }
+
+    if (agent.templateKey && TEMPLATE_AGENTS.has(agent.templateKey)) {
+      await processJobApplyingAgent({ run, agent, workspaceId, userId, systemPrompt });
+    } else {
+      await runToolLoop({ run, agent, userId, systemPrompt, started });
+    }
+  } catch (err) {
+    if (err instanceof RunStopped) {
+      // Reaped: the reaper already failed and settled the run. Cancelled:
+      // fail it here. Either way no email: nobody is waiting on a result.
+      if (err.reason === "cancelled") {
+        const [cancelled] = await db
+          .update(agentRuns)
+          .set({
+            status: "failed",
+            errorMessage: RUN_CANCELLED_MESSAGE,
+            runLatencyMs: Date.now() - started,
+            completedAt: new Date(),
+          })
+          .where(and(eq(agentRuns.id, agentRunId), eq(agentRuns.status, "running")))
+          .returning();
+        if (cancelled) {
+          await recordAgentStep({
+            agentId, workspaceId, agentRunId,
+            type: "agent.cancelled",
+            title: "Run cancelled",
+            description: RUN_CANCELLED_MESSAGE,
+            status: "failed",
+            severity: "warning",
+            data: {},
+          });
+          await settleAgentRunJob(run, "failed", "cancelled by user");
+        }
+      }
+      try {
+        broadcastEvent(agentFailedEvent(agentId, agentRunId, err.message) as unknown as LayerFlowEvent, { workspaceId });
+      } catch { /* best-effort */ }
+      logger.info({ agentRunId, reason: err.reason }, "agent run stopped");
+      return;
+    }
+
+    const message = err instanceof Error ? err.message : "Agent run failed";
+
+    try {
+      broadcastEvent(agentFailedEvent(agentId, agentRunId, message) as unknown as LayerFlowEvent, { workspaceId });
+    } catch { /* best-effort */ }
+
+    await db
+      .update(agentRuns)
+      .set({ status: "failed", errorMessage: message, runLatencyMs: Date.now() - started, completedAt: new Date() })
+      .where(eq(agentRuns.id, agentRunId));
+
+    await recordAgentStep({
+      agentId, workspaceId, agentRunId,
+      type: "agent.failed",
+      title: "Agent run failed",
+      description: message.slice(0, 240),
+      status: "failed",
+      severity: "error",
+      data: { error: message },
+    });
+
+    await settleAgentRunJob(run, "failed", message.slice(0, 500));
+
+    await notifyRunFinished({
+      runId: agentRunId,
+      agentId,
+      agentName: agent.name,
+      workspaceId,
+      userId,
+      status: "agent_run_failed",
+      message,
+    });
+
+    await emailRunSummary({
+      runId: agentRunId,
+      agentId,
+      agentName: agent.name,
+      workspaceId,
+      userId,
+      status: "failed",
+      summary: message.slice(0, 4000),
+    });
+
+    logger.warn({ agentRunId, err: message }, "agent run failed");
+    throw err;
+  }
+}
+
+/** The general agent: a tool-augmented LLM loop with a state machine. */
+async function runToolLoop(input: {
+  run: AgentRunRow;
+  agent: AgentRow;
+  userId?: string;
+  systemPrompt: string;
+  started: number;
+}): Promise<void> {
+  const { run, agent, userId, systemPrompt, started } = input;
+  const agentId = agent.id;
+  const agentRunId = run.id;
+  const workspaceId = run.workspaceId;
 
   const model = await pickAgentModel(workspaceId, agent.modelId);
 
@@ -894,13 +1086,14 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
    */
   let awaitingInput = false;
   const conversationHistory: RunMessage[] = [
-    { role: "system", content: agent.systemPrompt },
+    { role: "system", content: systemPrompt },
     { role: "user", content: run.input },
   ];
 
   try {
     while (iterationCount < MAX_ITERATIONS) {
       iterationCount++;
+      await checkpoint(agentRunId);
 
       // --- PLAN / ACT phase ---
       stateMachine.transition("acting", `iteration ${iterationCount}`);
@@ -922,6 +1115,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
         messages: conversationHistory,
         routingReason: "agent",
         allowRouting: false,
+        skipCache: true,
         // Same job/participant as the opening call — a multi-step agent run is
         // one participant's work, not many.
         jobId: run.jobId ?? null,
@@ -964,6 +1158,23 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
 
       // --- ACT (tools) phase ---
       for (const toolInput of toolCalls) {
+        // D1: whatever the agent's stored permissions say, a cloud agent runs
+        // network and read-only tools only. Anything else is refused here.
+        if (!isServerAgentTool(toolInput.name)) {
+          const refusal = `Tool "${toolInput.name}" is not available to cloud agents.`;
+          conversationHistory.push({ role: "tool", content: refusal });
+          await recordAgentStep({
+            agentId, workspaceId, agentRunId,
+            type: "tool.denied",
+            title: `Tool ${toolInput.name} is not available to cloud agents`,
+            description: refusal,
+            status: "failed",
+            severity: "warning",
+            data: { tool: toolInput.name, reason: "not_available" },
+          });
+          continue;
+        }
+
         const perm = await checkToolPermission(toolCtx.agentId, toolCtx.workspaceId, toolInput.name);
         // `allow_once` / `allow_session` report allowed=true AND
         // requiresApproval=true. A caller that only tests `allowed` runs the
@@ -992,6 +1203,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
           break;
         }
 
+        await checkpoint(agentRunId);
         await recordAgentStep({
           agentId, workspaceId, agentRunId,
           type: "tool.call",
@@ -1057,10 +1269,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
         });
       }
 
-      // Trim conversation history to prevent token overflow
-      if (conversationHistory.length > 20) {
-        conversationHistory.splice(1, conversationHistory.length - 15);
-      }
+      trimHistory(conversationHistory);
     }
 
     // The run is parked on a human. Everything below this point would
@@ -1070,6 +1279,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       // Tell someone. A run that stops and says nothing is indistinguishable
       // from a run that was never started — and the whole point of blocking is
       // that a human is expected to come back and answer.
+      await settleAgentRunJob(run, "blocked", "waiting on a clarification");
       await notifyRunFinished({
         runId: agentRunId,
         agentId,
@@ -1119,7 +1329,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
         inputTokens: totalInputTokens,
         outputTokens: totalOutputTokens,
         costMicro: totalCostMicro,
-        runLatencyMs: 0,
+        runLatencyMs: Date.now() - started,
         errorMessage: null,
         completedAt: new Date(),
       })
@@ -1129,6 +1339,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       .update(agents)
       .set({ lastRunAt: new Date() })
       .where(eq(agents.id, agentId));
+    await settleAgentRunJob(run, "completed", `agent_run:${agentRunId}`);
 
     // Broadcast agent.completed event
     try {
@@ -1168,50 +1379,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
 
     logger.info({ agentRunId, agentId, model, iterations: iterationCount }, "agent run completed");
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Agent run failed";
-    stateMachine.fail(message);
-
-    // Broadcast agent.failed event
-    try {
-      broadcastEvent(agentFailedEvent(agentId, agentRunId, message) as unknown as LayerFlowEvent, { workspaceId });
-    } catch { /* best-effort */ }
-
-    await db
-      .update(agentRuns)
-      .set({ status: "failed", errorMessage: message, completedAt: new Date() })
-      .where(eq(agentRuns.id, agentRunId));
-
-    await recordAgentStep({
-      agentId, workspaceId, agentRunId,
-      type: "agent.failed",
-      title: "Agent run failed",
-      description: message.slice(0, 240),
-      status: "failed",
-      severity: "error",
-      data: { error: message },
-    });
-
-    await notifyRunFinished({
-      runId: agentRunId,
-      agentId,
-      agentName: agent.name,
-      workspaceId,
-      userId,
-      status: "agent_run_failed",
-      message,
-    });
-
-    await emailRunSummary({
-      runId: agentRunId,
-      agentId,
-      agentName: agent.name,
-      workspaceId,
-      userId,
-      status: "failed",
-      summary: message.slice(0, 4000),
-    });
-
-    logger.warn({ agentRunId, err: message }, "agent run failed");
+    stateMachine.fail(err instanceof Error ? err.message : "Agent run failed");
     throw err;
   }
 }

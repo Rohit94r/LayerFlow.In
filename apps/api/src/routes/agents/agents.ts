@@ -7,7 +7,7 @@ import {
   createAgentRequestSchema,
   createAgentRunRequestSchema,
   listAgentRunsQuerySchema,
-  paginationQuerySchema,
+  listAgentsQuerySchema,
   setAgentScheduleRequestSchema,
   updateAgentRequestSchema,
   uploadAgentResumeRequestSchema,
@@ -22,6 +22,7 @@ import {
   type AgentStep,
   type AgentWithUsage,
   type ApplicationRecord,
+  type CancelAgentRunResponse,
   type CreateAgentResponse,
   type CreateAgentRunResponse,
   type DeleteAgentResponse,
@@ -42,6 +43,7 @@ import { rateLimit } from "../../middleware/rate-limit";
 import { logger } from "../../config/logger";
 import {
   agentUsage,
+  cancelAgentRun,
   createAgent,
   decideAgentApproval,
   deleteAgent,
@@ -121,6 +123,7 @@ function toAgentDto(row: AgentRow): Agent {
     onboarding: objectOrEmpty(row.onboarding),
     metrics: safeAgentMetrics(row.metrics),
     isDemo: row.isDemo,
+    projectId: row.projectId ?? null,
     lastRunAt: iso(row.lastRunAt),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -134,6 +137,8 @@ function toAgentRunDto(row: {
   jobId?: string | null;
   jobAgentId?: string | null;
   sessionId?: string | null;
+  projectId?: string | null;
+  cancelRequestedAt?: Date | null;
   input: string;
   output: string | null;
   status: string;
@@ -157,6 +162,9 @@ function toAgentRunDto(row: {
     jobId: row.jobId ?? null,
     jobAgentId: row.jobAgentId ?? null,
     sessionId: row.sessionId ?? null,
+    projectId: row.projectId ?? null,
+    // A cancelled run is `failed` with this set; the UI shows "Cancelled".
+    cancelRequestedAt: iso(row.cancelRequestedAt),
     input: row.input,
     output: row.output,
     status: row.status as AgentRun["status"],
@@ -315,10 +323,11 @@ agentsRouter.get("/tools", async (c) => {
 // GET /api/agents — list with usage summary
 agentsRouter.get("/", async (c) => {
   const workspaceId = c.get("workspaceId");
-  const query = paginationQuerySchema.parse(c.req.query());
+  const query = listAgentsQuerySchema.parse(c.req.query());
   const agents = await listAgents(workspaceId, {
     limit: query.limit,
     offset: query.offset,
+    projectId: query.projectId,
   });
   // The usage summary is a fast-path enrichment, not the core payload. If it
   // fails (e.g. a schema mismatch on this DB), don't take the whole list down
@@ -382,6 +391,7 @@ agentsRouter.post("/", async (c) => {
     onboarding: body.onboarding,
     metrics: body.metrics,
     permissions: body.permissions ?? [],
+    projectId: body.projectId,
   });
   const response: CreateAgentResponse = { agent: toAgentDto(agent) };
   return c.json(response, 201);
@@ -585,6 +595,14 @@ agentsRouter.post(
     return c.json(response, 202);
   },
 );
+
+// POST /api/agents/:id/runs/:runId/cancel — stop a run (now, or at its next step)
+agentsRouter.post("/:id/runs/:runId/cancel", async (c) => {
+  const workspaceId = c.get("workspaceId");
+  const run = await cancelAgentRun(workspaceId, c.req.param("id"), c.req.param("runId"));
+  const response: CancelAgentRunResponse = { run: toAgentRunDto(run) };
+  return c.json(response);
+});
 
 // GET /api/agents/:id/runs
 agentsRouter.get("/:id/runs", async (c) => {

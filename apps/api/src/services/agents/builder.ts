@@ -14,8 +14,6 @@
 
 import { db } from "../../db/client";
 import {
-  agents,
-  agentPermissions,
   agentBuilderSessions,
   type AgentRow,
   type BuilderDraft,
@@ -25,8 +23,9 @@ import {
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/app-error";
 import type { ModelPolicy } from "./spec";
-import { defaultSpecForRole } from "./spec";
-import type { AgentRole } from "@layerflow/contracts";
+import { defaultSpecForRole, isServerAgentTool } from "./spec";
+import { createAgent } from "./agents";
+import type { AgentPermissionMode, AgentRole } from "@layerflow/contracts";
 import { eq, and } from "drizzle-orm";
 
 // -- DB-backed Builder Sessions -----------------------------------------------
@@ -171,7 +170,8 @@ export async function selectTools(
 ): Promise<AgentBuilderSessionRow | null> {
   const session = await getBuilderSession(sessionId, workspaceId);
   if (!session) return null;
-  const draft = { ...session.draft, tools } as BuilderDraft;
+  // D1: a cloud agent gets network and read-only tools only.
+  const draft = { ...session.draft, tools: tools.filter(isServerAgentTool) } as BuilderDraft;
   return updateBuilderSession(sessionId, { draft, step: "select_model" });
 }
 
@@ -197,7 +197,11 @@ export async function definePermissions(
 ): Promise<AgentBuilderSessionRow | null> {
   const session = await getBuilderSession(sessionId, workspaceId);
   if (!session) return null;
-  const draft = { ...session.draft, permissions } as BuilderDraft;
+  // D1: a permission for any other tool is stored as deny, whatever was sent.
+  const safe = Object.fromEntries(
+    Object.entries(permissions).map(([key, mode]) => [key, isServerAgentTool(key) ? mode : "deny"]),
+  );
+  const draft = { ...session.draft, permissions: safe } as BuilderDraft;
   return updateBuilderSession(sessionId, { draft, step: "set_limits" });
 }
 
@@ -225,38 +229,27 @@ export async function saveAgentFromBuilder(
   if (!session || session.step !== "save") return null;
 
   const draft = session.draft as BuilderDraft;
+  const modes: AgentPermissionMode[] = ["allow_once", "allow_always", "deny"];
 
-  const [agent] = await db
-    .insert(agents)
-    .values({
-      workspaceId,
-      name: draft.name || "Unnamed agent",
-      role: draft.role as AgentRole,
-      goal: session.goal,
-      systemPrompt: draft.systemPrompt,
-      modelId: draft.model.modelId,
-      temperature: draft.model.temperature,
-      status: "active",
-      tools: draft.tools,
-      onboarding: { builderSessionId: sessionId },
-    })
-    .returning();
-
-  // Save per-tool permissions.
-  for (const [toolKey, mode] of Object.entries(draft.permissions)) {
-    await db
-      .insert(agentPermissions)
-      .values({
-        agentId: agent.id,
-        workspaceId,
-        key: toolKey,
-        mode: mode as "allow_always" | "allow_once" | "deny",
-        label: toolKey,
-        description: "",
-        category: "custom",
-      })
-      .onConflictDoNothing();
-  }
+  // Through createAgent, so a builder agent gets the same D1 tool sanitizing
+  // and schedule/project validation as one created over the API.
+  const agent = await createAgent(workspaceId, {
+    name: draft.name || "Unnamed agent",
+    role: draft.role as AgentRole,
+    goal: session.goal,
+    systemPrompt: draft.systemPrompt,
+    modelId: draft.model.modelId,
+    temperature: draft.model.temperature,
+    tools: draft.tools,
+    onboarding: { builderSessionId: sessionId },
+    permissions: Object.entries(draft.permissions).map(([key, mode]) => ({
+      key,
+      label: key,
+      description: "",
+      category: "custom",
+      mode: modes.includes(mode as AgentPermissionMode) ? (mode as AgentPermissionMode) : "deny",
+    })),
+  });
 
   // Mark as deployed.
   await updateBuilderSession(sessionId, { step: "deploy" });

@@ -8,9 +8,8 @@ import {
   getPendingApproval,
 } from "../../services/jobs/approvals";
 import { getJob, transitionJob } from "../../services/jobs/jobs";
-import { orchestrate } from "../../services/jobs/orchestrator";
-import { agentRunner } from "../../services/jobs/agent-adapter";
 import { enqueue } from "../../jobs/queues";
+import { AppError } from "../../middleware/app-error";
 import type { AppEnv } from "../../types";
 
 /**
@@ -109,8 +108,6 @@ approvalsRouter.post("/:jobId/approvals/:approvalId/decide", auth, decideLimit, 
     // A job already moved on (finished, cancelled). Nothing to resume.
   }
 
-  const run = agentRunner({ workspaceId, userId: c.get("userId") });
-
   try {
     await enqueue("orchestrate", {
       workspaceId,
@@ -120,8 +117,9 @@ approvalsRouter.post("/:jobId/approvals/:approvalId/decide", auth, decideLimit, 
     });
     return c.json({ ...result, resumed: true, queued: true });
   } catch {
-    // No worker. Running inline beats leaving an approved draft stranded.
-    const report = await orchestrate(workspaceId, jobId, { run });
-    return c.json({ ...result, resumed: true, queued: false, report });
+    // Worker only (D8): no in-process fallback. Put the job back to blocked
+    // so the approval can be resumed again once the queue is back.
+    await transitionJob(workspaceId, jobId, "blocked", "queue unavailable").catch(() => undefined);
+    throw new AppError(503, "queue_unavailable", "The job queue is unavailable, so the job did not resume. Try again shortly.");
   }
 });

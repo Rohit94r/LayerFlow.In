@@ -190,15 +190,48 @@ export function buildResultHtml(input: RenderResultInput): string {
 }
 
 /**
+ * One Chromium at a time, process-wide. Each costs a few hundred MB, and a
+ * burst of exports or run emails must not launch one apiece on a small box.
+ */
+let pdfSlot: Promise<unknown> = Promise.resolve();
+
+function withPdfSlot<T>(fn: () => Promise<T>): Promise<T> {
+  const result = pdfSlot.then(fn, fn);
+  pdfSlot = result.catch(() => undefined);
+  return result;
+}
+
+const LAUNCH_TIMEOUT_MS = 20_000;
+const PAGE_TIMEOUT_MS = 15_000;
+/** After Chromium fails to start, PDFs are refused for this long instead of relaunching on every request. */
+export const BROWSER_RETRY_MS = 10 * 60_000;
+let browserUnavailableUntil = 0;
+
+function noBrowser(): AppError {
+  return new AppError(
+    503,
+    "pdf_no_browser",
+    "PDF rendering needs a Chromium binary that starts. The API image must run `playwright install chromium` at build time.",
+  );
+}
+
+/**
  * Render to PDF.
  *
- * Chromium is launched lazily and closed in a `finally` — an orphaned headless
- * browser per export is the kind of leak that only shows up as an out-of-memory
- * kill on the smallest instance, days later.
+ * Only if Chromium starts: a launch failure (missing binary, timeout, no
+ * memory) is a 503 `pdf_no_browser`, and later calls get the same answer
+ * without a relaunch for BROWSER_RETRY_MS. Renders are serialized, and the
+ * browser is closed in a `finally`: an orphaned headless browser per export is
+ * the kind of leak that only shows up as an out-of-memory kill days later.
  */
-export async function renderResultPdf(input: RenderResultInput): Promise<Buffer> {
-  let chromium: typeof import("playwright").chromium | undefined;
+export function renderResultPdf(input: RenderResultInput): Promise<Buffer> {
+  return withPdfSlot(() => renderPdfNow(input));
+}
 
+async function renderPdfNow(input: RenderResultInput): Promise<Buffer> {
+  if (Date.now() < browserUnavailableUntil) throw noBrowser();
+
+  let chromium: typeof import("playwright").chromium | undefined;
   try {
     ({ chromium } = await import("playwright"));
   } catch {
@@ -208,19 +241,28 @@ export async function renderResultPdf(input: RenderResultInput): Promise<Buffer>
       "PDF rendering needs Playwright, which is not installed in this build.",
     );
   }
-
   if (!chromium) {
     throw new AppError(503, "pdf_unavailable", "PDF rendering is unavailable.");
   }
 
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+  let browser: Awaited<ReturnType<typeof chromium.launch>>;
   try {
     browser = await chromium.launch({
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
+      timeout: LAUNCH_TIMEOUT_MS,
     });
+  } catch (err) {
+    browserUnavailableUntil = Date.now() + BROWSER_RETRY_MS;
+    logger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      "Chromium did not start; PDF rendering is off for a while",
+    );
+    throw noBrowser();
+  }
 
+  try {
     const page = await browser.newPage();
-    await page.setContent(buildResultHtml(input), { waitUntil: "load" });
+    await page.setContent(buildResultHtml(input), { waitUntil: "load", timeout: PAGE_TIMEOUT_MS });
 
     const pdf = await page.pdf({
       format: "A4",
@@ -230,20 +272,11 @@ export async function renderResultPdf(input: RenderResultInput): Promise<Buffer>
 
     return Buffer.from(pdf);
   } catch (err) {
-    // A missing browser binary is by far the most likely cause and its own
-    // message does not mention that.
     const message = err instanceof Error ? err.message : String(err);
-    if (/Executable doesn't exist|browserType.launch/i.test(message)) {
-      throw new AppError(
-        503,
-        "pdf_no_browser",
-        "PDF rendering needs a Chromium binary. The API image must run `playwright install chromium` at build time.",
-      );
-    }
     logger.error({ err: message }, "PDF render failed");
     throw new AppError(502, "pdf_failed", `Could not render the PDF: ${message}`);
   } finally {
-    await browser?.close().catch(() => undefined);
+    await browser.close().catch(() => undefined);
   }
 }
 

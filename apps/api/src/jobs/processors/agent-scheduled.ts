@@ -1,14 +1,17 @@
 import type { Job } from "bullmq";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { logger } from "../../config/logger";
 import { db } from "../../db/client";
 import { agentRuns, agents } from "../../db/schema/agents";
-import { enqueue } from "../queues";
+import { queueAgentRun } from "../../services/agents/agents";
+import { isAgentsPaused } from "../platform-flags";
 
 /**
- * `agent-scheduled` processor (W3): fired by BullMQ JobScheduler per-agent.
- * Guards against storms (skip if agent is paused or already has a
- * running/queued run) and enqueues a normal `agent` job.
+ * `agent-scheduled` processor (W3): fired by the per-agent BullMQ scheduler.
+ * Skips when agents are paused, the agent is gone or paused, or the agent
+ * already has a queued/running run (storm guard). Otherwise queues a normal
+ * run through the same path as a manual one: its own job, the agent's
+ * project, the worker-only claim.
  */
 export interface AgentScheduledPayload {
   agentId: string;
@@ -17,6 +20,11 @@ export interface AgentScheduledPayload {
 
 export async function processAgentScheduled(job: Job<AgentScheduledPayload>): Promise<void> {
   const { agentId, workspaceId } = job.data;
+
+  if (await isAgentsPaused()) {
+    logger.info({ agentId }, "scheduled run skipped: agents are paused by the operator");
+    return;
+  }
 
   const agent = await db.query.agents.findFirst({
     where: and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId)),
@@ -32,38 +40,27 @@ export async function processAgentScheduled(job: Job<AgentScheduledPayload>): Pr
     return;
   }
 
-  // Storm guard: skip if there's already a queued or running job for this agent.
-  const active = await db
-    .select({ count: sql<number>`count(*)::int` })
+  // Storm guard: skip if there's already a queued or running run for this agent.
+  const [active] = await db
+    .select({ id: agentRuns.id })
     .from(agentRuns)
     .where(
       and(
         eq(agentRuns.agentId, agentId),
         eq(agentRuns.workspaceId, workspaceId),
-        sql`${agentRuns.status} IN ('queued', 'running')`,
+        inArray(agentRuns.status, ["queued", "running"]),
       ),
-    );
-  if ((active[0]?.count ?? 0) > 0) {
+    )
+    .limit(1);
+  if (active) {
     logger.info({ agentId }, "scheduled run: active run exists, skipping");
     return;
   }
 
-  const goal = agent.goal ?? "Scheduled background work cycle.";
-
-  const [run] = await db
-    .insert(agentRuns)
-    .values({
-      agentId,
-      workspaceId,
-      input: `Scheduled run.\n\nGoal: ${goal}`,
-      status: "queued",
-    })
-    .returning();
-
-  await enqueue("agent", {
-    agentRunId: run.id,
-    agentId,
+  const run = await queueAgentRun({
     workspaceId,
+    agentId,
+    content: `Scheduled run.\n\nGoal: ${agent.goal ?? "Scheduled background work cycle."}`,
   });
 
   logger.info({ agentId, agentRunId: run.id }, "scheduled run enqueued");

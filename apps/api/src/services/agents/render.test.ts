@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { buildResultHtml, renderResultText } from "./render";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BROWSER_RETRY_MS, buildResultHtml, renderResultPdf, renderResultText } from "./render";
+
+// No real Chromium in unit tests: playwright's launcher is a mock.
+const launch = vi.hoisted(() => vi.fn());
+vi.mock("playwright", () => ({ chromium: { launch } }));
 
 /**
  * Rendering a run's output for someone else.
@@ -91,5 +95,51 @@ describe("renderResultText", () => {
       body: "<script>alert(1)</script>",
     });
     expect(text).toContain("<script>alert(1)</script>");
+  });
+});
+
+describe("renderResultPdf", () => {
+  const input = { agentName: "A", title: "T", body: "Body" };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    launch.mockReset();
+  });
+
+  it("renders one PDF at a time, process-wide", async () => {
+    let open = 0;
+    let peak = 0;
+    launch.mockImplementation(async () => {
+      open++;
+      peak = Math.max(peak, open);
+      return {
+        newPage: async () => ({
+          setContent: () => new Promise((resolve) => setTimeout(resolve, 20)),
+          pdf: async () => new Uint8Array([37, 80, 68, 70]),
+        }),
+        close: async () => {
+          open--;
+        },
+      };
+    });
+
+    const pdfs = await Promise.all([renderResultPdf(input), renderResultPdf(input), renderResultPdf(input)]);
+
+    expect(pdfs.every((pdf) => pdf.toString() === "%PDF")).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(3);
+    expect(peak).toBe(1);
+  });
+
+  it("refuses with pdf_no_browser when Chromium will not start, without relaunching for a while", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    launch.mockRejectedValue(new Error("browserType.launch: Timeout 20000ms exceeded"));
+
+    await expect(renderResultPdf(input)).rejects.toMatchObject({ status: 503, code: "pdf_no_browser" });
+    await expect(renderResultPdf(input)).rejects.toMatchObject({ code: "pdf_no_browser" });
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(Date.now() + BROWSER_RETRY_MS + 1);
+    await expect(renderResultPdf(input)).rejects.toMatchObject({ code: "pdf_no_browser" });
+    expect(launch).toHaveBeenCalledTimes(2);
   });
 });

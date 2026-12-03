@@ -33,7 +33,7 @@ export interface ModelPolicy {
 }
 
 export interface ToolPolicy {
-  /** List of enabled tool names (e.g. "read_file", "search", "write_file"). */
+  /** Enabled tool names; always a subset of SERVER_AGENT_TOOLS (e.g. "fetch_url"). */
   enabledTools: string[];
   /** Per-tool permission overrides. Keys are tool names, values are permission levels. */
   permissions: Record<string, "allow_always" | "allow_once" | "deny" | "blocked">;
@@ -96,21 +96,47 @@ export interface AgentSpec {
 }
 
 /**
- * Default specs for agent roles.
+ * D1: the only tools a cloud agent may use. Network and read-only work that
+ * never touches the server: no shell, no file writes, no server filesystem
+ * reads (`read_file` and `search` read the worker's own disk, so they are out
+ * too). Coding runs in the `lf` CLI on the user's machine instead.
+ *
+ * An allowlist, not a denylist: a tool added to the registry later is refused
+ * for cloud agents until someone decides it belongs here.
+ */
+export const SERVER_AGENT_TOOLS: readonly string[] = [
+  "fetch_url",
+  "audit_page",
+  "compare_sites",
+  "request_clarification",
+  "delegate_to_agent",
+];
+
+export function isServerAgentTool(name: string): boolean {
+  return SERVER_AGENT_TOOLS.includes(name);
+}
+
+/**
+ * Default spec for a role. Every role gets the same tool policy: reading the
+ * web. The role changes the prompt, not what the agent can reach.
  */
 export function defaultSpecForRole(role: AgentRole, workspaceId: string, name: string): Omit<AgentSpec, "id" | "createdAt" | "updatedAt"> {
-  const base = {
+  return {
     workspaceId,
     name,
     description: "",
     goal: "",
     role,
     model: {
-      modelId: null as string | null,
-      provider: null as string | null,
+      modelId: null,
+      provider: null,
       temperature: 0.7,
       maxTokens: 2048,
       autoSwitch: true,
+    },
+    tools: {
+      enabledTools: ["fetch_url"],
+      permissions: { fetch_url: "allow_always" },
     },
     permissions: {
       maxPerRun: 500_000, // $0.50 per run
@@ -129,89 +155,6 @@ export function defaultSpecForRole(role: AgentRole, workspaceId: string, name: s
       timezone: "UTC",
       enabled: false,
     },
-    status: "active" as AgentStatus,
+    status: "active",
   };
-
-  // Role-specific overrides.
-  switch (role) {
-    case "implement":
-    case "custom":
-      return {
-        ...base,
-        tools: {
-          enabledTools: ["read_file", "search", "write_file", "edit_file", "shell", "fetch_url"],
-          permissions: {
-            read_file: "allow_always",
-            search: "allow_always",
-            fetch_url: "allow_always",
-            write_file: "deny",
-            edit_file: "deny",
-            shell: "deny",
-          },
-        },
-      };
-
-    case "review":
-      return {
-        ...base,
-        tools: {
-          enabledTools: ["read_file", "search", "fetch_url"],
-          permissions: {
-            read_file: "allow_always",
-            search: "allow_always",
-            fetch_url: "allow_always",
-          },
-        },
-      };
-
-    case "test":
-      return {
-        ...base,
-        tools: {
-          enabledTools: ["read_file", "search", "shell"],
-          permissions: {
-            read_file: "allow_always",
-            search: "allow_always",
-            shell: "deny",
-          },
-        },
-      };
-
-    case "research":
-    case "startup_research":
-      return {
-        ...base,
-        tools: {
-          enabledTools: ["read_file", "search", "fetch_url"],
-          permissions: {
-            read_file: "allow_always",
-            search: "allow_always",
-            fetch_url: "allow_always",
-          },
-        },
-      };
-
-    case "content_repurposing":
-    case "meeting_followup":
-      return {
-        ...base,
-        tools: {
-          enabledTools: ["read_file", "write_file", "fetch_url"],
-          permissions: {
-            read_file: "allow_always",
-            fetch_url: "allow_always",
-            write_file: "deny",
-          },
-        },
-      };
-
-    default:
-      return {
-        ...base,
-        tools: {
-          enabledTools: ["read_file", "search", "fetch_url"],
-          permissions: {},
-        },
-      };
-  }
 }

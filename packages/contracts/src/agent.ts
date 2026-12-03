@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema, timestampSchema } from "./common";
+import { idSchema, paginationQuerySchema, timestampSchema } from "./common";
 
 /**
  * LayerFlow Agents V2.
@@ -120,6 +120,8 @@ export const agentSchema = z.object({
   metrics: agentMetricsSchema,
   isDemo: z.boolean().default(false),
   lastRunAt: timestampSchema.nullish(),
+  /** V1: the project this agent works for (null = workspace-wide). */
+  projectId: idSchema.nullish(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
 });
@@ -162,6 +164,13 @@ export const agentRunSchema = z.object({
   runLatencyMs: z.number().int().nonnegative().nullish(),
   startedAt: timestampSchema.nullish(),
   completedAt: timestampSchema.nullish(),
+  /** V1: copied from the agent when the run was created. */
+  projectId: idSchema.nullish(),
+  /**
+   * V1: set when someone cancelled the run. A cancelled run ends as `failed`
+   * with this set, so clients can show "Cancelled" without a new status.
+   */
+  cancelRequestedAt: timestampSchema.nullish(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
 });
@@ -374,6 +383,8 @@ export const createAgentRequestSchema = z.object({
   onboarding: jsonObjectSchema.optional(),
   metrics: agentMetricsSchema.partial().optional(),
   permissions: z.array(agentPermissionDefinitionSchema).max(24).optional(),
+  /** V1: attach the agent to a project in the caller's workspace (null detaches on PATCH). */
+  projectId: idSchema.nullish(),
 });
 export type CreateAgentRequest = z.infer<typeof createAgentRequestSchema>;
 
@@ -419,6 +430,12 @@ export const agentToolCatalogResponseSchema = z.object({
 export type AgentToolCatalogResponse = z.infer<
   typeof agentToolCatalogResponseSchema
 >;
+
+/** GET /api/agents?projectId= */
+export const listAgentsQuerySchema = paginationQuerySchema.extend({
+  projectId: idSchema.optional(),
+});
+export type ListAgentsQuery = z.infer<typeof listAgentsQuerySchema>;
 
 /** GET /api/agents */
 export const listAgentsResponseSchema = z.object({
@@ -476,6 +493,10 @@ export const listAgentRunsResponseSchema = z.object({
   runs: z.array(agentRunSchema),
 });
 export type ListAgentRunsResponse = z.infer<typeof listAgentRunsResponseSchema>;
+
+/** POST /api/agents/:id/runs/:runId/cancel */
+export const cancelAgentRunResponseSchema = z.object({ run: agentRunSchema });
+export type CancelAgentRunResponse = z.infer<typeof cancelAgentRunResponseSchema>;
 
 /** GET /api/agents/runs/:runId */
 export const getAgentRunResponseSchema = z.object({ run: agentRunSchema });
