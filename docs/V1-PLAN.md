@@ -194,8 +194,10 @@ Chromium runtime libs or drop Chromium; migrations step.
 | CTX | merged (3b8c571) | 6 | 475/475 on branch | migration 0039; CLI chats mirrored with `origin='cli'` |
 | CLI | merged (9c586b6) | 16 | go build/vet/test clean (default + `founder` tag) | agent is the default `lf`; `lf link`/`lf init` |
 | WEB | merged (2ba966a) | 13 | 79/79 on branch | `/admin`, auth pages, onboarding, project page |
-| INFRA | running | | | |
-| Integration + E2E | in progress | 3b8c571..HEAD | see below | cross-stream wiring commits c037557, 7332e64, 5caf50e, 5dd897a, 54e2fc8, f05b06f |
+| INFRA | merged (b2b82fc) | 17 | compose config + healthcheck scripts | KVM 8 compose + Caddy, bootstrap/deploy/rollback/backup scripts, mock-llm, local E2E compose, k6 (scenarios 3/6/7 not written) |
+| Integration + E2E | done | 3b8c571..HEAD | API 602/602, web 81/81, Go 12/12 pkgs, `next build` ok, **acceptance 51/51** (twice, fresh stack) | wiring c037557, 7332e64, 5caf50e, 5dd897a, 54e2fc8, f05b06f, bb7d02e; bugs the acceptance run found: 8acc831 (chat said `no_provider` while AI paused), 5097880 (`lf logout` without a keyring); scenario d0722aa |
 
 Migration order: 0036 foundation → 0037 AGENTS → 0038 GW → 0039 CTX → 0040 SEC.
+Acceptance: `docker compose -f infra/compose.local-e2e.yml down -v && … up -d --wait`, then
+`node tools/e2e/acceptance.mjs <lf> <scratch-dir> <lf-linux>` (needs a fresh stack: the admin sign-up runs once).
 Run the API suite with `--maxWorkers=4` (V8 "Zone" OOM on the default worker count on 8-core laptops).
