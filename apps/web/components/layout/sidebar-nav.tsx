@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV_GROUPS } from "@/lib/config/navigation";
+import { ADMIN_NAV_GROUP, NAV_GROUPS } from "@/lib/config/navigation";
+import { useIsAdmin } from "@/lib/hooks/use-is-admin";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,6 +14,8 @@ import { cn } from "@/lib/utils";
  */
 export function SidebarNav({ expanded, onNavigate }: { expanded: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
+  const isAdmin = useIsAdmin();
+  const groups = isAdmin ? [...NAV_GROUPS, ADMIN_NAV_GROUP] : NAV_GROUPS;
 
   const isActive = (href: string) =>
     href === "/home" ? pathname === "/home" : pathname.startsWith(href);
@@ -25,7 +28,7 @@ export function SidebarNav({ expanded, onNavigate }: { expanded: boolean; onNavi
       )}
       aria-label="Main"
     >
-      {NAV_GROUPS.map((group) => (
+      {groups.map((group) => (
         <div key={group.label} className="mb-4 last:mb-0">
           <p
             className={cn(

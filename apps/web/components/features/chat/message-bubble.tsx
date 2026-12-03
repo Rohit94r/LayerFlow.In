@@ -11,6 +11,7 @@ import {
   TerminalSquare,
 } from "@/components/ui/icons";
 import { formatMoney } from "@/lib/data/providers";
+import { REMOTE_TERMINAL_ENABLED } from "@/lib/config/flags";
 import { cn } from "@/lib/utils";
 import { providerLabel } from "./chat-models";
 import { renderMessage } from "./simple-md";
@@ -26,6 +27,8 @@ export interface UiMessage {
   createdAt?: number;
   streaming?: boolean;
   error?: string | null;
+  /** A quiet remark under a reply that did not finish (stopped, cut off). */
+  note?: string | null;
   switchedFrom?: { fromModel: string; toModel: string; reason: string } | null;
 }
 
@@ -120,18 +123,20 @@ function Actions({ message }: { message: UiMessage }) {
         {copied ? <Check className="h-3 w-3 text-brand-2" /> : <Copy className="h-3 w-3" />}
         {copied ? "Copied" : "Copy"}
       </button>
-      <button
-        type="button"
-        onClick={sendToTerminal}
-        // Short on screen — it sits beside "Copy" — but the accessible name
-        // stays the sentence that explains where the text is going, since
-        // "Terminal" alone is ambiguous next to a nav item of the same name.
-        aria-label="Take this to the terminal"
-        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-faint transition-colors hover:bg-surface-2 hover:text-brand"
-      >
-        <TerminalSquare className="h-3 w-3" />
-        Terminal
-      </button>
+      {REMOTE_TERMINAL_ENABLED ? (
+        <button
+          type="button"
+          onClick={sendToTerminal}
+          // Short on screen — it sits beside "Copy" — but the accessible name
+          // stays the sentence that explains where the text is going, since
+          // "Terminal" alone is ambiguous next to a nav item of the same name.
+          aria-label="Take this to the terminal"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] font-medium text-faint transition-colors hover:bg-surface-2 hover:text-brand"
+        >
+          <TerminalSquare className="h-3 w-3" />
+          Terminal
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -212,6 +217,7 @@ export function MessageBubble({
               {message.streaming ? (
                 <span className="ml-0.5 inline-block h-4 w-[3px] animate-pulse rounded-full bg-brand align-middle" />
               ) : null}
+              {message.note ? <p className="mt-1.5 text-[11.5px] italic text-faint">{message.note}</p> : null}
             </div>
           )}
         </div>

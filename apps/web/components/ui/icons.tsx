@@ -70,6 +70,7 @@ export const ClipboardPaste = createIcon(H.ClipboardPasteIcon);
 export const MessageSquareWarning = createIcon(H.MessageCancel01Icon);
 export const Timer = createIcon(H.TimerIcon);
 export const Minus = createIcon(H.MinusSignIcon);
+export const Stop = createIcon(H.StopIcon);
 export const Mail = createIcon(H.MailIcon);
 export const Instagram = createIcon(H.InstagramIcon);
 export const Linkedin = createIcon(H.LinkedinIcon);

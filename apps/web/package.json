@@ -2,15 +2,17 @@
   "name": "@layerflow/web",
   "version": "1.0.0",
   "private": true,
-  "description": "LayerFlow browser app \u2014 Next.js dashboard (chat, agents, workspace, billing) that also mounts the Hono API same-origin under /api/* and /v1/*.",
+  "description": "LayerFlow browser app — Next.js dashboard (chat, agents, workspace, billing) that also mounts the Hono API same-origin under /api/* and /v1/*.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:stack": "playwright test -c playwright.stack.config.ts"
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "^4.2.3",

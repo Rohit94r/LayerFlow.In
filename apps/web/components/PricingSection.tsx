@@ -1,9 +1,22 @@
+import Link from "next/link";
+import { PLANS } from "@/lib/data/marketing";
+
+/**
+ * Landing-page pricing. Names, prices and features come from PLANS, which is
+ * built from @layerflow/contracts (plans.ts) — the module the API gates and
+ * checks out with. Never hand-write a price here.
+ */
+const TAGLINES: Record<string, string> = {
+  free: "Free forever",
+  pro: "For engineers & builders",
+  team: "For engineering squads",
+};
+
 export default function PricingSection() {
   return (
     <section className="v2s" id="pricing">
       <div className="wrap">
         <div className="wrap-narrow">
-          
           <h2 className="rv rv-d1">
             Transparent pricing.{" "}
             <span className="serif" style={{ color: "#ea580c" }}>
@@ -17,98 +30,56 @@ export default function PricingSection() {
         </div>
 
         <div className="plans">
-          {/* Plan 1: Developer */}
-          <div className="plan rv">
-            <h3>Developer</h3>
-            <div className="macs">Free forever</div>
-            <div className="price">
-              <span className="n">$0</span>
-              <span className="once">no card needed</span>
-            </div>
-            <ul>
-              <li>100%  BYOK (OpenAI, Claude, DeepSeek, Groq)</li>
-              <li>Gateway capped at 20 messages/day — proof it works</li>
-              <li>Hard budget caps + 50/80/100% alerts</li>
-              <li>Usage history</li>
-            </ul>
-            <a
-              href="/sign-in"
-              className="cta-pill"
-            >
-              Start Free
-            </a>
-          </div>
-
-          {/* Plan 2: Pro (Best value) */}
-          <div className="plan rv hot mid rv-d1">
+          {PLANS.map((plan, i) => (
             <div
-              className="flag"
-              style={{
-                backgroundColor: "#f97316",
-                boxShadow: "0 2px 10px rgba(249,115,22,0.4)",
-              }}
+              key={plan.id}
+              className={["plan", "rv", plan.highlighted ? "hot mid" : "", i > 0 ? `rv-d${i}` : ""]
+                .filter(Boolean)
+                .join(" ")}
             >
-              Most popular
+              {plan.badge ? (
+                <div
+                  className="flag"
+                  style={{ backgroundColor: "#f97316", boxShadow: "0 2px 10px rgba(249,115,22,0.4)" }}
+                >
+                  {plan.badge}
+                </div>
+              ) : null}
+              <h3>{plan.name}</h3>
+              <div className="macs">{TAGLINES[plan.id] ?? plan.description}</div>
+              <div className="price">
+                <span className="n" style={plan.highlighted ? { color: "#ea580c" } : undefined}>
+                  {plan.price}
+                </span>
+                <span className="once">
+                  {plan.price === "$0" ? "no card needed" : plan.period ? "per month" : "per contract"}
+                </span>
+              </div>
+              <ul>
+                {plan.features.slice(0, 4).map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+              <Link
+                href={plan.href}
+                className="cta-pill"
+                style={
+                  plan.highlighted
+                    ? { backgroundColor: "#f97316", color: "#fff", boxShadow: "0 4px 18px rgba(249,115,22,0.4)" }
+                    : undefined
+                }
+              >
+                {plan.cta}
+              </Link>
             </div>
-            <h3>Pro</h3>
-            <div className="macs">For engineers &amp; builders</div>
-            <div className="price">
-              <span className="n" style={{ color: "#ea580c" }}>$19</span>
-              <span className="once">per month</span>
-            </div>
-            <ul>
-              <li>Everything in Developer</li>
-              <li>Unlimited gateway requests (no daily cap)</li>
-              <li>BYOK vault — provider keys + custom base URLs</li>
-              <li>Per-project spend + priority support</li>
-            </ul>
-            <a
-              href="/pricing"
-              className="cta-pill"
-              style={{
-                backgroundColor: "#f97316",
-                color: "#fff",
-                boxShadow: "0 4px 18px rgba(249,115,22,0.4)",
-              }}
-            >
-              Get Pro Access
-            </a>
-          </div>
-
-          {/* Plan 3: Team */}
-          <div className="plan rv rv-d2">
-            <h3>Team</h3>
-            <div className="macs">For engineering squads</div>
-            <div className="price">
-              <span className="n">$49</span>
-              <span className="once">per month</span>
-            </div>
-            <ul>
-              <li>Everything in Pro</li>
-              <li>Team-wide budget caps &amp; shared key vault</li>
-              <li>Centralized BYOK vault &amp; audit log</li>
-              <li>Priority support &amp; private Discord</li>
-            </ul>
-            <a
-              href="/pricing"
-              className="cta-pill"
-            >
-              Upgrade Team
-            </a>
-          </div>
+          ))}
         </div>
 
         <div className="pricing-foot">
-          Prices in USD. All plans support 100% Bring-Your-Own-Key (BYOK) with 0% token margin.
-          Questions?{" "}
-          <a
-            style={{ color: "#ea580c", fontWeight: 600 }}
-            href="/docs"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read the key security policy.
-          </a>
+          Prices in USD. All plans support 100% Bring-Your-Own-Key (BYOK) with 0% token margin.{" "}
+          <Link style={{ color: "#ea580c", fontWeight: 600 }} href="/pricing">
+            Compare plans in full.
+          </Link>
         </div>
       </div>
     </section>

@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
-// Sidebar navigation — the AI spend firewall surface. Every
-// entry here sits on top of the gateway: models, keys, costs,
-// usage history, and billing.
+// Sidebar navigation. Every page a user can reach should be here
+// (or in an obvious place on a page linked from here); /files,
+// /memory, /search, /workspace and /team used to be orphaned.
 // ─────────────────────────────────────────────────────────────
 
 import {
@@ -17,8 +17,15 @@ import {
   Settings,
   Zap,
   Layers,
+  FolderKanban,
+  Brain,
+  FileText,
+  Search,
+  Users,
+  Shield,
 } from "@/components/ui/icons";
 import type { LucideIcon } from "@/components/ui/icons";
+import { REMOTE_TERMINAL_ENABLED } from "@/lib/config/flags";
 
 export interface NavItem {
   href: string;
@@ -38,8 +45,22 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/home", label: "Home", description: "Your work hub", icon: LayoutGrid },
       { href: "/chat", label: "Chat", description: "One thread, any model", icon: AiChat },
-      { href: "/agents", label: "Agents", description: "Hire a digital worker", icon: Bot },
-      { href: "/terminal", label: "Terminal", description: "AI terminal + remote commands", icon: TerminalSquare },
+      { href: "/workspace", label: "Projects", description: "Brief, chats, agents and CLI in one place", icon: FolderKanban },
+      { href: "/agents", label: "Agents", description: "Scheduled research and monitoring", icon: Bot },
+      {
+        href: "/terminal",
+        label: REMOTE_TERMINAL_ENABLED ? "Terminal" : "CLI",
+        description: REMOTE_TERMINAL_ENABLED ? "AI terminal + remote commands" : "Connect the lf CLI",
+        icon: TerminalSquare,
+      },
+    ],
+  },
+  {
+    label: "Library",
+    items: [
+      { href: "/memory", label: "Memory", description: "What your work has kept", icon: Brain },
+      { href: "/files", label: "Files", description: "Uploaded context", icon: FileText },
+      { href: "/search", label: "Search", description: "Search everything", icon: Search },
     ],
   },
   {
@@ -47,7 +68,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/models", label: "Models", description: "Gateway models + BYOK", icon: Cpu },
       { href: "/keys", label: "Keys", description: "Gateway keys + provider keys", icon: KeyRound },
-      { href: "/integrations/mcp", label: "MCP", description: "Spend tools for agents", icon: Zap },
+      { href: "/integrations/mcp", label: "MCP", description: "Tools for agents", icon: Zap },
     ],
   },
   {
@@ -61,10 +82,17 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Manage",
     items: [
+      { href: "/team", label: "Team", description: "Members and invitations", icon: Users },
       { href: "/billing", label: "Billing", description: "Plan and invoices", icon: CreditCard },
       { href: "/settings", label: "Settings", description: "Workspace and profile", icon: Settings },
     ],
   },
 ];
+
+/** Shown only when GET /api/admin/me says so. */
+export const ADMIN_NAV_GROUP: NavGroup = {
+  label: "Operator",
+  items: [{ href: "/admin", label: "Admin", description: "Providers, models, caps, users", icon: Shield }],
+};
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);

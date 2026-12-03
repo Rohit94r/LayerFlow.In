@@ -20,10 +20,9 @@ type WorkspaceClientProps = {
   projects: Awaited<ReturnType<typeof workspaceService.listProjects>>;
   timeline: Awaited<ReturnType<typeof workspaceService.listTimeline>>;
   learnings: Awaited<ReturnType<typeof workspaceService.listLearnings>>;
-  domains: Awaited<ReturnType<typeof workspaceService.listDomains>>;
 };
 
-export default function WorkspaceClient({ projects, timeline, learnings, domains }: WorkspaceClientProps) {
+export default function WorkspaceClient({ projects, timeline, learnings }: WorkspaceClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState("projects");
   const [query, setQuery] = useState("");
@@ -50,7 +49,7 @@ export default function WorkspaceClient({ projects, timeline, learnings, domains
     <div className="space-y-6">
       <PageHeader
         title="Projects"
-        description="Projects, the AI Work Ledger, and your Learning Memory — everything your AI work has produced."
+        description="Each project carries a brief that chat, the lf CLI and agents share — plus the AI Work Ledger and your Learning Memory."
         action={
           <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setShowNewProject(true)}>
             New project
@@ -84,7 +83,7 @@ export default function WorkspaceClient({ projects, timeline, learnings, domains
           <EmptyState
             icon={<FolderKanban className="h-5 w-5" />}
             title="No projects yet"
-            description="Create a project to group rescues, prompts and learnings."
+            description="A project holds the brief your chats, the lf CLI and agents all read."
             action={
               <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setShowNewProject(true)}>
                 New project
@@ -161,8 +160,7 @@ export default function WorkspaceClient({ projects, timeline, learnings, domains
       <ProjectFormModal
         open={showNewProject}
         onClose={() => setShowNewProject(false)}
-        domains={domains}
-        onCreated={() => router.refresh()}
+        onCreated={(project) => router.push(`/workspace/${project.id}`)}
       />
     </div>
   );

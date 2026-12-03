@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { ArrowUp, ChevronDown, Loader2, Save, Sparkles, Zap } from "@/components/ui/icons";
+import { ArrowUp, ChevronDown, Loader2, Save, Sparkles, Stop, Zap } from "@/components/ui/icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PICKER_MODELS } from "./chat-models";
@@ -24,6 +24,8 @@ export function Composer({
   value,
   onChange,
   onSend,
+  onStop,
+  streaming,
   onOpenModel,
   onImprove,
   onSaveMemory,
@@ -37,6 +39,9 @@ export function Composer({
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
+  /** Abort the reply being streamed; shown in place of Send while streaming. */
+  onStop?: () => void;
+  streaming?: boolean;
   onOpenModel: () => void;
   onImprove: () => void;
   onSaveMemory: () => void;
@@ -164,20 +169,32 @@ export function Composer({
           <span className="hidden md:inline">Improve</span>
         </button>
 
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!canSend}
-          aria-label="Send"
-          className={cn(
-            "ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-all",
-            canSend
-              ? "bg-brand text-white hover:brightness-110 active:scale-95"
-              : "bg-surface-2 text-faint",
-          )}
-        >
-          <ArrowUp className="h-4 w-4" />
-        </button>
+        {streaming && onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Stop generating"
+            title="Stop generating (keeps what has arrived)"
+            className="ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-ink text-bg transition-all hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand active:scale-95"
+          >
+            <Stop className="h-4 w-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={submit}
+            disabled={!canSend}
+            aria-label="Send"
+            className={cn(
+              "ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-all",
+              canSend
+                ? "bg-brand text-white hover:brightness-110 active:scale-95"
+                : "bg-surface-2 text-faint",
+            )}
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        )}
       </div>
     </div>
   );

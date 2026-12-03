@@ -3,12 +3,15 @@ import { Check, ArrowRight, ShieldCheck } from "@/components/ui/icons";
 import type { Metadata } from "next";
 import { Reveal } from "@/components/ui/reveal";
 import { PLANS } from "@/lib/data/marketing";
+import { PLAN_IDS, PLAN_LABELS, PLAN_PRICES } from "@layerflow/contracts";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Pricing",
   description:
-    "LayerFlow pricing — Free, Starter $5/mo, Pro $14/mo. Priced on spend-control value, never on resold AI credits. BYOK-first.",
+    `LayerFlow pricing — ${PLAN_IDS.map((id) =>
+      PLAN_PRICES[id] > 0 ? `${PLAN_LABELS[id]} $${PLAN_PRICES[id]}/mo` : id === "free" ? `${PLAN_LABELS[id]} free` : PLAN_LABELS[id],
+    ).join(", ")}. Priced on spend-control value, never on resold AI credits. BYOK-first.`,
   alternates: { canonical: "/pricing" },
   openGraph: { url: "/pricing" },
 };
@@ -102,7 +105,7 @@ export default function PricingPage() {
           </div>
           <p className="mt-8 text-center text-sm text-faint">
             Need a team plan or a lifetime deal?{" "}
-            <Link href="/sign-in" className="text-brand hover:underline">
+            <Link href="/sign-up" className="text-brand hover:underline">
               Start free
             </Link>{" "}
             and we&apos;ll talk.

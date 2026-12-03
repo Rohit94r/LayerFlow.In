@@ -60,7 +60,7 @@ export default function UseCases() {
             Ready to stop rebuilding context?
           </p>
           <Link
-            href="/sign-in"
+            href="/sign-up"
             className="group mt-7 inline-flex items-center gap-2 text-lg font-semibold text-ink"
           >
             Start free

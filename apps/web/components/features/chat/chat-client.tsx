@@ -1,12 +1,12 @@
 "use client";
 
 import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import type {
   ChatEvent,
   ChatKeyHealth,
   ChatMessageRecord,
-  ChatSession,
   ImprovePromptResponse,
 } from "@layerflow/contracts";
 import {
@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Modal } from "@/components/ui/modal";
 import { formatMoney } from "@/lib/data/providers";
-import { chatService, streamChatMessage } from "@/lib/services/chat";
+import { chatService, streamChatMessage, type ChatSession } from "@/lib/services/chat";
 import { ApiClientError } from "@/lib/api/client";
 import { improveService } from "@/lib/services/improve";
 import { memoryService } from "@/lib/services/memory";
@@ -36,6 +36,8 @@ import { ModelPicker } from "./model-picker";
 import { PICKER_MODELS, hasAnyUsableProvider } from "./chat-models";
 import { RescueDialog } from "./rescue-dialog";
 import { ChatAccessNotice } from "./access-notice";
+import { chatBlockFor, type ChatBlock } from "./chat-errors";
+import { ChatProjectChip, ChatProjectSelect, useChatProject } from "./project-select";
 import { Landing } from "./landing";
 import { SessionList, SessionRailHeader } from "./session-list";
 import { sessionDisplayTitle } from "./session-grouping";
@@ -119,7 +121,13 @@ export function ChatClient() {
 
   // Onboarding + limit surfaces.
   const [noKeysDismissed, setNoKeysDismissed] = useState(false);
-  const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  /** `?welcome=1` from onboarding step 2: point at step 3 (connect the CLI). */
+  const searchParams = useSearchParams();
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  /** A refused request the user can act on: spend cap, suspension, paused AI. */
+  const [block, setBlock] = useState<ChatBlock | null>(null);
+  /** The project new chats are created in (POST /api/chat/sessions). */
+  const { projects, projectId: newChatProjectId, setProjectId: setNewChatProjectId } = useChatProject();
 
   // The sessions rail used to be `hidden lg:flex` — no drawer, no toggle, so
   // on a phone there was no way to reach a previous chat at all. The whole
@@ -137,6 +145,8 @@ export function ChatClient() {
   } | null>(null);
   const contentRef = useRef("");
   const streamAbortRef = useRef<AbortController | null>(null);
+  /** Set by the Stop button so its abort keeps the partial reply. */
+  const userStoppedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -270,7 +280,7 @@ export function ChatClient() {
     if (busy) return;
     setBusy("new");
     try {
-      const created = await chatService.create({});
+      const created = await chatService.create(newChatProjectId ? { projectId: newChatProjectId } : {});
       streamAbortRef.current?.abort();
       router.push(`/chat/${created.session.id}`);
     } catch (err) {
@@ -297,7 +307,7 @@ export function ChatClient() {
     if (busy) return;
     setBusy("new");
     try {
-      const created = await chatService.create({});
+      const created = await chatService.create(newChatProjectId ? { projectId: newChatProjectId } : {});
       pendingPromptRef.current = prompt;
       streamAbortRef.current?.abort();
       router.push(`/chat/${created.session.id}`);
@@ -457,6 +467,13 @@ export function ChatClient() {
     if (sessionId && active) await sendMessage(prompt);
   }
 
+  /** Stop button: abort the stream and keep whatever text already arrived. */
+  function stopStreaming() {
+    if (!streaming) return;
+    userStoppedRef.current = true;
+    streamAbortRef.current?.abort();
+  }
+
   async function sendMessage(override?: string) {
     if (!sessionId || !active) return;
     const text = (override ?? draft).trim();
@@ -478,15 +495,51 @@ export function ChatClient() {
     };
 
     setDraft("");
+    setBlock(null);
     setMessages((prev) => [...prev.filter((m) => m.id !== placeholderId), uiUser, uiPlaceholder]);
     setStream({ placeholderId, content: "" });
     contentRef.current = "";
     nearBottomRef.current = true;
+    userStoppedRef.current = false;
 
     const controller = new AbortController();
     streamAbortRef.current = controller;
 
     let switchedFrom: UiMessage["switchedFrom"] | null = null;
+    let started: { model: string; provider: string } | null = null;
+    let settled = false;
+
+    /**
+     * End the turn without a saved reply. Text that already streamed is kept
+     * (an error or a Stop must never wipe what the user could read a moment
+     * ago); with no text and no error, the empty draft is simply removed.
+     */
+    const settle = ({ error, note }: { error?: string; note?: string }) => {
+      if (settled) return;
+      settled = true;
+      const partial = contentRef.current;
+      setMessages((prev) => {
+        const rest = prev.filter((m) => m.id !== placeholderId);
+        if (!partial && !error) return rest;
+        return [
+          ...rest,
+          {
+            id: placeholderId,
+            role: "assistant" as const,
+            content: partial,
+            model: started?.model,
+            provider: started?.provider,
+            error: error ?? null,
+            note: note ?? null,
+            streaming: false,
+            createdAt: Date.now(),
+            switchedFrom: switchedFrom ?? undefined,
+          },
+        ];
+      });
+      if (partial) setLastReply({ userText: text, text: partial });
+      setStream(null);
+    };
 
     const applyDelta = (delta: string) => {
       contentRef.current += delta;
@@ -498,6 +551,7 @@ export function ChatClient() {
     const onEvent = (event: ChatEvent) => {
       switch (event.type) {
         case "start":
+          started = { model: event.model, provider: event.provider };
           setStream((s) =>
             s && s.placeholderId === placeholderId
               ? { ...s, model: event.model, provider: event.provider }
@@ -515,6 +569,7 @@ export function ChatClient() {
           };
           break;
         case "done": {
+          settled = true;
           const done = toUi(event.message);
           setLastReply({ userText: text, text: event.message.content });
           setMessages((prev) => [
@@ -533,35 +588,19 @@ export function ChatClient() {
             );
           }
           setStream(null);
-          void refreshSessions();
           break;
         }
         case "error": {
-          const partial = contentRef.current;
-          const errored: UiMessage = {
-            id: placeholderId,
-            role: "assistant",
-            content: partial,
-            error: event.message,
-            streaming: false,
-            createdAt: Date.now(),
-            switchedFrom: switchedFrom ?? undefined,
-          };
-          setMessages((prev) => [
-            ...prev.filter((m) => m.id !== placeholderId),
-            ...(partial.length > 0 ? [] : [errored]),
-          ]);
-          if (partial.length > 0) {
-            setMessages((prev) => [...prev, errored]);
-          }
-          setStream(null);
+          const refused = chatBlockFor(0, event.code, event.message);
+          if (refused) setBlock(refused);
+          settle({ error: refused?.message ?? event.message });
           break;
         }
       }
     };
 
     try {
-      await streamChatMessage({
+      const end = await streamChatMessage({
         sessionId,
         content: text,
         model: active.defaultModel ?? undefined,
@@ -569,40 +608,42 @@ export function ChatClient() {
         signal: controller.signal,
         onEvent,
       });
+      if (end === "eof") {
+        // The connection closed with no final frame (proxy timeout, deploy,
+        // dropped network). Keep the text and say so instead of leaving a
+        // reply that looks like it is still being written.
+        settle(
+          contentRef.current
+            ? { note: "The connection closed before this reply finished." }
+            : { error: "The reply did not arrive. Send it again." },
+        );
+      }
     } catch (err) {
-      // An intentional abort (model switched mid-stream) is a clean reset —
-      // the temporary draft is already gone; do not surface it as an error.
       if (err instanceof DOMException && err.name === "AbortError") {
-        setStream(null);
+        if (userStoppedRef.current) {
+          settle({ note: "Stopped." });
+        } else {
+          // Model switch or navigation: chooseModel already dropped the draft.
+          settled = true;
+          setStream(null);
+        }
         return;
       }
-      const hasContent = contentRef.current.length > 0;
       const msg = err instanceof Error ? err.message : "";
+      const status = err instanceof ApiClientError ? err.status : 0;
       const code = err instanceof ApiClientError ? err.code : "";
-      // Surface the Upgrade / Top-up surface for usage-limit errors.
-      if (code === "demo_daily_limit_reached" || code === "budget_exceeded") {
-        setLimitNotice(msg || "Your usage limit was reached.");
-      }
-      const friendlyMsg =
-        /fetch|network|ECONNREFUSED|Failed to fetch/i.test(msg)
-          ? "Cannot reach the API server. Make sure the backend is running."
+      const refused = chatBlockFor(status, code, msg);
+      if (refused) setBlock(refused);
+      const friendlyMsg = refused
+        ? refused.message
+        : /fetch|network|ECONNREFUSED|Failed to fetch/i.test(msg)
+          ? "Cannot reach the API server. Check your connection and try again."
           : msg || "Could not reach the chat server.";
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== placeholderId),
-        ...(hasContent ? [] : [
-          {
-            id: placeholderId,
-            role: "assistant" as const,
-            content: contentRef.current,
-            error: friendlyMsg,
-            createdAt: Date.now(),
-            switchedFrom: switchedFrom ?? undefined,
-          },
-        ]),
-      ]);
-      setStream(null);
+      settle({ error: friendlyMsg });
     } finally {
-      setStream(null);
+      if (streamAbortRef.current === controller) streamAbortRef.current = null;
+      userStoppedRef.current = false;
+      setStream((s) => (s && s.placeholderId === placeholderId ? null : s));
       void refreshSessions();
     }
   }
@@ -645,6 +686,13 @@ export function ChatClient() {
           )}
         >
           <SessionRailHeader count={sessions.length} onNew={newSession} busy={busy === "new"} />
+          <ChatProjectSelect
+            id="chat-project-rail"
+            projects={projects}
+            value={newChatProjectId}
+            onChange={setNewChatProjectId}
+            className="border-b border-border px-3 py-2"
+          />
 
           <SessionList
             sessions={sessions}
@@ -703,6 +751,15 @@ export function ChatClient() {
             onStart={(prompt) => void startWithPrompt(prompt)}
             onOpenRescue={() => setRescueOpen(true)}
             busy={busy}
+            projectSlot={
+              <ChatProjectSelect
+                id="chat-project-landing"
+                projects={projects}
+                value={newChatProjectId}
+                onChange={setNewChatProjectId}
+                className="w-full max-w-xs"
+              />
+            }
           />
         ) : (
           <>
@@ -728,6 +785,7 @@ export function ChatClient() {
                       <LifeBuoy className="h-3 w-3" /> Rescue import
                     </span>
                   ) : null}
+                  {active.projectId ? <ChatProjectChip projectId={active.projectId} projects={projects} /> : null}
                 </div>
                 {/* Metadata only when it exists — "0 messages · $0.00" on a
                     brand-new thread is noise, not information. The model is NOT
@@ -787,6 +845,31 @@ export function ChatClient() {
               />
             </div>
 
+            {searchParams?.get("welcome") === "1" && active.projectId && !welcomeDismissed ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-brand/20 bg-brand/[0.06] px-4 py-2 text-[12.5px] text-ink md:px-5"
+              >
+                <span className="min-w-0 flex-1">
+                  Your project is ready and this chat uses its brief. Last step: connect the lf CLI to the same project.
+                </span>
+                <Link
+                  href={`/onboarding?step=cli&project=${encodeURIComponent(active.projectId)}`}
+                  className="shrink-0 font-semibold text-brand underline-offset-2 hover:underline"
+                >
+                  Connect the CLI →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setWelcomeDismissed(true)}
+                  aria-label="Dismiss setup hint"
+                  className="shrink-0 rounded text-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
+
             {/* Messages */}
             <div
               ref={scrollRef}
@@ -841,13 +924,14 @@ export function ChatClient() {
               </div>
             </div>
 
-            {/* Access notices: onboarding when no key, or limit reached. */}
+            {/* Access notices: onboarding when no key, or a refused request
+                (402 spend cap, 403 suspended account or paused AI). */}
             <div className="mx-auto w-full max-w-3xl px-4 md:px-6">
-              {limitNotice ? (
+              {block ? (
                 <ChatAccessNotice
-                  variant="limit"
-                  message={limitNotice}
-                  onDismiss={() => setLimitNotice(null)}
+                  variant={block.kind}
+                  message={block.message}
+                  onDismiss={() => setBlock(null)}
                   className="mb-3"
                 />
               ) : !noKeysDismissed && health.length > 0 && !hasAnyUsableProvider(health) ? (
@@ -870,6 +954,8 @@ export function ChatClient() {
                 value={draft}
                 onChange={setDraft}
                 onSend={() => sendMessage()}
+                onStop={stopStreaming}
+                streaming={streaming}
                 onOpenModel={() => setPickerOpen(true)}
                 onImprove={() => runImprove()}
                 onSaveMemory={() => void saveMemory()}

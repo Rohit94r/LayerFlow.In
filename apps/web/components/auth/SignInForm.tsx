@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { Loader2, Mail, Lock, User as UserIcon, Eye, EyeOff } from "@/components/ui/icons";
 import { Wordmark } from "@/components/ui/logo";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import SignInFlowField from "@/components/auth/SignInFlowField";
+import { ResendVerification, verificationCallbackUrl } from "@/components/auth/ResendVerification";
 import { signIn, signUp } from "@/lib/auth-client";
 import { ApiClientError } from "@/lib/api/client";
 import { getApiBaseUrl, getAuthBaseUrl, isLocalWebHost, isProductionWebHost, pingApi } from "@/lib/api/config";
+import { withNext } from "@/lib/auth/next-path";
 
 type Mode = "signin" | "signup";
+
+/** What a user sees when the network or backend fails. No env var names. */
+const UNREACHABLE = "We couldn't reach LayerFlow. Check your connection and try again in a moment.";
 
 function looksLikeDbConnectivity(message: string): boolean {
   return /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|Failed query|Internal Server Error|getaddrinfo|connection terminated|Neon/i.test(
@@ -19,56 +23,58 @@ function looksLikeDbConnectivity(message: string): boolean {
   );
 }
 
-function friendlyError(err: unknown, onProduction: boolean): string {
+/**
+ * Turn a thrown error into one sentence. Infra hints (env names, URLs) are
+ * shown only on a local dev host, where the reader is the developer.
+ */
+function friendlyError(err: unknown, localDev: boolean): string {
   if (err instanceof TypeError && /fetch|network|failed/i.test(err.message)) {
-    if (onProduction) {
-      return "Could not reach LayerFlow auth. Check that Vercel has DATABASE_URL, BETTER_AUTH_SECRET, and WEB_URL set, then redeploy.";
-    }
-    return `Could not reach the LayerFlow API at ${getApiBaseUrl()}. Run npm run dev in the LayerFlow folder and wait for "API connected".`;
+    return localDev
+      ? `Could not reach the LayerFlow API at ${getApiBaseUrl()}. Run pnpm dev and wait for the API to start.`
+      : UNREACHABLE;
   }
-  if (err instanceof ApiClientError) {
-    if (looksLikeDbConnectivity(err.message)) {
-      return onProduction
-        ? "Auth could not reach the database. Wait a moment and try again."
-        : "Could not reach the Neon database (DNS/network). Check connectivity and DATABASE_URL, then retry.";
-    }
-    return err.message;
-  }
-  if (err instanceof Error && err.message) {
-    if (looksLikeDbConnectivity(err.message)) {
-      return onProduction
-        ? "Auth could not reach the database. Wait a moment and try again."
-        : "Could not reach the Neon database (DNS/network). Check connectivity and DATABASE_URL, then retry.";
-    }
-    return err.message;
-  }
-  return "Sign-in failed. Try again.";
-}
-
-function friendlyAuthResultError(
-  message: string | undefined,
-  onProduction: boolean,
-): string {
+  const message = err instanceof ApiClientError || err instanceof Error ? err.message : "";
   if (message && looksLikeDbConnectivity(message)) {
-    return onProduction
-      ? "Auth could not reach the database. Wait a moment and try again."
-      : "Could not reach the Neon database (DNS/network). Check connectivity and DATABASE_URL, then retry.";
+    return localDev ? "Could not reach the database. Check DATABASE_URL and retry." : UNREACHABLE;
   }
-  return message || "Sign-in failed. Try again.";
+  return message || "Something went wrong. Try again.";
 }
 
-export default function SignInForm() {
-  const searchParams = useSearchParams();
-  const next = searchParams.get("next") || "/home";
-  const [mode, setMode] = useState<Mode>("signin");
+function friendlyAuthResultError(message: string | undefined, localDev: boolean, fallback: string): string {
+  if (message && looksLikeDbConnectivity(message)) {
+    return localDev ? "Could not reach the database. Check DATABASE_URL and retry." : UNREACHABLE;
+  }
+  return message || fallback;
+}
+
+/**
+ * Email + password (and Google) sign-in / sign-up.
+ *
+ * `next` is the already-validated path to return to (see safeNextPath) — it
+ * keeps its query string, so a team invite survives the round trip. When no
+ * `next` was given, sign-in returns to /home and sign-up goes to onboarding.
+ *
+ * Sign-up with email verification on: Better Auth creates the user but no
+ * session, so the form sends the user to /check-email instead of the app.
+ */
+export default function SignInForm({
+  initialMode = "signin",
+  next: explicitNext = null,
+  notice = null,
+}: {
+  initialMode?: Mode;
+  next?: string | null;
+  notice?: string | null;
+}) {
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const next = explicitNext ?? (mode === "signup" ? "/onboarding" : "/home");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(notice);
+  const [unverified, setUnverified] = useState<string | null>(null);
   const [apiUp, setApiUp] = useState<boolean | null>(null);
-  // The server's own words when the probe fails. A generic "check failed" tells
-  // you nothing; "DATABASE_URL unreachable" tells you what to fix.
   const [probeError, setProbeError] = useState<string | null>(null);
-  const [localDev, setLocalDev] = useState(true);
+  const [localDev, setLocalDev] = useState(false);
   const [productionSite, setProductionSite] = useState(false);
   const [apiUpstream, setApiUpstream] = useState<string | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
@@ -96,10 +102,8 @@ export default function SignInForm() {
     setLocalDev(isLocalWebHost(host));
     setProductionSite(isProductionWebHost(host));
 
-    // Check which social providers are configured on the backend. The
-    // googleRedirectUri value is the EXACT URI the server will send to Google —
-    // it must be registered in Google Cloud Console, or sign-in fails with
-    // 400 redirect_uri_mismatch. Show it so a mismatch is obvious here.
+    // Which social providers are configured on the backend. On a dev host the
+    // exact redirect URI is shown so a Google console mismatch is obvious.
     fetch("/api/auth-config")
       .then((r) => (r.ok ? r.json() : {}))
       .then((data: { googleEnabled?: boolean; googleRedirectUri?: string }) => {
@@ -112,7 +116,7 @@ export default function SignInForm() {
 
     const onProd = isProductionWebHost(host);
 
-    // API may start a few seconds after Next (local) or after Fly cold start (prod).
+    // The API may start a few seconds after Next (local) or after a cold start.
     let cancelled = false;
     const maxAttempts = onProd ? 6 : 8;
     const run = async (attempt: number) => {
@@ -136,6 +140,7 @@ export default function SignInForm() {
     setMode(m);
     setError(null);
     setInfo(null);
+    setUnverified(null);
   };
 
   const validateForm = (): string | null => {
@@ -155,10 +160,21 @@ export default function SignInForm() {
     return null;
   };
 
+  /*
+   * Navigation after auth is a full page load, deliberately: the session
+   * cookie has only just changed, and a client-side transition would reuse
+   * the React tree (and any server component) built before sign-in.
+   */
+  const go = (path: string) => {
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = `${window.location.origin}${path}`;
+  };
+
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfo(null);
+    setUnverified(null);
 
     const validationError = validateForm();
     if (validationError) {
@@ -166,19 +182,16 @@ export default function SignInForm() {
       return;
     }
 
-    setLoading(true);
-
     if (authBlocked) {
-      setError(
-        "LayerFlow backend is not ready on this host. Confirm Vercel env (DATABASE_URL, BETTER_AUTH_*, WEB_URL) and redeploy.",
-      );
-      setLoading(false);
+      setError(UNREACHABLE);
       return;
     }
 
+    setLoading(true);
+
     // Soft check — warn but don't block on local.
     const ok = await checkApi();
-    if (!ok) {
+    if (!ok && localDev) {
       setInfo(
         `Heads up: the API health check failed. Still trying ${mode === "signup" ? "sign-up" : "sign-in"} via ${apiLabel}…`,
       );
@@ -186,69 +199,46 @@ export default function SignInForm() {
 
     try {
       if (mode === "signup") {
+        const address = email.trim();
         const result = await signUp.email({
           name: name.trim(),
-          email: email.trim(),
+          email: address,
           password,
-          callbackURL: next.startsWith("/")
-            ? `${window.location.origin}${next}`
-            : next,
+          // Where the emailed verification link lands.
+          callbackURL: verificationCallbackUrl(next),
         });
         if (result?.error) {
-          setError(
-            friendlyAuthResultError(
-              result.error.message || "Sign-up failed. Try again.",
-              productionSite,
-            ),
-          );
+          setError(friendlyAuthResultError(result.error.message, localDev, "Sign-up failed. Try again."));
           setLoading(false);
           return;
         }
-        // Success — better-auth auto-signs-in when enabled; redirect.
-        /*
-         * A full page load, deliberately.
-         *
-         * router.push() would navigate client-side, but the session cookie
-         * has only just changed. A client-side transition reuses the React
-         * tree built before sign-in — stale user, stale workspace, and any
-         * server component already fetched pre-auth. Reloading rebuilds
-         * everything from the new cookie.
-         */
-        const dest = next.startsWith("/") ? next : "/home";
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.href = `${window.location.origin}${dest}`;
+        // No session token means the account must verify its email first.
+        if (!result?.data?.token) {
+          go(withNext(`/check-email?email=${encodeURIComponent(address)}`, next, "/onboarding"));
+          return;
+        }
+        go(next);
       } else {
         const result = await signIn.email({
           email: email.trim(),
           password,
-          // Persistent cookie with maxAge — omit or set false for a session-only cookie.
           rememberMe: true,
-          callbackURL: next.startsWith("/")
-            ? `${window.location.origin}${next}`
-            : next,
+          callbackURL: `${window.location.origin}${next}`,
         });
         if (result?.error) {
-          setError(
-            friendlyAuthResultError(result.error.message, productionSite),
-          );
+          if (result.error.code === "EMAIL_NOT_VERIFIED" || result.error.status === 403) {
+            setUnverified(email.trim());
+            setError("Verify your email first — open the link we sent you, or send a new one below.");
+          } else {
+            setError(friendlyAuthResultError(result.error.message, localDev, "Sign-in failed. Check your email and password."));
+          }
           setLoading(false);
           return;
         }
-        /*
-         * A full page load, deliberately.
-         *
-         * router.push() would navigate client-side, but the session cookie
-         * has only just changed. A client-side transition reuses the React
-         * tree built before sign-in — stale user, stale workspace, and any
-         * server component already fetched pre-auth. Reloading rebuilds
-         * everything from the new cookie.
-         */
-        const dest = next.startsWith("/") ? next : "/home";
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.href = `${window.location.origin}${dest}`;
+        go(next);
       }
     } catch (err) {
-      setError(friendlyError(err, productionSite));
+      setError(friendlyError(err, localDev));
       setLoading(false);
     }
   };
@@ -259,32 +249,28 @@ export default function SignInForm() {
     setInfo(null);
 
     if (authBlocked) {
-      setError(
-        "LayerFlow backend is not ready on this host. Confirm Vercel env (DATABASE_URL, BETTER_AUTH_*, WEB_URL) and redeploy.",
-      );
+      setError(UNREACHABLE);
       setLoading(false);
       return;
     }
 
     // Soft check only — never block sign-in on a false "offline" probe (local).
     const ok = await checkApi();
-    if (!ok) {
+    if (!ok && localDev) {
       setInfo(`Heads up: API health check failed. Still trying Google sign-in via ${apiLabel}…`);
     }
 
     try {
       const result = await signIn.social({
         provider: "google",
-        callbackURL: next.startsWith("/")
-          ? `${window.location.origin}${next}`
-          : next,
+        callbackURL: `${window.location.origin}${next}`,
       });
       if (result?.error) {
         const msg = result.error.message || "";
         if (/provider|not enabled|configured|client_id/i.test(msg)) {
-          setError("Google sign-in is not configured on this environment yet. Please use email & password above.");
+          setError("Google sign-in is not available here yet. Use email and password instead.");
         } else {
-          setError(friendlyAuthResultError(msg, productionSite));
+          setError(friendlyAuthResultError(msg, localDev, "Google sign-in failed. Try again."));
         }
         setLoading(false);
         return;
@@ -293,9 +279,9 @@ export default function SignInForm() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/provider|not enabled|configured|client_id/i.test(msg)) {
-        setError("Google sign-in is not configured on this environment yet. Please use email & password above.");
+        setError("Google sign-in is not available here yet. Use email and password instead.");
       } else {
-        setError(friendlyError(err, productionSite));
+        setError(friendlyError(err, localDev));
       }
       setLoading(false);
     }
@@ -345,41 +331,27 @@ export default function SignInForm() {
                 role="status"
                 className="mt-5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-sm text-amber-700 dark:text-amber-400"
               >
-                <p className="font-medium">
-                  {productionSite ? "Backend health check failed" : "Local API not connected"}
-                </p>
-                <p className="mt-1 text-xs leading-5 opacity-90">
-                  {productionSite ? (
-                    <>
-                      Could not verify the database on{" "}
-                      <strong>layerflow.dev</strong>. Workspace API runs
-                      same-origin (no{" "}
-                      <code className="font-mono">api.layerflow.dev</code>{" "}
-                      required).
+                {localDev ? (
+                  <>
+                    <p className="font-medium">Local API not connected</p>
+                    <p className="mt-1 text-xs leading-5 opacity-90">
+                      Run <code className="font-mono">pnpm dev</code> in the LayerFlow folder
+                      (web + API + worker). Target: <code className="font-mono">{apiLabel}</code>
                       {probeError ? (
                         <>
-                          {" "}Server said:{" "}
-                          <code className="font-mono text-[10px]">{probeError}</code>.
+                          {" "}· Server said: <code className="font-mono text-[10px]">{probeError}</code>
                         </>
                       ) : null}
-                      {googleRedirectUri ? (
-                        <>
-                          {" "}Google redirect URI:{" "}
-                          <code className="font-mono text-[10px]">
-                            {googleRedirectUri}
-                          </code>
-                          .
-                        </>
-                      ) : null}
-                    </>
-                  ) : (
-                    <>
-                      Run <code className="font-mono">pnpm dev</code> in the
-                      LayerFlow folder (starts web + API + worker). Target:{" "}
-                      <code className="font-mono">{apiLabel}</code>
-                    </>
-                  )}
-                </p>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-medium">LayerFlow is having trouble right now</p>
+                    <p className="mt-1 text-xs leading-5 opacity-90">
+                      Signing in may fail for a minute. We&apos;ll keep checking.
+                    </p>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => void checkApi()}
@@ -444,6 +416,14 @@ export default function SignInForm() {
                 </div>
               </Field>
 
+              {mode === "signin" ? (
+                <p className="text-right text-xs">
+                  <Link href="/forgot-password" className="text-brand hover:underline">
+                    Forgot password?
+                  </Link>
+                </p>
+              ) : null}
+
               {mode === "signup" && (
                 <Field icon={<Lock className="h-4 w-4" />} label="Confirm password">
                   <input
@@ -483,9 +463,9 @@ export default function SignInForm() {
 
             {/* Google */}
             {googleEnabled === false ? (
-              <div className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-border bg-surface/50 px-4 py-3 text-sm text-muted opacity-60 cursor-not-allowed select-none">
+              <div className="flex w-full cursor-not-allowed select-none items-center justify-center gap-2.5 rounded-xl border border-border bg-surface/50 px-4 py-3 text-sm text-muted opacity-60">
                 <GoogleIcon />
-                Google sign-in not configured
+                Google sign-in not available
               </div>
             ) : (
               <button
@@ -499,32 +479,15 @@ export default function SignInForm() {
               </button>
             )}
 
-            {productionSite && googleRedirectUri ? (
-              <p className="mt-2 text-center text-[10.5px] leading-4 text-faint">
-                Registered Google redirect URI:{" "}
-                <code className="font-mono">{googleRedirectUri}</code>
-              </p>
-            ) : null}
-
-            {/* Local dev: the redirect URI sent to Google is the localhost one,
-                which is almost certainly NOT the URI registered in Google Cloud
-                Console (that one is https://layerflow.dev/...). Clicking through
-                lands on Google's "Access blocked" page, which looks like a
-                broken app rather than a console setting. Say so up front. */}
+            {/* Local dev only: the redirect URI sent to Google is the localhost
+                one, which is usually not registered in Google Cloud Console. */}
             {!productionSite && localDev && googleRedirectUri ? (
               <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-[11px] leading-4 text-amber-700 dark:text-amber-400">
                 <p className="font-medium">Local sign-in with Google needs one setup step</p>
                 <p className="mt-1">
-                  Google only accepts a redirect URI that is registered in Google
-                  Cloud Console, and yours currently holds the{" "}
-                  <code className="font-mono">layerflow.dev</code> one. Add this exact
-                  value to <em>Authorized redirect URIs</em>:
+                  Add this exact value to <em>Authorized redirect URIs</em> in Google Cloud Console:
                 </p>
                 <code className="mt-1 block break-all font-mono">{googleRedirectUri}</code>
-                <p className="mt-1">
-                  Until then, use email and password below — that path works locally
-                  without Google.
-                </p>
               </div>
             ) : null}
 
@@ -536,7 +499,7 @@ export default function SignInForm() {
                   <button
                     type="button"
                     onClick={() => switchMode("signup")}
-                    className="text-brand font-medium hover:underline"
+                    className="font-medium text-brand hover:underline"
                   >
                     Create one
                   </button>
@@ -547,7 +510,7 @@ export default function SignInForm() {
                   <button
                     type="button"
                     onClick={() => switchMode("signin")}
-                    className="text-brand font-medium hover:underline"
+                    className="font-medium text-brand hover:underline"
                   >
                     Sign in
                   </button>
@@ -573,9 +536,22 @@ export default function SignInForm() {
               </p>
             )}
 
+            {unverified ? (
+              <div className="mt-3">
+                <ResendVerification email={unverified} next={explicitNext} />
+              </div>
+            ) : null}
+
             <p className="mt-6 text-center text-xs leading-5 text-faint">
-              By continuing, you agree to our Terms and Privacy Policy. First
-              sign-in creates your workspace automatically.
+              By continuing, you agree to our{" "}
+              <Link href="/terms" className="underline hover:text-muted">
+                Terms
+              </Link>{" "}
+              and{" "}
+              <Link href="/privacy" className="underline hover:text-muted">
+                Privacy Policy
+              </Link>
+              .
             </p>
           </div>
 

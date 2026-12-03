@@ -1,28 +1,25 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Loader2 } from "@/components/ui/icons";
+import type { Project } from "@layerflow/contracts";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { Field, Input, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ApiClientError } from "@/lib/api/client";
-import type { Domain } from "@/lib/api/types";
-import { workspaceService } from "@/lib/services/workspace";
+import { projectsService } from "@/lib/services/projects";
 
+/** Create a project (POST /api/projects/quick) with an optional brief. */
 export function ProjectFormModal({
   open,
   onClose,
-  domains,
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
-  domains: Domain[];
-  onCreated: () => void;
+  onCreated: (project: Project) => void;
 }) {
   const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [domainId, setDomainId] = useState(domains[0]?.id ?? "");
+  const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,13 +29,16 @@ export function ProjectFormModal({
     setBusy(true);
     setError(null);
     try {
-      await workspaceService.createProject({ name: name.trim(), description: description.trim() || undefined, domainId });
+      const project = await projectsService.quickCreate({
+        name: name.trim(),
+        ...(brief.trim() ? { brief: brief.trim() } : {}),
+      });
       setName("");
-      setDescription("");
-      onCreated();
+      setBrief("");
+      onCreated(project);
       onClose();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not create project. Try again.");
+      setError(err instanceof ApiClientError ? err.message : "Could not create the project. Try again.");
     } finally {
       setBusy(false);
     }
@@ -49,44 +49,39 @@ export function ProjectFormModal({
       open={open}
       onClose={onClose}
       title="New project"
-      description="Projects group the rescues, prompts and learnings of one piece of work."
+      description="A project is the shared context for your chats, the lf CLI and agents."
     >
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Name" hint="e.g. Landing page copy">
+        <Field label="Name" hint="e.g. Checkout redesign">
           <Input
             id="project-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Project name"
+            maxLength={120}
             autoFocus
             required
           />
         </Field>
-        <Field label="Domain">
-          <Select id="project-domain" value={domainId} onChange={(e) => setDomainId(e.target.value)}>
-            {domains.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Description (optional)">
+        <Field label="Brief (optional)" hint="What you're building, the stack, constraints. You can edit it later.">
           <Textarea
-            id="project-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="What is this project about?"
-            rows={3}
+            id="project-brief"
+            value={brief}
+            onChange={(e) => setBrief(e.target.value)}
+            rows={4}
+            maxLength={20_000}
           />
         </Field>
-        {error ? <p className="text-xs font-medium text-danger">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="text-xs font-medium text-rose-500">
+            {error}
+          </p>
+        ) : null}
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={busy || !name.trim()}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          <Button type="submit" size="sm" disabled={!name.trim()} loading={busy}>
             Create project
           </Button>
         </div>

@@ -24,6 +24,15 @@ const SIZES: Record<Size, string> = {
   lg: "px-6 py-3.5 text-base",
 };
 
+const BASE =
+  "inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50";
+
+/** Button styling for a link (`<Link className={buttonClassName(...)}>`), so a
+ *  navigation never has to nest a <button> inside an <a>. */
+export function buttonClassName(variant: Variant = "primary", size: Size = "md", className?: string) {
+  return cn(BASE, VARIANTS[variant], SIZES[size], "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand", className);
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
@@ -41,7 +50,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       disabled={disabled || loading}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50",
+        BASE,
         VARIANTS[variant],
         SIZES[size],
         className,

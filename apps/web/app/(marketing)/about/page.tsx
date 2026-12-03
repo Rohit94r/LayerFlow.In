@@ -218,7 +218,7 @@ export default function AboutPage() {
                   clients.
                 </p>
                 <Link
-                  href="/sign-in"
+                  href="/sign-up"
                   className="group mt-2 inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgba(249,115,22,0.4)] transition-transform hover:-translate-y-px"
                 >
                   Start free <ArrowRight size={16} />

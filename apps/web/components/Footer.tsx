@@ -64,36 +64,36 @@ export default function Footer() {
             <span className="foot-heading">
               Product
             </span>
-            <a
+            <Link
               className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/sign-in"
             >
               Web Workspace
-            </a>
-            <a
+            </Link>
+            <Link
               className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/#terminal"
             >
               Terminal CLI
-            </a>
-            <a
+            </Link>
+            <Link
               className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/#features"
             >
               Chat Rescue
-            </a>
-            <a
+            </Link>
+            <Link
               className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/#how"
             >
               How it works
-            </a>
-            <a
+            </Link>
+            <Link
               className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/#pricing"
             >
               Pricing
-            </a>
+            </Link>
           </nav>
 
           {/* Column 2: Resources */}
@@ -146,12 +146,12 @@ export default function Footer() {
             >
               Terms of Service
             </a>
-            <a
+            <Link
               className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
               href="/docs"
             >
               BYOK Security Model
-            </a>
+            </Link>
           </nav>
         </div>
 

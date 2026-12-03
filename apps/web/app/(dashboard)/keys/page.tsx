@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field, Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/ui/error-state";
 import { modelService } from "@/lib/services/models";
@@ -196,6 +197,7 @@ function PlatformKeysPanel() {
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [confirming, setConfirming] = useState<PlatformKey | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -255,6 +257,7 @@ function PlatformKeysPanel() {
       setFormError(err instanceof Error ? err.message : "Could not revoke the key.");
     } finally {
       setBusy(false);
+      setConfirming(null);
     }
   }
 
@@ -455,10 +458,10 @@ function PlatformKeysPanel() {
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    aria-label="Revoke key"
+                    aria-label={`Revoke key ${k.name}`}
                     disabled={busy}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-rose-400 disabled:opacity-50"
-                    onClick={() => void revoke(k.id)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-rose-400 focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50"
+                    onClick={() => setConfirming(k)}
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -472,6 +475,18 @@ function PlatformKeysPanel() {
           Platform keys are hashed with HMAC-SHA256 at rest — LayerFlow never stores the raw key. Revoking a key
           immediately blocks new gateway requests made with it.
         </p>
+        <ConfirmDialog
+          open={confirming !== null}
+          title={`Revoke "${confirming?.name ?? "key"}"?`}
+          confirmLabel="Revoke key"
+          destructive
+          busy={busy}
+          onConfirm={() => confirming && void revoke(confirming.id)}
+          onCancel={() => setConfirming(null)}
+        >
+          Anything using it — the lf CLI on a machine, scripts, the gateway — stops working at once. This
+          can&apos;t be undone; you would create a new key instead.
+        </ConfirmDialog>
       </PanelBody>
     </Panel>
   );
@@ -489,6 +504,7 @@ function PrivateOwnKeysPanel() {
   const [provider, setProvider] = useState(PROVIDERS[0]?.[0] ?? "");
   const [secret, setSecret] = useState("");
   const [label, setLabel] = useState("");
+  const [confirming, setConfirming] = useState<ProviderKey | null>(null);
   const secretRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -551,6 +567,7 @@ function PrivateOwnKeysPanel() {
       setFormError(err instanceof Error ? err.message : "Could not revoke the key.");
     } finally {
       setBusy(false);
+      setConfirming(null);
     }
   }
 
@@ -613,10 +630,10 @@ function PrivateOwnKeysPanel() {
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label="Revoke key"
+                      aria-label={`Remove key ${k.label}`}
                       disabled={busy}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-rose-400 disabled:opacity-50"
-                      onClick={() => void revoke(k.id)}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-rose-400 focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50"
+                      onClick={() => setConfirming(k)}
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -679,6 +696,18 @@ function PrivateOwnKeysPanel() {
             )}
           </>
         )}
+        <ConfirmDialog
+          open={confirming !== null}
+          title={`Remove "${confirming?.label ?? "key"}"?`}
+          confirmLabel="Remove key"
+          destructive
+          busy={busy}
+          onConfirm={() => confirming && void revoke(confirming.id)}
+          onCancel={() => setConfirming(null)}
+        >
+          LayerFlow deletes its encrypted copy and stops using it for chat and agents. The key stays valid at your
+          provider; revoke it there too if it may have leaked.
+        </ConfirmDialog>
       </PanelBody>
     </Panel>
   );
