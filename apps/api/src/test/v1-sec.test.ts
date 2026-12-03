@@ -480,6 +480,158 @@ describe("D3 — remote terminal when enabled", () => {
   });
 });
 
+// ── D6: email verification, password reset, admin ───────────────
+
+describe("D6 — email verification and password reset", () => {
+  const sent: Array<{ to: string[]; subject: string; text?: string }> = [];
+
+  beforeAll(async () => {
+    const { getEnv } = await import("../config/env");
+    const { setEmailFetch } = await import("../services/email/resend");
+    // A Resend key makes sendEmail call the (stubbed) HTTP transport, which
+    // captures every message the auth flow sends.
+    (getEnv() as unknown as Record<string, unknown>).RESEND_API_KEY = "re_test_key";
+    setEmailFetch((async (_url: unknown, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ id: "email_1" }), { status: 200 });
+    }) as typeof fetch);
+  });
+
+  afterAll(async () => {
+    const { getEnv } = await import("../config/env");
+    const { resetEmailFetch } = await import("../services/email/resend");
+    (getEnv() as unknown as Record<string, unknown>).RESEND_API_KEY = undefined;
+    resetEmailFetch();
+  });
+
+  const authHeaders = { "content-type": "application/json", "x-forwarded-for": "203.0.113.60" };
+  const linkIn = (subject: RegExp, to: string) => {
+    const mail = [...sent].reverse().find((m) => subject.test(m.subject) && m.to.includes(to));
+    const url = mail?.text?.match(/https?:\/\/\S+/)?.[0];
+    if (!url) throw new Error(`no ${subject} email for ${to}`);
+    return new URL(url);
+  };
+
+  it("withholds a session until the email is verified, then signs in", async () => {
+    const { app } = await setup();
+    const email = `verify-${Date.now()}@example.com`;
+
+    const signUp = await app.request("/api/auth/sign-up/email", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ email, password: "correct-horse-1", name: "New" }),
+    });
+    expect(signUp.status).toBe(200);
+    expect(signUp.headers.get("set-cookie") ?? "").not.toMatch(/session_token=[^;]+/);
+
+    const early = await app.request("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ email, password: "correct-horse-1" }),
+    });
+    expect(early.status).toBe(403);
+
+    const verify = linkIn(/confirm your email/i, email);
+    expect(verify.pathname).toBe("/api/auth/verify-email");
+    const verified = await app.request(verify.pathname + verify.search);
+    expect(verified.status).toBeLessThan(400);
+
+    const { db } = await import("../db/client");
+    const user = await db.query.users.findFirst({ where: (u, { eq }) => eq(u.email, email) });
+    expect(user?.emailVerified).toBe(true);
+
+    const signIn = await app.request("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ email, password: "correct-horse-1" }),
+    });
+    expect(signIn.status).toBe(200);
+  });
+
+  it("resets a password through an emailed one-time link", async () => {
+    const { app } = await setup();
+    const { db } = await import("../db/client");
+    const { users } = await import("../db/schema/auth");
+    const { eq } = await import("drizzle-orm");
+    const email = `reset-${Date.now()}@example.com`;
+    await app.request("/api/auth/sign-up/email", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ email, password: "old-password-1", name: "Reset" }),
+    });
+    await db.update(users).set({ emailVerified: true }).where(eq(users.email, email));
+
+    const ask = await app.request("/api/auth/request-password-reset", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ email, redirectTo: "/reset-password" }),
+    });
+    expect(ask.status).toBe(200);
+    const link = linkIn(/reset your layerflow password/i, email);
+    const token = link.pathname.split("/").pop()!;
+
+    const reset = await app.request("/api/auth/reset-password", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ token, newPassword: "new-password-2" }),
+    });
+    expect(reset.status).toBe(200);
+
+    const signIn = (password: string) =>
+      app.request("/api/auth/sign-in/email", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ email, password }),
+      });
+    expect((await signIn("old-password-1")).status).toBe(401);
+    expect((await signIn("new-password-2")).status).toBe(200);
+
+    // One-time: the same token does not work twice.
+    const again = await app.request("/api/auth/reset-password", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ token, newPassword: "third-password-3" }),
+    });
+    expect(again.status).toBe(400);
+  });
+});
+
+describe("D6 — platform admin needs a verified, allowlisted email", () => {
+  async function setAdminEmails(value: string | undefined) {
+    const { getEnv } = await import("../config/env");
+    (getEnv() as unknown as Record<string, unknown>).ADMIN_EMAILS = value;
+  }
+  afterAll(() => setAdminEmails(undefined));
+
+  it("has no built-in admin when ADMIN_EMAILS is unset", async () => {
+    const { getAdminEmails, isAdminUser } = await import("../config/admin");
+    await setAdminEmails(undefined);
+    expect(getAdminEmails()).toEqual([]);
+    expect(isAdminUser({ email: "rjdhav67@gmail.com", emailVerified: true })).toBe(false);
+  });
+
+  it("lets a verified allowlisted user into /api/admin/security, and nobody else", async () => {
+    const { app, createTestSession } = await setup();
+    const { db } = await import("../db/client");
+    const { users } = await import("../db/schema/auth");
+    const { eq } = await import("drizzle-orm");
+    const boss = await createTestSession({ email: "Boss@Example.com" });
+    const other = await createTestSession();
+    const audit = (cookie: string) => app.request("/api/admin/security/audit", { headers: { cookie } });
+
+    await setAdminEmails(undefined);
+    expect((await audit(boss.cookie)).status).toBe(403);
+
+    await setAdminEmails("boss@example.com");
+    expect((await audit(boss.cookie)).status).toBe(200);
+    expect((await audit(other.cookie)).status).toBe(403);
+
+    // Same address, unverified: someone signed up with the admin's email.
+    await db.update(users).set({ emailVerified: false }).where(eq(users.id, boss.userId));
+    expect((await audit(boss.cookie)).status).toBe(403);
+  });
+});
+
 // ── D9: AutoSubmit and the personal-Gmail path are gone ──────────
 
 describe("D9 — AutoSubmit removed", () => {

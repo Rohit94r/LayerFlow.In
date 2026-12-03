@@ -1,24 +1,25 @@
-import { DEFAULT_ADMIN_EMAILS } from "@layerflow/contracts";
 import { getEnv } from "./env";
 
 /**
- * Admin email allowlist. Override with comma-separated `ADMIN_EMAILS`
- * (e.g. `rjdhav67@gmail.com,other@example.com`). Defaults to the
- * product owner address so access works without extra env setup.
+ * Admin email allowlist, from comma-separated `ADMIN_EMAILS`. No default:
+ * unset means nobody is an admin.
  */
 export function getAdminEmails(): string[] {
-  const raw = getEnv().ADMIN_EMAILS?.trim();
-  if (!raw) {
-    return [...DEFAULT_ADMIN_EMAILS];
-  }
-  const parsed = raw
+  return (getEnv().ADMIN_EMAILS ?? "")
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  return parsed.length > 0 ? parsed : [...DEFAULT_ADMIN_EMAILS];
 }
 
 export function isAdminEmail(email: string | null | undefined): boolean {
   if (!email) return false;
   return getAdminEmails().includes(email.trim().toLowerCase());
+}
+
+/**
+ * An admin is an allowlisted address the user has proven they own. Without
+ * the verification check, anyone could sign up with an admin's address.
+ */
+export function isAdminUser(user: { email?: string | null; emailVerified?: boolean | null } | null | undefined): boolean {
+  return user?.emailVerified === true && isAdminEmail(user.email);
 }
