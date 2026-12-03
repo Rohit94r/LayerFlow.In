@@ -373,7 +373,7 @@ export async function agentUsage(workspaceId: string): Promise<
       lastRunStatus: sql<string | null>`(
         SELECT status FROM ai_agent_runs last_r
         WHERE last_r.agent_id = ai_agent_runs.agent_id
-          AND last_r.workspace_id = ai_agent_runs.workspace_id
+          AND last_r.workspace_id = ${workspaceId}
         ORDER BY last_r.created_at DESC, last_r.id DESC
         LIMIT 1
       )`,
