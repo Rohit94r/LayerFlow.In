@@ -948,8 +948,13 @@ export function ChatClient() {
               ) : null}
             </div>
 
-            {/* Composer */}
+            {/* Composer — CLI conversations are read-only here; they continue in the terminal. */}
             <div className="mx-auto w-full max-w-3xl px-4 pb-4 md:px-6">
+              {active.origin === "cli" ? (
+                <p role="note" className="rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
+                  This conversation came from the <code>lf</code> CLI. Continue it in your terminal; it syncs here.
+                </p>
+              ) : (
               <Composer
                 value={draft}
                 onChange={setDraft}
@@ -966,6 +971,7 @@ export function ChatClient() {
                 autoSwitch={autoSwitch}
                 onToggleAutoSwitch={(v) => toggleAuto(v)}
               />
+              )}
             </div>
           </>
         )}
