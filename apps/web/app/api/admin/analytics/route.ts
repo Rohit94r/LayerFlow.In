@@ -49,7 +49,7 @@ async function proxyToHono(request: Request) {
 async function handleSameOrigin(request: Request) {
   ensureVercelAuthEnv();
   const { auth } = await import("@layerflow/api/src/auth/index");
-  const { isAdminEmail } = await import("@layerflow/api/src/config/admin");
+  const { isAdminUser } = await import("@layerflow/api/src/config/admin");
   const { getAdminAnalytics } = await import(
     "@layerflow/api/src/services/admin/analytics"
   );
@@ -58,7 +58,7 @@ async function handleSameOrigin(request: Request) {
   if (!session) {
     return errorJson(401, "unauthorized", "Sign in required");
   }
-  if (!isAdminEmail(session.user.email)) {
+  if (!isAdminUser(session.user)) {
     return errorJson(403, "forbidden", "Not authorized");
   }
 

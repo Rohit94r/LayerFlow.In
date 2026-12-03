@@ -54,7 +54,6 @@ export default defineConfig([
       "apps/api/src/test/integration.test.ts",
       "apps/api/src/test/e2e-chat-flow.test.ts",
       "apps/api/src/test/multi-model.test.ts",
-      "apps/api/scripts/form-filler.ts",
     ],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",

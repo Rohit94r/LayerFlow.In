@@ -78,8 +78,17 @@ describe("security hardening (KEK rotation + audit + key scrubber)", () => {
     // Rotate to a NEW KEK: rows re-encrypted, plaintext only in memory.
     const oldKek = getEnv().PROVIDER_KEYS_KEK;
     const newKek = oldKek === "a".repeat(64) ? "b".repeat(64) : "a".repeat(64);
+    // An admin-managed platform key (V1) lives under the same KEK and must rotate too.
+    const { platformProviders } = await import("../db/schema/platform");
+    const { encryptSecret } = await import("../services/crypto");
+    const platformSecret = "sk-platform-rotation-0987654321";
+    await db.insert(platformProviders).values({ provider: "deepseek", ciphertext: encryptSecret(platformSecret), keyHint: "4321" });
+
     const result = await rotateProviderKeys(newKek);
-    expect(result).toEqual({ rotated: 1, failed: 0 });
+    expect(result).toEqual({ rotated: 2, failed: 0 });
+    const platformRow = await db.query.platformProviders.findFirst({ where: eq(platformProviders.provider, "deepseek") });
+    expect(decryptSecret(platformRow!.ciphertext!, newKek)).toBe(platformSecret);
+    await db.delete(platformProviders).where(eq(platformProviders.provider, "deepseek"));
 
     const row = await db.query.providerKeys.findFirst({
       where: eq(providerKeys.workspaceId, session.workspaceId),
@@ -102,7 +111,7 @@ describe("security hardening (KEK rotation + audit + key scrubber)", () => {
     logs = await listAuditLogs({});
     const rotationAudit = logs.find((l) => l.action === "provider_keys.vault_rotated");
     expect(rotationAudit).toBeTruthy();
-    expect(rotationAudit?.detail?.rotated).toBe(1);
+    expect(rotationAudit?.detail?.rotated).toBe(2);
   });
 
   it("revoking a provider key is audited", async () => {

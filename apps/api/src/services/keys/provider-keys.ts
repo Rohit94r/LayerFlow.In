@@ -4,9 +4,10 @@ import type { CreateProviderKeyRequest, ProviderKey } from "@layerflow/contracts
 import { PROVIDERS, type Provider } from "@layerflow/model-registry";
 import { db } from "../../db/client";
 import { providerKeys } from "../../db/schema/gateway";
+import { platformProviders } from "../../db/schema/platform";
 import { AppError } from "../../middleware/app-error";
 import { canUseManagedProvider } from "../../middleware/plan-limits";
-import { resolvePlatformKey } from "../platform/providers";
+import { invalidatePlatformProvidersCache, resolvePlatformKey } from "../platform/providers";
 import { writeAuditLog } from "../audit/log";
 import { decryptSecret, encryptSecret } from "../crypto";
 
@@ -197,6 +198,24 @@ export async function rotateProviderKeys(
       failed += 1;
     }
   }
+
+  // Admin-managed platform keys (V1 D5) live under the same KEK.
+  const platformRows = await db.query.platformProviders.findMany({
+    where: (p, { isNotNull }) => isNotNull(p.ciphertext),
+  });
+  for (const row of platformRows) {
+    try {
+      const plaintext = decryptSecret(row.ciphertext!);
+      await db
+        .update(platformProviders)
+        .set({ ciphertext: encryptSecret(plaintext, newKekHex) })
+        .where(eq(platformProviders.provider, row.provider));
+      rotated += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  invalidatePlatformProvidersCache();
 
   await writeAuditLog({
     actorType: "system",

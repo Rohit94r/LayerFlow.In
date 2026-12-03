@@ -646,8 +646,11 @@ describe("D9 — AutoSubmit removed", () => {
     expect(schema).not.toHaveProperty("formSubmissions");
     expect(schema).not.toHaveProperty("userProfiles");
 
-    const email = await import("../services/email/gmail");
-    expect(Object.keys(email)).toEqual(["sendAgentRunSummaryEmail"]);
+    // The personal-Gmail module is gone; run summaries use the shared transport.
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(new URL("../services/email/gmail.ts", import.meta.url))).toBe(false);
+    const email = await import("../services/email/agent-summary");
+    expect(email).toHaveProperty("sendAgentRunSummaryEmail");
   });
 });
 

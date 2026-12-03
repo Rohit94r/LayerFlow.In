@@ -26,7 +26,7 @@ import { canUseManagedProvider } from "../../middleware/plan-limits";
 import { recordActivity } from "../../services/workspace/activity";
 import { createNotification } from "../../services/notifications/notifications";
 import { workspaces } from "../../db/schema/tenancy";
-import { sendAgentRunSummaryEmail } from "../../services/email/gmail";
+import { sendAgentRunSummaryEmail } from "../../services/email/agent-summary";
 // Registration is an import side effect. Without this the `request_clarification`
 // tool never exists at runtime — no error, no tool, the agent just carries on
 // guessing, which is the exact failure this is meant to fix.

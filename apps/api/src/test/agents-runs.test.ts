@@ -18,7 +18,7 @@ const M = vi.hoisted(() => ({
 }));
 
 vi.mock("../services/runs/execute", () => ({ executeRun: M.executeRun }));
-vi.mock("../services/email/gmail", async (importOriginal) => ({
+vi.mock("../services/email/agent-summary", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   sendAgentRunSummaryEmail: M.sendEmail,
 }));

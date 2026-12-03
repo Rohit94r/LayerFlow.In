@@ -7,6 +7,7 @@ import {
   type UpdateBudgetScopesResponse,
 } from "@layerflow/contracts";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole } from "../../middleware/require-role";
 import {
   assertBudgetWithinPlanCap,
   buildCurrentBudgetResponse,
@@ -26,7 +27,7 @@ budgetsRouter.get("/current", async (c) => {
 });
 
 // PUT /api/budgets/current
-budgetsRouter.put("/current", async (c) => {
+budgetsRouter.put("/current", requireRole("admin"), async (c) => {
   const body = updateBudgetRequestSchema.parse(await c.req.json());
   await assertBudgetWithinPlanCap(c.get("workspaceId"), body.monthlyLimitMicro);
   const response = await updateCurrentBudget(c.get("workspaceId"), body);
@@ -51,7 +52,7 @@ budgetsRouter.get("/scopes", async (c) => {
 });
 
 // PUT /api/budgets/scopes
-budgetsRouter.put("/scopes", async (c) => {
+budgetsRouter.put("/scopes", requireRole("admin"), async (c) => {
   const body = updateBudgetScopesRequestSchema.parse(await c.req.json());
   const scopes = await replaceBudgetScopes(c.get("workspaceId"), body);
   const response: UpdateBudgetScopesResponse = { scopes };
