@@ -10,12 +10,19 @@
 #
 # Triggers: every push to main publishes `latest`; version tags (v*) also
 # publish a pinned tag so deploys can reference immutable images.
+#
+# Every build is also tagged `sha-<full 40-char commit sha>`. That is the tag
+# scripts/deploy.sh pulls (`deploy.sh <commit>`), so a deploy and a rollback
+# always name one exact, immutable build. `main-<short sha>` is kept for
+# anything that already uses it.
 name: docker
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Rebuild a commit by hand (e.g. after a failed run) without a new push.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -55,6 +62,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=main-
+            type=sha,prefix=sha-,format=long
 
       - name: Extract web image metadata
         id: meta-web
@@ -64,6 +72,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', 'main') }}
             type=sha,prefix=main-
+            type=sha,prefix=sha-,format=long
 
       - name: Build & push API (+ worker)
         uses: docker/build-push-action@v6
