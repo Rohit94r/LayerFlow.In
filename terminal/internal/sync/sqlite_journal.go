@@ -67,7 +67,7 @@ func (j *SQLJournal) MarkFailed(ctx context.Context, opID, reason string) error 
 			state = CASE
 				WHEN state = 'conflict' THEN 'conflict'
 				WHEN attempts + 1 >= 5 THEN 'conflict'
-				ELSE 'pending'
+				ELSE 'queued'
 			END
 		WHERE op_id = ?`, opID)
 	return err
@@ -76,7 +76,7 @@ func (j *SQLJournal) MarkFailed(ctx context.Context, opID, reason string) error 
 // Retry resets an operation so it is pushed again on the next sync.
 func (j *SQLJournal) Retry(ctx context.Context, opID string) error {
 	_, err := j.db.ExecContext(ctx,
-		`UPDATE sync_journal SET state = 'pending', attempts = 0 WHERE op_id = ?`, opID)
+		`UPDATE sync_journal SET state = 'queued', attempts = 0 WHERE op_id = ?`, opID)
 	return err
 }
 
@@ -87,7 +87,7 @@ func (j *SQLJournal) Append(ctx context.Context, op Operation) error {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
 	if op.State == "" {
-		op.State = "pending"
+		op.State = StateQueued
 	}
 	_, err = j.db.ExecContext(ctx, `
 		INSERT OR REPLACE INTO sync_journal
