@@ -1,6 +1,5 @@
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import type { Context } from "hono";
 import { randomBytes } from "node:crypto";
 import {
   acceptInvitationRequestSchema,
@@ -12,6 +11,7 @@ import { db } from "../../db/client";
 import { users } from "../../db/schema/auth";
 import { invitations, workspaceMembers } from "../../db/schema/tenancy";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole, workspaceRole } from "../../middleware/require-role";
 import { AppError } from "../../middleware/app-error";
 import { inviteEmail } from "../../services/email/templates";
 import { sendEmail } from "../../services/email/resend";
@@ -34,23 +34,6 @@ export const teamRouter = new Hono<AppEnv>();
 
 teamRouter.use(requireAuth);
 
-/** Role guard: throws unless the caller holds at least the given role. */
-async function requireRole(c: Context<AppEnv>, min: "owner" | "admin" | "member") {
-  const workspaceId = c.get("workspaceId");
-  const userId = c.get("userId");
-  const membership = await db.query.workspaceMembers.findFirst({
-    where: (m, { and, eq }) => and(eq(m.workspaceId, workspaceId), eq(m.userId, userId)),
-  });
-  const role = membership?.role ?? "member";
-  if (min === "owner" && role !== "owner") {
-    throw new AppError(403, "forbidden", "Owner permission required");
-  }
-  if (min === "admin" && role !== "owner" && role !== "admin") {
-    throw new AppError(403, "forbidden", "Admin permission required");
-  }
-  return { role, membership };
-}
-
 function toMemberDto(row: typeof workspaceMembers.$inferSelect, user?: typeof users.$inferSelect | null) {
   return {
     id: row.id,
@@ -67,7 +50,8 @@ function toMemberDto(row: typeof workspaceMembers.$inferSelect, user?: typeof us
 // GET /api/team — current workspace members + invitations.
 teamRouter.get("/", async (c) => {
   const workspaceId = c.get("workspaceId");
-  const { role } = await requireRole(c, "member");
+  const role = await workspaceRole(workspaceId, c.get("userId"));
+  if (!role) throw new AppError(403, "forbidden", "Not a member of this workspace");
 
   const memberRows = await db.query.workspaceMembers.findMany({
     where: (m, { eq }) => eq(m.workspaceId, workspaceId),
@@ -106,10 +90,9 @@ teamRouter.get("/", async (c) => {
 });
 
 // POST /api/team/invitations — admin+.
-teamRouter.post("/invitations", async (c) => {
+teamRouter.post("/invitations", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
-  await requireRole(c, "admin");
 
   const body = createInvitationRequestSchema.parse(await c.req.json());
   const email = body.email.toLowerCase().trim();
@@ -193,9 +176,8 @@ teamRouter.post("/invitations", async (c) => {
 });
 
 // DELETE /api/team/invitations/:id — admin+.
-teamRouter.delete("/invitations/:id", async (c) => {
+teamRouter.delete("/invitations/:id", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");
-  await requireRole(c, "admin");
 
   const [deleted] = await db
     .delete(invitations)
@@ -251,9 +233,8 @@ teamRouter.post("/invitations/accept", async (c) => {
 });
 
 // PATCH /api/team/members/:id — admin+; owners cannot be modified.
-teamRouter.patch("/members/:id", async (c) => {
+teamRouter.patch("/members/:id", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");
-  await requireRole(c, "admin");
 
   const body = updateMemberRoleRequestSchema.parse(await c.req.json());
 
@@ -274,10 +255,9 @@ teamRouter.patch("/members/:id", async (c) => {
 });
 
 // DELETE /api/team/members/:id — admin+; owners cannot be removed.
-teamRouter.delete("/members/:id", async (c) => {
+teamRouter.delete("/members/:id", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
-  await requireRole(c, "admin");
 
   const target = await db.query.workspaceMembers.findFirst({
     where: (m, { and, eq }) => and(eq(m.workspaceId, workspaceId), eq(m.id, c.req.param("id"))),

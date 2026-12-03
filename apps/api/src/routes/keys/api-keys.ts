@@ -6,6 +6,7 @@ import {
   type ListApiKeysResponse,
 } from "@layerflow/contracts";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole } from "../../middleware/require-role";
 import {
   createWorkspaceApiKey,
   listWorkspaceApiKeys,
@@ -18,7 +19,8 @@ export const apiKeysRouter = new Hono<AppEnv>();
 apiKeysRouter.use(requireAuth);
 
 // POST /api/keys
-apiKeysRouter.post("/", async (c) => {
+// Minting and revoking keys is admin-only; members are read-only.
+apiKeysRouter.post("/", requireRole("admin"), async (c) => {
   const body = createApiKeyRequestSchema.parse(await c.req.json());
   const { key, secret } = await createWorkspaceApiKey(c.get("workspaceId"), body);
   trackEvent({
@@ -39,7 +41,7 @@ apiKeysRouter.get("/", async (c) => {
 });
 
 // DELETE /api/keys/:id
-apiKeysRouter.delete("/:id", async (c) => {
+apiKeysRouter.delete("/:id", requireRole("admin"), async (c) => {
   await revokeWorkspaceApiKey(c.get("workspaceId"), c.req.param("id"));
   const response: DeleteApiKeyResponse = { id: c.req.param("id"), revoked: true };
   return c.json(response);

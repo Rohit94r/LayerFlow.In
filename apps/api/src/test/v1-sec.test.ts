@@ -148,3 +148,110 @@ describe("D2 — MCP servers", () => {
     expect(body.error).toMatch(/stdio/i);
   });
 });
+
+// ── requireRole: members are read-only ───────────────────────────
+
+/** Owner + a second user added to the owner's workspace with `role`. */
+async function ownerAndMember(role: "admin" | "member" = "member") {
+  const { app, createTestSession } = await setup();
+  const { db } = await import("../db/client");
+  const { workspaceMembers } = await import("../db/schema/tenancy");
+  const owner = await createTestSession({ name: "Owner" });
+  const other = await createTestSession({ name: "Teammate" });
+  await db.insert(workspaceMembers).values({ workspaceId: owner.workspaceId, userId: other.userId, role });
+  // The teammate acts in the owner's workspace, as the workspace switcher does.
+  const asMember = (extra: Record<string, string> = {}) =>
+    jsonHeaders(other.cookie, { "x-lf-workspace": owner.workspaceId, ...extra });
+  return { app, owner, other, asMember };
+}
+
+describe("requireRole — admin-only mutations", () => {
+  it("stops a member minting or revoking API keys, but lets them list", async () => {
+    const { app, owner, asMember } = await ownerAndMember();
+
+    const created = await app.request("/api/keys", {
+      method: "POST",
+      headers: jsonHeaders(owner.cookie),
+      body: JSON.stringify({ name: "owner-key" }),
+    });
+    expect(created.status).toBe(201);
+    const keyId = ((await created.json()) as Json).key.id;
+
+    const mint = await app.request("/api/keys", {
+      method: "POST",
+      headers: asMember(),
+      body: JSON.stringify({ name: "member-key" }),
+    });
+    expect(mint.status).toBe(403);
+
+    const revoke = await app.request(`/api/keys/${keyId}`, { method: "DELETE", headers: asMember() });
+    expect(revoke.status).toBe(403);
+
+    const list = await app.request("/api/keys", { headers: asMember() });
+    expect(list.status).toBe(200);
+    expect(((await list.json()) as Json).keys).toHaveLength(1);
+  });
+
+  it("stops a member adding BYOK provider keys", async () => {
+    const { app, asMember } = await ownerAndMember();
+    const res = await app.request("/api/provider-keys", {
+      method: "POST",
+      headers: asMember(),
+      body: JSON.stringify({ provider: "openai", secret: "sk-member-should-not-store-this", label: "x" }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("stops a member adding, editing, testing or calling MCP servers", async () => {
+    const { app, owner, asMember } = await ownerAndMember();
+
+    const add = await app.request("/api/v1/mcp/servers", {
+      method: "POST",
+      headers: asMember(),
+      body: JSON.stringify({ name: "m", transport: "http", url: "https://mcp.example.com/mcp" }),
+    });
+    expect(add.status).toBe(403);
+
+    const created = await app.request("/api/v1/mcp/servers", {
+      method: "POST",
+      headers: jsonHeaders(owner.cookie),
+      body: JSON.stringify({ name: "o", transport: "http", url: "https://mcp.example.com/mcp" }),
+    });
+    expect(created.status).toBe(201);
+    const id = ((await created.json()) as Json).server.id;
+
+    for (const [method, path, body] of [
+      ["PATCH", `/api/v1/mcp/servers/${id}`, { enabled: false }],
+      ["DELETE", `/api/v1/mcp/servers/${id}`, undefined],
+      ["POST", `/api/v1/mcp/servers/${id}/test`, undefined],
+      ["POST", `/api/v1/mcp/servers/${id}/call`, { tool: "x" }],
+    ] as const) {
+      const res = await app.request(path, {
+        method,
+        headers: asMember(),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(res.status, `${method} ${path}`).toBe(403);
+    }
+
+    const list = await app.request("/api/v1/mcp/servers", { headers: asMember() });
+    expect(list.status).toBe(200);
+  });
+
+  it("lets a workspace admin do what an owner can", async () => {
+    const { app, asMember } = await ownerAndMember("admin");
+    const mint = await app.request("/api/keys", {
+      method: "POST",
+      headers: asMember(),
+      body: JSON.stringify({ name: "admin-key" }),
+    });
+    expect(mint.status).toBe(201);
+  });
+
+  it("gives API-key callers no role at all", async () => {
+    const { workspaceRole } = await import("../middleware/require-role");
+    const { owner } = await ownerAndMember();
+    expect(await workspaceRole(owner.workspaceId, "")).toBeNull();
+    expect(await workspaceRole(owner.workspaceId, owner.userId)).toBe("owner");
+  });
+});
