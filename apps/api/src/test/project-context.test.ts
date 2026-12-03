@@ -182,6 +182,7 @@ describe("V1 project context", () => {
     const { memories } = await import("../db/schema/memory");
     const { agents, agentRuns } = await import("../db/schema/agents");
     const { usageLedger } = await import("../db/schema/cost");
+    const { jobs } = await import("../db/schema/jobs");
     const { insertChatMessage } = await import("../services/chat/store");
 
     const project = await quickProject(A, "Context project", "The brief comes first.");
@@ -218,6 +219,8 @@ describe("V1 project context", () => {
       .insert(agents)
       .values({ workspaceId: A.workspaceId, name: "Loose agent", systemPrompt: "x" })
       .returning();
+    // ai_agent_runs.job_id is a real FK since 0037, so the run's job must exist.
+    await db.insert(jobs).values({ id: "job_ctx_run", workspaceId: A.workspaceId, title: "Lead run", origin: "agent" });
     const [run] = await db
       .insert(agentRuns)
       .values({
