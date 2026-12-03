@@ -85,6 +85,11 @@ export const usageLedger = pgTable(
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
     costMicro: microDollars("cost_micro").notNull(),
+    /**
+     * Which key paid (migration 0038): "platform" (LayerFlow's managed keys,
+     * capped per plan and globally), "byok" or "direct". Null on older rows.
+     */
+    keySource: text("key_source").$type<"platform" | "byok" | "direct">(),
     ...createdAtOnly,
   },
   (t) => [

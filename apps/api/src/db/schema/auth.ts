@@ -11,6 +11,8 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
+  /** Set by an admin (V1 GW, migration 0038). A suspended user is refused with 403. */
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
   ...timestamps,
 });
 
