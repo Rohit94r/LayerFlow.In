@@ -1,177 +1,52 @@
+import { Section, SectionHeader, cardClass } from "@/components/marketing/Section";
+import { cn } from "@/lib/utils";
+
+const STEPS = [
+  {
+    name: "Plan",
+    body: "Connect a project and talk through the change in chat. The plan, constraints and open questions are saved with the project.",
+  },
+  {
+    name: "Build",
+    body: "Run lf in the repo. The terminal agent starts from the same plan and project memory, then edits and runs commands with your approval.",
+  },
+  {
+    name: "Verify",
+    body: "Tests and checks run in your project. Every diff and command is shown before it happens, so you review the work, not a summary.",
+  },
+  {
+    name: "Remember",
+    body: "Decisions, results and what failed are written back to project memory, so the next session does not start from zero.",
+  },
+  {
+    name: "Monitor",
+    body: "Agent runs, sessions and usage are recorded per project. You can see what ran, what it changed and what it used.",
+  },
+  {
+    name: "Improve",
+    body: "Hand repeatable work to an agent, review its output and adjust. The project gets better context every time it is used.",
+  },
+];
+
 export default function HowItWorks() {
   return (
-    <section className="v2s">
-      <div className="wrap">
-        <div className="wrap-narrow">
-          
-          <h2 className="rv rv-d1">
-            Three steps.{" "}
-            <span className="serif" style={{ color: "#ea580c" }}>
-              From plain English to shipped code.
-            </span>
-          </h2>
-        </div>
-        <div className="trio">
-          {/* Step 1 */}
-          <div className="tcard rv">
-            <div
-              className="art"
-              style={{
-                backgroundImage: "url('/art/hero-768.webp')",
-                backgroundPosition: "12% 74%",
-              }}
-            >
-              <div className="glyph">
-                <div
-                  className="gwin"
-                  style={{
-                    width: 118,
-                    height: 76,
-                    border: "1.5px solid rgba(249,115,22,0.4)",
-                    backgroundColor: "rgba(255,255,255,0.85)",
-                  }}
-                >
-                  <div className="p-1.5 font-mono text-[9px] text-stone-600 font-medium leading-tight">
-                    &gt; write plain prompt...
-                  </div>
-                </div>
-                <div
-                  className="gwin"
-                  style={{
-                    width: 64,
-                    height: 48,
-                    marginTop: 28,
-                    border: "1.5px solid rgba(249,115,22,0.3)",
-                    backgroundColor: "rgba(255,255,255,0.7)",
-                  }}
-                ></div>
-              </div>
-            </div>
-            <div className="body">
-              <div className="step" style={{ color: "#ea580c" }}>STEP 01</div>
-              <h3>Write in plain English</h3>
-              <p>
-                No prompt engineering ritual or complex setup. Type a simple sentence or paste
-                a broken AI chat you got stuck on. LayerFlow extracts the real objective.
-              </p>
-            </div>
-          </div>
+    <Section id="how-it-works" aria-labelledby="how-title">
+      <SectionHeader
+        id="how-title"
+        eyebrow="How it works"
+        title="One loop for every change"
+        lede="Plan → Build → Verify → Remember → Monitor → Improve. Each step leaves something behind for the next one."
+      />
 
-          {/* Step 2 */}
-          <div className="tcard rv rv-d1">
-            <div
-              className="art"
-              style={{
-                backgroundImage: "url('/art/hero-768.webp')",
-                backgroundPosition: "50% 68%",
-              }}
-            >
-              <div className="glyph">
-                <div
-                  className="gwin"
-                  style={{
-                    width: 92,
-                    height: 64,
-                    border: "1.5px solid rgba(249,115,22,0.4)",
-                    backgroundColor: "rgba(255,255,255,0.85)",
-                  }}
-                >
-                  <div className="p-1.5 font-mono text-[9px] text-orange-600 font-bold">
-                    Score: 98/100
-                  </div>
-                </div>
-                <span className="garrow" style={{ color: "#ea580c" }}>→</span>
-                <div
-                  className="gwin ghost"
-                  style={{
-                    width: 92,
-                    height: 64,
-                    border: "1.5px dashed rgba(249,115,22,0.5)",
-                  }}
-                >
-                  <div className="p-1.5 font-mono text-[8px] text-stone-500">
-                    -8,240 tokens
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="body">
-              <div className="step" style={{ color: "#ea580c" }}>STEP 02</div>
-              <h3>Auto-improve &amp; cut context</h3>
-              <p>
-                LayerFlow refines your request into a precise prompt with strict constraints,
-                tests, and schema, while trimming away token bloat to keep your costs near zero.
-              </p>
-            </div>
-          </div>
-
-          {/* Step 3 */}
-          <div className="tcard rv rv-d2">
-            <div
-              className="art"
-              style={{
-                backgroundImage: "url('/art/footer-768.webp')",
-                backgroundPosition: "55% 42%",
-              }}
-            >
-              <div className="glyph" style={{ gap: 8 }}>
-                <div
-                  className="gwin"
-                  style={{
-                    width: 84,
-                    height: 60,
-                    border: "1.5px solid rgba(249,115,22,0.4)",
-                    backgroundColor: "rgba(255,255,255,0.9)",
-                  }}
-                >
-                  <div className="p-1 font-mono text-[8px] text-emerald-600 font-bold">
-                    ✓ Browser
-                  </div>
-                  <div className="p-1 font-mono text-[8px] text-orange-600 font-bold">
-                    ✓ CLI Sync
-                  </div>
-                </div>
-                <div style={{ display: "grid", gap: 8 }}>
-                  <div
-                    className="gwin"
-                    style={{
-                      width: 52,
-                      height: 26,
-                      backgroundColor: "rgba(255,255,255,0.8)",
-                    }}
-                  ></div>
-                  <div
-                    className="gwin"
-                    style={{
-                      width: 52,
-                      height: 26,
-                      backgroundColor: "rgba(255,255,255,0.8)",
-                    }}
-                  ></div>
-                </div>
-              </div>
-              <div
-                className="gcheck"
-                style={{
-                  backgroundColor: "#f97316",
-                  color: "#fff",
-                  boxShadow: "0 2px 10px rgba(249,115,22,0.4)",
-                }}
-              >
-                ✓
-              </div>
-            </div>
-            <div className="body">
-              <div className="step" style={{ color: "#ea580c" }}>STEP 03</div>
-              <h3>Multi-agent run &amp; sync</h3>
-              <p>
-                Implementation, code review, and test agents run in parallel across your choice
-                of models. Every finished thought generates a Continue Pack ready for any AI.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+      <ol className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        {STEPS.map((step, i) => (
+          <li key={step.name} className={cn(cardClass, "p-6")}>
+            <span className="font-mono text-sm text-faint">{String(i + 1).padStart(2, "0")}</span>
+            <h3 className="mt-3 text-lg font-semibold text-ink">{step.name}</h3>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted">{step.body}</p>
+          </li>
+        ))}
+      </ol>
+    </Section>
   );
 }

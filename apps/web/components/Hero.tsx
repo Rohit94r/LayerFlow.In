@@ -1,75 +1,79 @@
-"use client";
+import { ArrowRight } from "@/components/ui/icons";
+import { ButtonLink } from "@/components/marketing/Button";
+import { Container, Eyebrow } from "@/components/marketing/Section";
+import { InstallCommand } from "@/components/marketing/InstallCommand";
 
-import { useState } from "react";
+/** Illustrative session: the plan made in chat continues in the terminal. */
+const SESSION: { kind: "cmd" | "out" | "ok" | "dim"; text: string }[] = [
+  { kind: "cmd", text: "lf link" },
+  { kind: "ok", text: "Linked ~/code/invoice-api to project “invoice-api”" },
+  { kind: "cmd", text: "lf chat \"implement the retry plan from this morning\"" },
+  { kind: "dim", text: "Loaded project brief, 4 memories and the chat session “Webhook retries”" },
+  { kind: "out", text: "Plan: add backoff to the webhook sender, then cover it with tests" },
+  { kind: "out", text: "Edit src/webhooks/send.ts  (+38 −6)  — allow? [a/s/d]" },
+  { kind: "cmd", text: "a" },
+  { kind: "out", text: "Run pnpm test webhooks — allow? [a/s/d]" },
+];
+
+const tone = {
+  cmd: "text-ink",
+  out: "text-muted",
+  ok: "text-mint",
+  dim: "text-faint",
+} as const;
 
 export default function Hero() {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText("curl -fsSL https://layerflow.dev/install | bash");
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   return (
-    <header className="hero-v2" id="top">
-      <div className="hero-inner">
-        <h1>
-          Stop surprise AI bills. Cap spend per project in{" "}
-          <span className="back">2 minutes.</span>
-        </h1>
+    <section className="pb-16 pt-16 sm:pb-24 sm:pt-24">
+      <Container>
+        <div className="mx-auto max-w-3xl text-center">
+          <Eyebrow>Think. Build. Automate.</Eyebrow>
+          <h1 className="mt-4 text-4xl font-semibold tracking-tight text-ink sm:text-5xl lg:text-6xl">
+            A persistent AI development workspace
+          </h1>
+          <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-muted">
+            Plan in chat, build from your terminal, and hand recurring work to agents. All three
+            share one project context, so you never re-explain your code. Start anywhere.
+            Continue anywhere.
+          </p>
 
-        <p className="hero-sub rv-now rv-d2">
-          The AI spend firewall. Route every model call through one OpenAI-compatible gateway —
-          your keys, hard budget caps, alerts at 50/80/100%, and usage history you can trust.
-        </p>
-
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-8 rv-now rv-d3">
-          <a
-            className="cta-pill cta-lg"
-            href="/sign-up"
-            style={{
-              background: "var(--accent)",
-              boxShadow: "0 4px 18px rgba(249, 115, 22, 0.4)",
-            }}
-          >
-            Start Free <span className="arrow">→</span>
-          </a>
-
-          <button
-            onClick={handleCopy}
-            className="flex w-full max-w-full flex-wrap items-center justify-center gap-2 rounded-[var(--radius-pill)] border border-black/10 bg-white/80 px-4 py-3 text-stone-700 shadow-sm backdrop-blur transition-all hover:bg-white hover:shadow hover:border-orange-500/40 sm:w-auto sm:flex-nowrap sm:gap-2.5 sm:text-[13px]"
-          >
-            <span className="text-orange-500 font-bold">$</span>
-            <span className="whitespace-nowrap font-mono text-[10px] sm:text-[13px]">
-              curl -fsSL https://layerflow.dev/install | bash
-            </span>
-            <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700">
-              {copied ? "Copied! ✓" : "Copy"}
-            </span>
-          </button>
+          <div className="mt-10 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
+            <ButtonLink href="/sign-up" size="lg">
+              Get started <ArrowRight size={16} />
+            </ButtonLink>
+            <ButtonLink href="/docs#install" variant="secondary" size="lg">
+              Install the CLI
+            </ButtonLink>
+          </div>
+          <div className="mx-auto mt-6 flex max-w-md flex-col items-stretch gap-2">
+            <InstallCommand />
+            <p className="text-sm text-faint">macOS and Linux. Windows instructions are in the docs.</p>
+          </div>
         </div>
-      </div>
 
-      {/* Painting sits under the copy at its own aspect ratio, so it is never
-          cropped or squashed — it looks the same at any width or zoom level. */}
-      <div className="hero-art" aria-hidden="true">
-        <picture>
-          <source
-            type="image/webp"
-            srcSet="/art/hero-480.webp 480w, /art/hero-768.webp 768w, /art/hero-1024.webp 1024w, /art/hero-1440.webp 1440w, /art/hero-1916.webp 1916w"
-            sizes="100vw"
-          />
-          <img
-            src="/art/hero.jpg"
-            alt=""
-            width={1916}
-            height={821}
-            fetchPriority="high"
-            decoding="async"
-          />
-        </picture>
-      </div>
-    </header>
+        {/* Product illustration — a terminal session, not live data. */}
+        <figure className="mx-auto mt-16 max-w-4xl overflow-hidden rounded-xl border border-border bg-bg-soft shadow-[var(--card-shadow)]">
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <span className="h-2.5 w-2.5 rounded-full bg-border-strong" />
+            <span className="h-2.5 w-2.5 rounded-full bg-border-strong" />
+            <span className="h-2.5 w-2.5 rounded-full bg-border-strong" />
+            <span className="ml-2 font-mono text-xs text-faint">~/code/invoice-api</span>
+          </div>
+          <pre className="whitespace-pre-wrap p-5 font-mono text-[13px] leading-6 [overflow-wrap:anywhere] sm:p-6 sm:leading-7">
+            {SESSION.map((line, i) => (
+              <div key={i} className={tone[line.kind]}>
+                {line.kind === "cmd" ? <span className="select-none text-brand">$ </span> : null}
+                {line.kind === "ok" ? <span className="select-none">✓ </span> : null}
+                {line.text}
+              </div>
+            ))}
+          </pre>
+          <figcaption className="sr-only">
+            Example: the lf CLI picks up a plan made in LayerFlow chat and asks before every edit
+            and command.
+          </figcaption>
+        </figure>
+      </Container>
+    </section>
   );
 }
