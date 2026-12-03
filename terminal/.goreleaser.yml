@@ -37,6 +37,10 @@ archives:
         formats: [zip]
     files:
       - README*
+      - LICENSE
+      # Third-party notice for the TUI ported from opencode (MIT).
+      - src: internal/ui/NOTICE
+        strip_parent: true
 
 checksum:
   name_template: 'checksums.txt'
@@ -65,7 +69,7 @@ release:
 brews:
   - name: lf
     homepage: https://github.com/Rohit94r/layerflow-releases
-    description: "LayerFlow Terminal (lf) — local-first AI terminal workspace with streaming, tools, memory, and cloud sync."
+    description: "LayerFlow Terminal (lf) — a coding agent for your terminal, connected to your LayerFlow projects."
     license: MIT
     repository:
       owner: Rohit94r
