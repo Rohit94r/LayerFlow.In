@@ -106,7 +106,7 @@ export default async function BlogIndexPage({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
       <BlogHero />
-      <div className="mx-auto max-w-7xl px-6 py-12 sm:px-8 sm:py-16">
+      <div className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
         <Suspense
           fallback={
             <div className="mb-8 h-20 animate-pulse rounded-xl bg-surface-2" />
@@ -115,7 +115,7 @@ export default async function BlogIndexPage({
           <BlogFilters categories={categories} tags={tags} />
         </Suspense>
 
-        <div className="mt-4 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           {posts.length === 0 ? (
             <p className="py-16 text-muted lg:col-span-3">
               No posts match this filter.{" "}

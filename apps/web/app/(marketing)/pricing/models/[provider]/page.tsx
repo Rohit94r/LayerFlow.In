@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowRight, ChevronLeft } from "@/components/ui/icons";
-import { Reveal } from "@/components/ui/reveal";
 import { ModelPriceTable } from "@/components/marketing/model-price-table";
 import {
   PROVIDER_ROWS,
@@ -44,8 +43,8 @@ export default async function ProviderModelsPage({ params }: PageProps) {
   const others = PROVIDER_ROWS.filter((p) => p.provider !== provider);
 
   return (
-    <div className="mx-auto max-w-7xl px-5 pb-20 pt-28 sm:px-8 sm:pt-32">
-      <Reveal>
+    <div className="mx-auto max-w-6xl px-5 pb-16 pt-16 sm:px-8 sm:pb-24 sm:pt-24">
+      <div>
         <div className="mx-auto max-w-3xl text-center">
           <p className="text-sm text-faint">
             <Link href="/pricing/models" className="inline-flex items-center gap-1 text-brand hover:underline">
@@ -63,19 +62,19 @@ export default async function ProviderModelsPage({ params }: PageProps) {
           </h1>
           <p className="mt-4 text-lg text-muted">
             List prices per 1&nbsp;M tokens for {match.label}, sorted cheapest first.
-            LayerFlow routes any of these models through one OpenAI-compatible gateway with
-            budgets, alerts and savings.
+            LayerFlow&apos;s managed gateway can route requests to these models within your
+            plan&apos;s usage limits.
           </p>
         </div>
-      </Reveal>
+      </div>
 
-      <Reveal delay={0.05}>
+      <div>
         <div className="mt-10">
           <ModelPriceTable rows={rows} markCheapest />
         </div>
-      </Reveal>
+      </div>
 
-      <Reveal delay={0.1}>
+      <div>
         <div className="mt-14">
           <h2 className="text-xl font-semibold text-ink">Compare with other providers</h2>
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -100,7 +99,7 @@ export default async function ProviderModelsPage({ params }: PageProps) {
             })}
           </div>
         </div>
-      </Reveal>
+      </div>
     </div>
   );
 }

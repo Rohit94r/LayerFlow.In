@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import BlogContent from "@/components/blog/BlogContent";
 import BlogTOC from "@/components/blog/BlogTOC";
 import RelatedPosts from "@/components/blog/RelatedPosts";
+import BlogCta from "@/components/blog/BlogCta";
 import {
   getAllSlugs,
   getPublishedPostBySlug,
@@ -174,7 +175,7 @@ export default async function BlogPostPage({ params }: { params: Params }) {
         />
       ) : null}
 
-      <article className="mx-auto max-w-7xl px-6 pb-24 pt-32 sm:px-8">
+      <article className="mx-auto w-full max-w-6xl px-5 pb-16 pt-16 sm:px-8 sm:pb-24 sm:pt-24">
         <header className="mx-auto max-w-3xl">
           <nav className="text-sm text-faint" aria-label="Breadcrumb">
             <Link href="/blog" className="hover:text-ink">
@@ -205,7 +206,7 @@ export default async function BlogPostPage({ params }: { params: Params }) {
           </div>
         </header>
 
-        <div className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-2xl border border-border bg-surface/50">
+        <div className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={coverImageFor(post)}
@@ -214,33 +215,11 @@ export default async function BlogPostPage({ params }: { params: Params }) {
           />
         </div>
 
-        <div className="mx-auto mt-10 grid max-w-7xl gap-10 lg:grid-cols-[minmax(0,1fr)_240px]">
+        <div className="mx-auto mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_240px]">
           <div className="min-w-0 lg:order-1">
             <BlogContent blocks={post.blocks} />
             <RelatedPosts posts={related} />
-            <div className="mt-12 rounded-2xl border border-border bg-surface/50 p-8 text-center">
-              <p className="font-mono text-sm text-brand">LayerFlow</p>
-              <h2 className="mt-2 text-2xl font-semibold text-ink">
-                Try the AI workspace
-              </h2>
-              <p className="mx-auto mt-3 max-w-md text-muted">
-                Save prompts, compare models, and set hard budgets in one place.
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <Link
-                  href="/sign-in"
-                  className="rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-black transition-transform hover:scale-[1.02]"
-                >
-                  Sign in
-                </Link>
-                <Link
-                  href="/pricing"
-                  className="rounded-xl border border-border-strong px-5 py-2.5 text-sm font-semibold text-ink hover:bg-surface-2"
-                >
-                  Pricing
-                </Link>
-              </div>
-            </div>
+            <BlogCta className="mt-12" />
           </div>
           <aside className="lg:order-2">
             <BlogTOC items={tocItems} />

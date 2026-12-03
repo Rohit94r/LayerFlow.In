@@ -1,69 +1,44 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import {
-  KeyRound,
-  ShieldCheck,
-  History,
-  Bot,
-  ArrowRight,
-  Sparkles,
-  Wallet,
-  Layers,
-} from "@/components/ui/icons";
-import { Reveal } from "@/components/ui/reveal";
+import { ArrowRight } from "@/components/ui/icons";
+import { ButtonLink } from "@/components/marketing/Button";
+import { PageHeader, Section, SectionHeader, cardClass } from "@/components/marketing/Section";
+import { cn } from "@/lib/utils";
 
-const jsonLd = [
-  {
-    "@context": "https://schema.org",
-    "@type": "AboutPage",
-    "@id": "https://layerflow.dev/about#page",
-    name: "About LayerFlow",
-    url: "https://layerflow.dev/about",
-    description:
-      "LayerFlow is an OpenAI-compatible AI spend firewall — BYOK keys, hard budget caps that block at 100%, per-project attribution, and usage history you can trust.",
-    isPartOf: { "@id": "https://layerflow.dev/#website" },
-    about: { "@id": "https://layerflow.dev/#org" },
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "Person",
-    "@id": "https://layerflow.dev/about#founder",
-    name: "Rohit Jadhav",
-    jobTitle: "Founder",
-    worksFor: { "@id": "https://layerflow.dev/#org" },
-    url: "https://layerflow.dev/about",
-  },
-];
-
-export const metadata: Metadata = {
-  title: "About LayerFlow — The AI Spend Firewall",
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "AboutPage",
+  "@id": "https://layerflow.dev/about#page",
+  name: "About LayerFlow",
+  url: "https://layerflow.dev/about",
   description:
-    "LayerFlow is built by Rohit Jadhav: one OpenAI-compatible gateway in front of every model, your own keys, hard monthly caps, alerts at 50/80/100%, and usage history you can trust.",
-  alternates: { canonical: "/about" },
-  openGraph: { url: "/about", type: "website" },
-  twitter: { card: "summary_large_image" },
+    "LayerFlow is a persistent AI development workspace that connects chat, a terminal CLI and developer agents through shared project context.",
+  about: { "@id": "https://layerflow.dev/#org" },
 };
 
-const PILLARS = [
+export const metadata: Metadata = {
+  title: "About",
+  description:
+    "LayerFlow is a persistent AI development workspace: chat, the lf terminal CLI and developer agents, connected by one project context.",
+  alternates: { canonical: "/about" },
+  openGraph: { url: "/about", type: "website" },
+};
+
+const PRINCIPLES = [
   {
-    icon: KeyRound,
-    title: "Your keys, your prices",
-    body: "Connect your own OpenAI, Anthropic, Google and DeepSeek keys with zero markup, capped by hard monthly budgets you set.",
+    title: "The project is the unit",
+    body: "Sessions, tasks, decisions, memory and agent runs belong to a project, not to a single conversation. That is what lets work continue across surfaces.",
   },
   {
-    icon: ShieldCheck,
-    title: "Control before cost",
-    body: "Budget limits, request caps, approvals and a visible cost line on everything — no surprise AI bills, ever.",
+    title: "You approve what changes",
+    body: "The terminal agent shows every diff and asks before every command. Agent steps that change code wait for your approval.",
   },
   {
-    icon: History,
-    title: "Never re-explain",
-    body: "Every session keeps its context. Rescue a dead chat, compress it, and carry the work into any model in under a second.",
+    title: "Clear limits, not unlimited promises",
+    body: "Every plan has a usage limit you can see. When it is reached, requests stop rather than running up a bill.",
   },
   {
-    icon: Bot,
-    title: "Agents that do the busywork",
-    body: "Build your own agents for coding, job applications and freelancing clients — they run in the background and report back.",
+    title: "Your code is not training data",
+    body: "We do not train models on your prompts, completions or code, and we do not sell your data.",
   },
 ];
 
@@ -74,160 +49,49 @@ export default function AboutPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <div className="mx-auto max-w-5xl px-5 pb-20 pt-28 sm:px-8 sm:pt-32">
-        <Reveal>
-          <div className="mx-auto max-w-2xl text-center">
-            <span className="glass-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wide text-brand">
-              About LayerFlow
-            </span>
-            <h1 className="mt-6 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
-              Your keys. Your models.{" "}
-              <span className="text-brand">Your limits.</span>
-            </h1>
-            <p className="mt-4 text-lg leading-relaxed text-muted">
-              LayerFlow is an OpenAI-compatible gateway that sits in front of
-              every model call — so budgets hold, spend is attributed per
-              project, and no request is ever allowed to run away.
+      <PageHeader
+        eyebrow="About"
+        title="Built so you never re-explain your project"
+        lede="LayerFlow is a persistent AI development workspace for independent developers, indie hackers and small agencies. Chat, the lf terminal CLI and developer agents share one project context, so work started in one continues in the others."
+      />
+
+      <Section aria-labelledby="about-why-title">
+        <div className="grid gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16">
+          <SectionHeader id="about-why-title" eyebrow="Why it exists" title="Context should outlive the chat" />
+          <div className="space-y-5 text-[17px] leading-relaxed text-muted">
+            <p>
+              Most AI coding work is spread across a browser chat, a terminal tool and a handful of
+              scripts. Each one starts from nothing, so you spend the first minutes of every session
+              explaining the same codebase, the same constraints and the same decisions again.
+            </p>
+            <p>
+              LayerFlow keeps that context with the project. A plan made in chat is there when you
+              open the terminal. What the terminal agent learned is there when an agent runs
+              overnight. And you can see what every one of them did.
             </p>
           </div>
-        </Reveal>
+        </div>
+      </Section>
 
-        {/* ── Story ── */}
-        <section className="mt-20">
-          <Reveal>
-            <div className="overflow-hidden rounded-2xl border border-border bg-surface-2/40">
-              <div className="grid gap-8 p-8 sm:p-12 md:grid-cols-[1.3fr_1fr]">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-widest text-brand">
-                    Our story
-                  </p>
-                  <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink">
-                    It started with a bill nobody could explain
-                  </h2>
-                  <div className="mt-5 space-y-4 text-base leading-relaxed text-muted">
-                    <p>
-                      The first version of LayerFlow was a proxy. We wanted one
-                      endpoint in front of every model, so switching providers
-                      stopped meaning rewriting code — and so every single
-                      request left a row we could actually read.
-                    </p>
-                    <p>
-                      What we did not expect was the second thing it gave us: a
-                      place to put a limit. Once every call was metered, setting
-                      a monthly cap and hard-blocking requests at 100% took an
-                      afternoon. The surprise bill stopped being a monthly
-                      event.
-                    </p>
-                    <p>
-                      That is the whole product:{" "}
-                      <Link
-                        href="/docs"
-                        className="font-medium text-brand hover:underline"
-                      >
-                        you stay in control
-                      </Link>
-                      . Your keys, your budget, your approvals.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-5 rounded-xl border border-border bg-surface-2/60 p-6">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface-2 text-brand">
-                      <Sparkles size={18} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold text-ink">
-                        Rohit Jadhav
-                      </p>
-                      <p className="text-xs text-muted">Founder</p>
-                    </div>
-                  </div>
-                  <p className="text-sm leading-relaxed text-muted">
-                    &ldquo;We don&rsquo;t sell tokens. We make sure the tokens you
-                    buy are the ones you meant to buy.&rdquo;
-                  </p>
-                  <dl className="mt-auto grid grid-cols-2 gap-4 border-t border-border pt-5">
-                    <div>
-                      <dt className="text-[11px] font-semibold uppercase tracking-widest text-faint">
-                        Markup
-                      </dt>
-                      <dd className="mt-1 text-lg font-semibold text-ink">Zero</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] font-semibold uppercase tracking-widest text-faint">
-                        Alert tiers
-                      </dt>
-                      <dd className="mt-1 text-lg font-semibold text-ink">
-                        50 / 80 / 100%
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
+      <Section aria-labelledby="about-principles-title">
+        <SectionHeader id="about-principles-title" eyebrow="Principles" title="What we hold ourselves to" />
+        <div className="mt-12 grid gap-6 sm:grid-cols-2">
+          {PRINCIPLES.map((p) => (
+            <div key={p.title} className={cn(cardClass, "p-6")}>
+              <h3 className="text-lg font-semibold text-ink">{p.title}</h3>
+              <p className="mt-2 text-[15px] leading-relaxed text-muted">{p.body}</p>
             </div>
-          </Reveal>
-        </section>
-
-        {/* ── Pillars ── */}
-        <section className="mt-20">
-          <Reveal>
-            <div className="mx-auto max-w-2xl text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-brand">
-                What we stand for
-              </p>
-              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-                Four things we refuse to get wrong
-              </h2>
-            </div>
-          </Reveal>
-          <div className="mt-10 grid gap-6 sm:grid-cols-2">
-            {PILLARS.map((p, i) => (
-              <Reveal key={p.title} delay={i * 0.05}>
-                <div className="flex h-full flex-col rounded-xl border border-border bg-surface-2/40 p-6">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand/10 text-brand">
-                    <p.icon size={18} />
-                  </div>
-                  <h3 className="mt-4 text-lg font-semibold text-ink">
-                    {p.title}
-                  </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-muted">
-                    {p.body}
-                  </p>
-                </div>
-              </Reveal>
-            ))}
-          </div>
-        </section>
-
-        {/* ── In one line ── */}
-        <section className="mt-20">
-          <Reveal>
-            <div className="rounded-2xl border border-border bg-surface-2/40 p-8 text-center sm:p-12">
-              <div className="mx-auto flex max-w-xl flex-col items-center gap-4">
-                <div className="flex items-center gap-3 text-brand">
-                  <Wallet size={18} />
-                  <span className="text-sm font-medium">
-                    Browser + Terminal · BYOK · Hard budgets
-                  </span>
-                  <Layers size={18} />
-                </div>
-                <p className="text-lg leading-relaxed text-muted">
-                  One workspace for the AI work that matters to you — from
-                  coding and cost control to job applications and freelancing
-                  clients.
-                </p>
-                <Link
-                  href="/sign-up"
-                  className="group mt-2 inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-white shadow-[0_2px_10px_rgba(249,115,22,0.4)] transition-transform hover:-translate-y-px"
-                >
-                  Start free <ArrowRight size={16} />
-                </Link>
-              </div>
-            </div>
-          </Reveal>
-        </section>
-      </div>
+          ))}
+        </div>
+        <div className="mt-12 flex flex-wrap gap-3">
+          <ButtonLink href="/sign-up" size="lg">
+            Get started <ArrowRight size={16} />
+          </ButtonLink>
+          <ButtonLink href="/docs" variant="secondary" size="lg">
+            Read the docs
+          </ButtonLink>
+        </div>
+      </Section>
     </>
   );
 }
