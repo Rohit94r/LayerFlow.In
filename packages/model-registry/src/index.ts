@@ -50,6 +50,19 @@ export interface ModelInfo {
 const ALL_CAPS: ModelCapabilities = { streaming: true, toolCalling: true, vision: true, reasoning: false };
 const TEXT_CAPS: ModelCapabilities = { streaming: true, toolCalling: true, vision: false, reasoning: false };
 const REASONING_CAPS: ModelCapabilities = { streaming: true, toolCalling: true, vision: true, reasoning: true };
+/**
+ * Anthropic and Gemini go through native (non-OpenAI) adapters that do not map
+ * function tools yet, so they must not be offered for agent / tool-calling use.
+ * Flip back to the caps above once the adapters translate tools both ways.
+ */
+const NO_TOOLS_ALL_CAPS: ModelCapabilities = { ...ALL_CAPS, toolCalling: false };
+const NO_TOOLS_REASONING_CAPS: ModelCapabilities = { ...REASONING_CAPS, toolCalling: false };
+
+/**
+ * The model used when a request does not name one and the admin has not
+ * marked another model as default (D10: DeepSeek V4.1 Flash, called directly).
+ */
+export const DEFAULT_MODEL_ID = "deepseek-flash";
 
 export const MODELS: readonly ModelInfo[] = [
   // --- OpenAI ---
@@ -119,7 +132,7 @@ export const MODELS: readonly ModelInfo[] = [
     cachedInputPricePerMTokMicro: 300_000,
     contextWindow: 200_000,
     maxOutputTokens: 64_000,
-    capabilities: REASONING_CAPS,
+    capabilities: NO_TOOLS_REASONING_CAPS,
   },
   {
     id: "claude-opus-4",
@@ -130,7 +143,7 @@ export const MODELS: readonly ModelInfo[] = [
     cachedInputPricePerMTokMicro: 1_500_000,
     contextWindow: 200_000,
     maxOutputTokens: 32_000,
-    capabilities: REASONING_CAPS,
+    capabilities: NO_TOOLS_REASONING_CAPS,
   },
   {
     id: "claude-3-5-haiku",
@@ -141,7 +154,7 @@ export const MODELS: readonly ModelInfo[] = [
     cachedInputPricePerMTokMicro: 80_000,
     contextWindow: 200_000,
     maxOutputTokens: 8_192,
-    capabilities: ALL_CAPS,
+    capabilities: NO_TOOLS_ALL_CAPS,
   },
 
   // --- Groq (hosted open models) ---
@@ -188,7 +201,7 @@ export const MODELS: readonly ModelInfo[] = [
     cachedInputPricePerMTokMicro: 75_000,
     contextWindow: 1_048_576,
     maxOutputTokens: 65_536,
-    capabilities: REASONING_CAPS,
+    capabilities: NO_TOOLS_REASONING_CAPS,
   },
   {
     id: "gemini-3.1-pro-preview",
@@ -199,10 +212,23 @@ export const MODELS: readonly ModelInfo[] = [
     cachedInputPricePerMTokMicro: 200_000,
     contextWindow: 1_048_576,
     maxOutputTokens: 65_536,
-    capabilities: REASONING_CAPS,
+    capabilities: NO_TOOLS_REASONING_CAPS,
   },
 
   // --- DeepSeek ---
+  // DeepSeek V4.1 Flash, the D10 default. Peak prices per the 2026-12-03
+  // research ($0.30 in / $0.006 cached / $1.20 out per 1M; off-peak is half).
+  // VERIFY BEFORE LAUNCH: the exact API model id ("deepseek-flash") and prices.
+  {
+    id: "deepseek-flash",
+    provider: "deepseek",
+    displayName: "DeepSeek V4.1 Flash",
+    inputPricePerMTokMicro: 300_000,
+    outputPricePerMTokMicro: 1_200_000,
+    cachedInputPricePerMTokMicro: 6_000,
+    contextWindow: 1_000_000,
+    capabilities: TEXT_CAPS,
+  },
   {
     id: "deepseek-chat",
     provider: "deepseek",
@@ -281,8 +307,22 @@ export const MODELS: readonly ModelInfo[] = [
     maxOutputTokens: 32_768,
     capabilities: ALL_CAPS,
   },
+  // Same model through OpenRouter (US/EU-hosted providers for data residency).
+  // VERIFY BEFORE LAUNCH: the OpenRouter slug and its listed prices.
+  {
+    id: "deepseek/deepseek-v4.1-flash",
+    provider: "openrouter",
+    displayName: "DeepSeek V4.1 Flash (OpenRouter)",
+    inputPricePerMTokMicro: 300_000,
+    outputPricePerMTokMicro: 1_200_000,
+    cachedInputPricePerMTokMicro: 6_000,
+    contextWindow: 1_000_000,
+    capabilities: TEXT_CAPS,
+  },
 
   // --- OpenCode Zen ---
+  // Selectable as a slot only: Zen's terms allow internal use, not resale to
+  // third parties, so it is never a default or implicit platform backend.
   {
     id: "big-pickle",
     provider: "opencode",

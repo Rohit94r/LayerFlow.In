@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_MODEL_ID,
   MODELS,
   PROVIDERS,
   computeCostMicro,
+  getModel,
   getModelPricing,
   getModelsForProvider,
   resolveProvider,
@@ -80,6 +82,28 @@ describe("model registry price accuracy", () => {
       // micro per 1M → USD per 1M, to 4 decimals.
       expect((pricing!.inputPricePerMTokMicro / 1_000_000).toFixed(4)).toBe(inUsd.toFixed(4));
       expect((pricing!.outputPricePerMTokMicro / 1_000_000).toFixed(4)).toBe(outUsd.toFixed(4));
+    }
+  });
+
+  it("DeepSeek V4.1 Flash is the default and is priced per the research on both routes", () => {
+    const direct = getModel(DEFAULT_MODEL_ID);
+    expect(direct?.provider).toBe("deepseek");
+    const routed = getModel("deepseek/deepseek-v4.1-flash");
+    expect(routed?.provider).toBe("openrouter");
+    for (const m of [direct!, routed!]) {
+      // $0.30 in / $0.006 cached / $1.20 out per 1M tokens.
+      expect(m.inputPricePerMTokMicro).toBe(300_000);
+      expect(m.cachedInputPricePerMTokMicro).toBe(6_000);
+      expect(m.outputPricePerMTokMicro).toBe(1_200_000);
+      expect(m.capabilities.toolCalling).toBe(true);
+    }
+  });
+
+  it("models behind adapters that drop tools are not offered for tool calling", () => {
+    for (const m of MODELS) {
+      if (m.provider === "anthropic" || m.provider === "google") {
+        expect(m.capabilities.toolCalling, m.id).toBe(false);
+      }
     }
   });
 
