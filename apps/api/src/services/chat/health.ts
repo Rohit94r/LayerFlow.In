@@ -4,7 +4,7 @@ import type { ChatKeyHealth } from "@layerflow/contracts";
 import { db } from "../../db/client";
 import { providerKeys } from "../../db/schema/gateway";
 import { providerKeyHealth, type ProviderKeyHealthRow } from "../../db/schema/chat";
-import { platformApiKey } from "../ai/providers";
+import { resolvePlatformKey } from "../platform/providers";
 import { redis } from "../../redis/client";
 
 export type KeyStatus = "healthy" | "degrading" | "dead" | "expired";
@@ -153,6 +153,16 @@ export async function markKeyFailed(
 
   if (status !== "dead" && isBilling) status = "expired";
 
+  // Platform keys are shared by every tenant, and this row is one tenant's
+  // view of it. A failure there opens a short per-tenant breaker instead of
+  // the 6h dead/expired block, so it never sticks for long and never spills
+  // over to other workspaces (and an operator's key fix is seen quickly).
+  let cooldownSeconds = input.cooldownSeconds;
+  if (id.keyId === null && (status === "dead" || status === "expired")) {
+    status = "degrading";
+    cooldownSeconds = Math.max(cooldownSeconds ?? 0, PLATFORM_KEY_COOLDOWN_SECONDS);
+  }
+
   const existing = await db.query.providerKeyHealth.findFirst({
     where: and(
       eq(providerKeyHealth.workspaceId, id.workspaceId),
@@ -163,8 +173,8 @@ export async function markKeyFailed(
 
   const consecutiveFailures = (existing?.consecutiveFailures ?? 0) + 1;
   const cooldownUntil =
-    status === "degrading" && input.cooldownSeconds
-      ? new Date(Date.now() + input.cooldownSeconds * 1000)
+    status === "degrading" && cooldownSeconds
+      ? new Date(Date.now() + cooldownSeconds * 1000)
       : null;
 
   await db
@@ -229,6 +239,9 @@ export function isKeyUsable(row: ProviderKeyHealthRow | undefined, now = new Dat
 /** Re-probe dead/expired keys after this window so restored keys can recover. */
 export const KEY_REPROBE_GRACE_MS = 6 * 60 * 60 * 1000; // 6h
 
+/** Per-tenant breaker window for a platform key that answered 401/402/403. */
+export const PLATFORM_KEY_COOLDOWN_SECONDS = 300;
+
 /** Stable health identity for a platform env key. */
 export function platformKeyIdentity(
   workspaceId: string,
@@ -259,31 +272,9 @@ export async function hasUsableProviderKey(
   const healthByHint = new Map(healthRows.map((h) => [h.keyHint, h]));
   if (byok.some((row) => isKeyUsable(healthByHint.get(row.keyHint)))) return true;
   return Boolean(
-    platformApiKey(provider) && isKeyUsable(await platformKeyHealth(provider)),
+    (await resolvePlatformKey(provider)) &&
+      isKeyUsable(healthByHint.get(platformKeyIdentity(workspaceId, provider).keyHint)),
   );
-}
-
-const STATUS_RANK: Record<KeyStatus, number> = { healthy: 0, degrading: 1, expired: 2, dead: 3 };
-
-/**
- * The platform env key is shared across every workspace, so its health is
- * global too: any workspace that observed it fail affects all workspaces.
- * The most-recently observed state wins, so a successful call anywhere (after
- * e.g. an account is topped up) re-enables the key everywhere — otherwise a
- * stale expired row in an old workspace would block it forever.
- */
-export async function platformKeyHealth(
-  provider: string,
-): Promise<ProviderKeyHealthRow | undefined> {
-  const rows = await db.query.providerKeyHealth.findMany({
-    where: eq(providerKeyHealth.keyHint, `platform:${provider}`),
-  });
-  if (rows.length === 0) return undefined;
-  return rows.sort((a, b) => {
-    const at = (r: ProviderKeyHealthRow) => (r.lastErrorAt ? r.lastErrorAt.getTime() : 0);
-    const byTime = at(b) - at(a);
-    return byTime !== 0 ? byTime : STATUS_RANK[b.status] - STATUS_RANK[a.status];
-  })[0];
 }
 
 /**
@@ -324,8 +315,8 @@ export async function chatKeyHealthSnapshot(
       });
     }
 
-    if (platformApiKey(provider as Provider)) {
-      const h = await platformKeyHealth(provider);
+    if (await resolvePlatformKey(provider)) {
+      const h = healthByHint.get(platformKeyIdentity(workspaceId, provider).keyHint);
       entries.push({
         keyHint: `platform:${provider}`,
         source: "platform",

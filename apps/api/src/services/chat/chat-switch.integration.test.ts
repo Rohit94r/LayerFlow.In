@@ -396,16 +396,17 @@ describe("chat router — multi-model switching (provider isolation)", () => {
     expect(dsReq!.req.messages[0].content).toContain("You are DeepSeek");
     expect(dsReq!.req.messages[0].content).not.toContain("GPT");
 
+    // Auto-switch falls over to the platform default model (DeepSeek V4.1 Flash).
     const done = events.find((e) => e.type === "done");
-    expect(done?.reply?.model).toBe("deepseek-chat");
+    expect(done?.reply?.model).toBe("deepseek-flash");
     expect(done?.reply?.provider).toBe("deepseek");
     expect(done?.reply?.switchedFrom).toMatchObject({
       fromModel: "gpt-4o-mini",
-      toModel: "deepseek-chat",
+      toModel: "deepseek-flash",
     });
 
     const switched = events.find((e) => e.type === "switched");
-    expect(switched).toMatchObject({ fromModel: "gpt-4o-mini", toModel: "deepseek-chat" });
+    expect(switched).toMatchObject({ fromModel: "gpt-4o-mini", toModel: "deepseek-flash" });
 
     const stored = await db.query.aiChatMessages.findMany({
       where: eq(aiChatMessages.sessionId, sessionId),
