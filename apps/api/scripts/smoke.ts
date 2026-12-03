@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   } catch {
     console.log(`smoke: SKIPPED — no API listening at ${base}`);
     console.log(
-      "smoke: start it with `npm run dev --workspace @layerflow/api` after confirming apps/api/.env points at Neon/Upstash or local Docker services.",
+      "smoke: start it with `npm run dev --workspace @layerflow/api` after confirming apps/api/.env points at Neon or local Docker services.",
     );
     return;
   }
@@ -35,7 +35,7 @@ async function main(): Promise<void> {
     if (!up) console.error(`smoke: dependency DOWN: ${name}`);
   }
   console.error(
-    "smoke: FAILED — check apps/api/.env first (DATABASE_URL / REDIS_URL). Docker is optional if Neon and Upstash are reachable.",
+    "smoke: FAILED — check apps/api/.env first (DATABASE_URL / REDIS_URL). Postgres and Redis must both be reachable.",
   );
   process.exit(1);
 }

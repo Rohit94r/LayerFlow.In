@@ -135,8 +135,8 @@ export function createApp(): Hono<AppEnv> {
   });
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
-  // Root banner: hitting the Render URL in a browser should make it obvious
-  // this is the API (JSON), not the web app — the frontend lives on Vercel.
+  // Root banner: hitting the API host directly in a browser should make it
+  // obvious this is the API (JSON), not the web app.
   app.get("/", (c) =>
     c.json({
       name: "LayerFlow API",

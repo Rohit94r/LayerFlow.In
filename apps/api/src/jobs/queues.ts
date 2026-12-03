@@ -4,9 +4,7 @@ import { createBullConnection } from "../redis/client";
 /**
  * BullMQ job plumbing. All jobs go through one "default" queue and are
  * dispatched by job name to a processor in src/jobs/processors/.
- *
- * NOTE: deviation from docs — we use BullMQ on Redis instead of Upstash
- * QStash + a separate worker app. See apps/api/README.md.
+
  */
 export const DEFAULT_QUEUE = "layerflow";
 

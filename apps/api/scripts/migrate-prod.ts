@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -9,25 +8,17 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
  *
  *   npm run db:migrate:prod --workspace @layerflow/api
  *
- * Reads DATABASE_URL from ../../fly.env (the committed prod env file) so it
- * can run from a laptop without any deploy pipeline. Safe to re-run: drizzle
- * tracks applied migrations in drizzle.__drizzle_migrations and skips them.
+ * Reads DATABASE_URL from the environment, e.g.
+ *   DATABASE_URL=postgres://... pnpm --filter @layerflow/api db:migrate:prod
+ * On the VPS the compose `migrate` service runs migrations on deploy; this
+ * script is for applying them by hand. Safe to re-run: drizzle tracks applied
+ * migrations in drizzle.__drizzle_migrations and skips them.
  */
-function loadEnvFile(p: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of readFileSync(p, "utf8").split("\n")) {
-    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (!m) continue;
-    out[m[1]] = m[2].replace(/^"|"$/g, "");
-  }
-  return out;
-}
 
 async function main() {
-  const fly = loadEnvFile(resolve("../../fly.env"));
-  const url = fly.DATABASE_URL;
+  const url = process.env.DATABASE_URL;
   if (!url) {
-    console.error("No DATABASE_URL found in ../../fly.env");
+    console.error("DATABASE_URL is not set");
     process.exit(1);
   }
   const host = /@([^/]+)/.exec(url)?.[1]?.split(":")[0];

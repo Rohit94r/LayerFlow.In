@@ -4,12 +4,10 @@ The LayerFlow backend: a [Hono](https://hono.dev) HTTP API plus a BullMQ job
 worker, sharing one TypeScript codebase. Postgres (with pgvector) is the source
 of truth; Redis handles budgets, caching, and the job queue.
 
-> **Deviation from docs/backend.md:** the docs propose Upstash **QStash + a
-> separate `apps/worker` app** for background jobs. This implementation uses
-> **BullMQ on Redis instead, as a second entrypoint in this same package**
-> (`src/worker.ts`, run with `npm run worker`). It is simpler to run locally
-> (one repo, one Redis, no public callback URL needed) and works with Upstash
-> Redis in production. Everything else follows the docs.
+Background jobs use **BullMQ on Redis**, as a second entrypoint in this same
+package (`src/worker.ts`, run with `pnpm --filter @layerflow/api worker`). In
+production the API, worker and migrations run from one image on the VPS; see
+[docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md).
 
 ## Prerequisites
 
@@ -29,12 +27,12 @@ npm install
 
 ### 2. Choose your infra path
 
-#### Preferred: existing Neon + Upstash
+#### Option A: a Neon dev database + local Redis
 
-If `apps/api/.env` already points at a working Neon Postgres database and an
-Upstash Redis instance, you can skip Docker entirely and jump to step 3.
+If `apps/api/.env` already points at a Neon Postgres database, you still need
+Redis: `docker compose up -d redis`, then jump to step 3.
 
-#### Optional: local Docker instead of Neon + Upstash
+#### Option B: local Docker for both
 
 ```bash
 docker compose up -d
@@ -56,8 +54,7 @@ Then edit `apps/api/.env`:
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — next step.
 
 The sample `DATABASE_URL` / `REDIS_URL` values in `.env.example` match docker
-compose defaults. If you are using Neon + Upstash, keep your existing cloud
-URLs instead.
+compose defaults. If you are using Neon, keep your Neon `DATABASE_URL`.
 
 ### 4. Create a Google OAuth client
 
