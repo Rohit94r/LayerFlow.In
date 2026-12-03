@@ -1,4 +1,13 @@
-# LayerFlow — Status
+# LayerFlow — Status (historical snapshot, 12 Oct 2026)
+
+> **This is a snapshot from before V1 and before the move to the KVM 8.** It
+> describes the old shared 2-vCPU box, test counts from that time, and gaps
+> that V1 has since closed (migrations now run in `scripts/deploy.sh`; the
+> Fly.io and Vercel setups are gone). Do not use it for operations.
+>
+> Current state: the tracker in [`V1-PLAN.md`](V1-PLAN.md) §6.
+> How it runs now: [`../ARCHITECTURE.md`](../ARCHITECTURE.md) and
+> [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 **Verified 12 Oct 2026.** Every number below was produced by running the code,
 not by reading it.
@@ -64,7 +73,7 @@ produced constant 401s.
 The box is **shared** with other people's apps. Never `docker system prune -a`.
 Never touch a container without an `lf-` prefix. Port 3000 is taken.
 
-Full runbook: [`infra/README.md`](../infra/README.md).
+Runbook at the time: [`infra/README.md`](../infra/README.md).
 
 ---
 
@@ -170,7 +179,7 @@ does not work in this repo; use `pnpm --filter`.
 | Question | File |
 |---|---|
 | How is this laid out? | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
-| How do I deploy? | [`infra/README.md`](../infra/README.md) |
+| How do I deploy? | [`DEPLOYMENT.md`](DEPLOYMENT.md) |
 | What are the endpoints? | [`API.md`](API.md) |
 | What did we find and fix? | [`SECURITY.md`](SECURITY.md) |
 | What tooling should I learn? | [`learning/github-learn.md`](learning/github-learn.md) |

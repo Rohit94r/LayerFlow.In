@@ -657,7 +657,7 @@ Go 1.25 `lf` CLI ── SQLite locally, talks to the same API
 | [`infra/README.md`](../infra/README.md) | What each file in `infra/` is for |
 | [`scripts/README.md`](../scripts/README.md) | What each ops script does |
 | [`tools/loadtest/README.md`](../tools/loadtest/README.md), [`tools/bench/README.md`](../tools/bench/README.md) | Load tests and the coding-agent benchmark |
-| [`docs/STATUS.md`](STATUS.md) | What is built, verified, and still broken |
-| [`docs/learning/`](learning/README.md) | The same stack, taught as a 4-chapter course |
+| [`docs/STATUS.md`](STATUS.md) | Historical snapshot (Oct 2026, before V1 and the KVM 8) |
+| [`docs/learning/`](learning/README.md) | The same stack, taught as a course (written before V1) |
 | [`docs/SECURITY.md`](SECURITY.md) | Auth, key encryption, SSRF, tenant isolation |
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Where everything lives in the repo |

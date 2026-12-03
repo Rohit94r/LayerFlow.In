@@ -1,74 +1,34 @@
-# LayerFlow Docs
+# LayerFlow docs
 
-Every file in this folder is listed below, and every file in this folder is
-listed here. Per-phase reports and one-off audit snapshots are gone — they lived
-in nine files that disagreed with each other. `git log` has them all.
+Every doc in this folder, and the order to read them in.
 
-## Read in this order (new engineer, ~2 hours)
+## Read in this order
 
-1. **[../README.md](../README.md)** — what LayerFlow is, repo map, commands.
-2. **[../ARCHITECTURE.md](../ARCHITECTURE.md)** — the "where is what" code map.
-3. **[STATUS.md](STATUS.md)** — what is built, what is verified, what is still
-   broken. Read this before touching anything.
-4. **[../infra/README.md](../infra/README.md)** — what runs where, and how to
-   deploy it.
-
-To learn the codebase rather than look things up, read
-**[learning/](learning/README.md)** — five chapters on the whole stack: TypeScript,
-frontend, backend, data, infrastructure.
+1. **[../README.md](../README.md)**: what LayerFlow is, repo map, commands.
+2. **[PRODUCT-V1.md](PRODUCT-V1.md)**: the V1 spec. What the product must do.
+3. **[../ARCHITECTURE.md](../ARCHITECTURE.md)**: how it runs and where the code is.
+4. **[DEPLOYMENT.md](DEPLOYMENT.md)**: the VPS runbook, then the stack in detail.
 
 ## Engineering
 
 | Doc | When to read |
 |---|---|
-| [STATUS.md](STATUS.md) | What exists and what state it is in |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | The stack reference, then how to deploy and debug it |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Setting up the VPS, deploying, rolling back, backups, debugging production |
 | [API.md](API.md) | Adding or changing an API route or SSE event |
 | [SECURITY.md](SECURITY.md) | Touching auth, keys, encryption, webhooks |
-| [learning/](learning/README.md) | **Learning the codebase.** Five chapters, TypeScript → deployment |
+| [V1-PLAN.md](V1-PLAN.md) | How V1 was split into work streams; the tracker has the latest verified test numbers |
+| [STATUS.md](STATUS.md) | Historical snapshot from 12 Oct 2026, before V1 and the KVM 8 |
+| [learning/](learning/README.md) | A course on the whole stack, TypeScript to deployment (written before V1) |
 | [learning/github-learn.md](learning/github-learn.md) | `gh`, `git`, and the tools worth installing |
 
-## Product and strategy
+Per-package detail: [`../apps/api/README.md`](../apps/api/README.md),
+[`../terminal/README.md`](../terminal/README.md),
+[`../infra/README.md`](../infra/README.md),
+[`../scripts/README.md`](../scripts/README.md).
+
+## Product and business
 
 | Doc | What it is |
 |---|---|
-| [PRODUCT-V1.md](PRODUCT-V1.md) | The V1 master spec: what LayerFlow is and must do |
-| [V1-PLAN.md](V1-PLAN.md) | How V1 was split into work streams, and the tracker |
-| [business/](business/README.md) | Market research, incubation proposal and notes, user conversations |
-
-## Deeper detail, per package
-
-- `apps/api/README.md` — endpoint map, budgets, seeding, conventions.
-- `terminal/README.md` — the `lf` CLI reference.
-
-## Commands
-
-Everything is **pnpm**. `npm run --workspace` does not work in this repo.
-
-```bash
-pnpm install
-pnpm dev                # web + api + worker together
-
-pnpm typecheck          # all 4 workspace projects
-pnpm lint
-pnpm test:api           # 374 tests, needs Postgres + Redis
-pnpm test               # 11 web unit tests
-pnpm clean
-
-# one workspace
-pnpm --filter @layerflow/api test
-pnpm --filter @layerflow/web build
-
-# Go CLI
-cd terminal && go build ./... && go vet ./... && go test ./...
-```
-
-Note the order: `pnpm --filter <pkg> <command>`. The reverse form recurses.
-
-## The one thing to know
-
-LayerFlow is **live at layerflow.dev** and works end to end — 374 API tests, 13
-live product smoke checks, all passing. Read
-[STATUS.md](STATUS.md) for what is verified and for the gaps that are still
-open, because there are a few and they are written down rather than smoothed
-over.
+| [PRODUCT-V1.md](PRODUCT-V1.md) | The V1 master spec |
+| [business/](business/README.md) | Market research, partner overview, incubation proposal and notes, user conversations |
