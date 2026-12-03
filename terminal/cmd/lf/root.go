@@ -55,6 +55,8 @@ func init() {
 		newConfigCmd(),
 		newLoginCmd(),
 		newLogoutCmd(),
+		newLinkCmd(),
+		newInitCmd(),
 		newSyncCmd(),
 		newModelsCmd(),
 		newDoctorCmd(),
