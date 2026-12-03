@@ -30,36 +30,6 @@ const (
 // ErrInvalidKey is returned when the API key is rejected (HTTP 401).
 var ErrInvalidKey = errors.New("invalid LayerFlow API key")
 
-// PickAvailableModel returns the preferred model when the workspace can use
-// it, otherwise the first available model advertised by the gateway. It falls
-// back to the preferred model when models cannot be listed (offline, or no API
-// key configured) so chat still attempts the configured default.
-func PickAvailableModel(ctx context.Context, c *Client, preferred string) string {
-	if strings.TrimSpace(preferred) == "" {
-		preferred = DefaultModel
-	}
-	models, err := c.ListModels(ctx)
-	if err != nil {
-		return preferred
-	}
-	var first string
-	for _, m := range models {
-		if !m.Available {
-			continue
-		}
-		if first == "" {
-			first = m.ID
-		}
-		if m.ID == preferred {
-			return preferred
-		}
-	}
-	if first != "" {
-		return first
-	}
-	return preferred
-}
-
 // Message is a single chat message in gateway format.
 type Message struct {
 	Role       string     `json:"role"`
@@ -109,6 +79,9 @@ type ChatOptions struct {
 	// have the cost land on that job's budget instead of only the workspace
 	// cap. Empty means "workspace only".
 	JobID string
+	// ProjectID attributes spend to the linked project via `x-lf-project`
+	// (the gateway checks the project belongs to the key's workspace).
+	ProjectID string
 }
 
 // Job mirrors the server's /api/jobs job record.
@@ -149,20 +122,28 @@ type JobBudget struct {
 
 // ChatResponse is the OpenAI-shaped non-streamed completion response.
 type ChatResponse struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Model   string `json:"model"`
-	Created int64  `json:"created"`
-	Choices []struct {
-		Index        int     `json:"index"`
-		Message      Message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
-	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
+	ID      string   `json:"id"`
+	Object  string   `json:"object"`
+	Model   string   `json:"model"`
+	Created int64    `json:"created"`
+	Choices []Choice `json:"choices"`
+	Usage   Usage    `json:"usage"`
+}
+
+// Choice is one completion choice.
+type Choice struct {
+	Index        int     `json:"index"`
+	Message      Message `json:"message"`
+	FinishReason string  `json:"finish_reason"`
+}
+
+// Usage is the token (and, when the gateway reports it, cost) accounting for
+// one completion. CostMicro is the amount actually charged, in micro-dollars.
+type Usage struct {
+	PromptTokens     int   `json:"prompt_tokens"`
+	CompletionTokens int   `json:"completion_tokens"`
+	TotalTokens      int   `json:"total_tokens"`
+	CostMicro        int64 `json:"cost_micro,omitempty"`
 }
 
 // Model is an entry from GET /v1/models.
@@ -173,13 +154,16 @@ type Model struct {
 	Available bool   `json:"available"`
 }
 
-// job attaches the job attribution header to a request when set. This is the
-// single place the terminal opts a call into unified job accounting — every
-// request that passes through it gets consistent attribution.
-func (c *Client) job(jobID string) func(*http.Request) {
+// attribution adds the job and project attribution headers to a chat call.
+// This is the single place the terminal opts a call into job/project
+// accounting, so every completion gets consistent attribution.
+func (o ChatOptions) attribution() func(*http.Request) {
 	return func(req *http.Request) {
-		if jobID != "" {
-			req.Header.Set("x-lf-job", jobID)
+		if o.JobID != "" {
+			req.Header.Set("x-lf-job", o.JobID)
+		}
+		if o.ProjectID != "" {
+			req.Header.Set("x-lf-project", o.ProjectID)
 		}
 	}
 }
@@ -480,7 +464,7 @@ func (c *Client) Chat(ctx context.Context, opts ChatOptions) (*ChatResponse, err
 		opts.Model = DefaultModel
 	}
 
-	req, err := c.postWith(ctx, "/v1/chat/completions", opts.requestBody(), c.job(opts.JobID))
+	req, err := c.postWith(ctx, "/v1/chat/completions", opts.requestBody(), opts.attribution())
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +516,7 @@ func (c *Client) ChatStreamFull(ctx context.Context, opts ChatOptions, h StreamH
 	body := opts.requestBody()
 	body["stream"] = true
 
-	req, err := c.post(ctx, "/v1/chat/completions", body)
+	req, err := c.postWith(ctx, "/v1/chat/completions", body, opts.attribution())
 	if err != nil {
 		return nil, err
 	}
@@ -553,9 +537,7 @@ func (c *Client) ChatStreamFull(ctx context.Context, opts ChatOptions, h StreamH
 
 	out := &ChatResponse{Object: "chat.completion", Model: opts.Model}
 	var content strings.Builder
-	// Sparse accumulator keyed by tool-call index → ToolCall, because OpenAI
-	// streams id+name in a leading chunk and arguments across subsequent ones.
-	var toolIdx map[int]*ToolCall
+	var calls toolCallAccumulator
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)
@@ -585,11 +567,7 @@ func (c *Client) ChatStreamFull(ctx context.Context, opts ChatOptions, h StreamH
 				} `json:"delta"`
 				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
-			Usage *struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-				TotalTokens      int `json:"total_tokens"`
-			} `json:"usage"`
+			Usage *Usage `json:"usage"`
 			Error *struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
@@ -617,58 +595,71 @@ func (c *Client) ChatStreamFull(ctx context.Context, opts ChatOptions, h StreamH
 					h.OnDelta(delta)
 				}
 			}
-			if len(chunk.Choices[0].Delta.ToolCalls) > 0 {
-				if toolIdx == nil {
-					toolIdx = make(map[int]*ToolCall)
-				}
-				for _, raw := range chunk.Choices[0].Delta.ToolCalls {
-					tc := toolIdx[raw.Index]
-					if tc == nil {
-						tc = &ToolCall{Type: "function"}
-						toolIdx[raw.Index] = tc
-					}
-					if raw.ID != "" {
-						tc.ID = raw.ID
-					}
-					if raw.Function.Name != "" {
-						tc.Function.Name += raw.Function.Name
-					}
-					if raw.Function.Arguments != "" {
-						tc.Function.Arguments += raw.Function.Arguments
-					}
-				}
+			for _, raw := range chunk.Choices[0].Delta.ToolCalls {
+				calls.add(raw.Index, raw.ID, raw.Function.Name, raw.Function.Arguments)
 			}
 		}
 		if chunk.Usage != nil {
-			out.Usage.PromptTokens = chunk.Usage.PromptTokens
-			out.Usage.CompletionTokens = chunk.Usage.CompletionTokens
-			out.Usage.TotalTokens = chunk.Usage.TotalTokens
+			out.Usage = *chunk.Usage
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read stream: %w", err)
 	}
 
-	var toolCalls []ToolCall
-	for i := 0; i < len(toolIdx); i++ {
-		if tc := toolIdx[i]; tc != nil && tc.ID != "" && tc.Function.Name != "" {
-			toolCalls = append(toolCalls, *tc)
-		}
-	}
+	toolCalls := calls.done()
 	for _, tc := range toolCalls {
 		if h.OnToolCall != nil {
 			h.OnToolCall(tc)
 		}
 	}
 
-	out.Choices = []struct {
-		Index        int     `json:"index"`
-		Message      Message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
-	}{
-		{Index: 0, Message: Message{Role: "assistant", Content: content.String(), ToolCalls: toolCalls}, FinishReason: "stop"},
+	finish := "stop"
+	if len(toolCalls) > 0 {
+		finish = "tool_calls"
 	}
+	out.Choices = []Choice{{Index: 0, Message: Message{Role: "assistant", Content: content.String(), ToolCalls: toolCalls}, FinishReason: finish}}
 	return out, nil
+}
+
+// toolCallAccumulator rebuilds OpenAI-style streamed tool calls. The id and
+// name arrive in a leading chunk and the arguments across later ones, keyed by
+// `index`. A chunk that carries a new id for an index that already has a
+// different id starts a new call, so gateways that omit `index` (it decodes
+// as 0) still produce separate calls instead of one merged one.
+type toolCallAccumulator struct {
+	calls []*ToolCall
+	slot  map[int]int // stream index -> position in calls
+}
+
+func (a *toolCallAccumulator) add(index int, id, name, args string) {
+	if a.slot == nil {
+		a.slot = map[int]int{}
+	}
+	pos, ok := a.slot[index]
+	if !ok || (id != "" && a.calls[pos].ID != "" && a.calls[pos].ID != id) {
+		a.calls = append(a.calls, &ToolCall{Type: "function"})
+		pos = len(a.calls) - 1
+		a.slot[index] = pos
+	}
+	tc := a.calls[pos]
+	if id != "" {
+		tc.ID = id
+	}
+	tc.Function.Name += name
+	tc.Function.Arguments += args
+}
+
+// done returns the complete calls in stream order, dropping fragments that
+// never received an id and a name.
+func (a *toolCallAccumulator) done() []ToolCall {
+	var out []ToolCall
+	for _, tc := range a.calls {
+		if tc.ID != "" && tc.Function.Name != "" {
+			out = append(out, *tc)
+		}
+	}
+	return out
 }
 
 func (o ChatOptions) requestBody() map[string]any {
@@ -689,8 +680,7 @@ func (c *Client) post(ctx context.Context, path string, body any) (*http.Request
 	return c.postWith(ctx, path, body)
 }
 
-// postWith is post plus a hook to add headers after auth is applied. Used by
-// the job-attributed calls; ordinary callers keep using post.
+// postWith is post plus hooks that add headers after auth is applied.
 func (c *Client) postWith(
 	ctx context.Context,
 	path string,

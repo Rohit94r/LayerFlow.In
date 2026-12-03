@@ -102,23 +102,22 @@ else
 fi
 
 # ── Verify SHA-256 against checksums.txt ───────────────────────────────────
+# Fail closed: nothing is installed unless the archive matches the published
+# checksum.
 if command -v sha256sum >/dev/null 2>&1; then
   HASH="sha256sum"
 elif command -v shasum >/dev/null 2>&1; then
   HASH="shasum -a 256"
 else
-  HASH=""
+  die "no sha256 tool found (need sha256sum or shasum) — refusing to install an unverified binary"
 fi
-if [ -n "$HASH" ]; then
-  curl -fsSL -o "$TMP/checksums.txt" "${BASE}/checksums.txt"
-  EXPECTED="$(awk -v a="$ARCHIVE" '$2==a {print $1}' "$TMP/checksums.txt")"
-  [ -n "$EXPECTED" ] || die "no checksum listed for ${ARCHIVE}"
-  GOT="$($HASH "$TMP/$ARCHIVE" | awk '{print $1}')"
-  [ "$EXPECTED" = "$GOT" ] || die "checksum mismatch for ${ARCHIVE}"
-  good "Checksum verified."
-else
-  warn "No sha256 tool found — skipping checksum verification."
-fi
+curl -fsSL -o "$TMP/checksums.txt" "${BASE}/checksums.txt" ||
+  die "could not download checksums.txt for ${TAG} — refusing to install an unverified binary"
+EXPECTED="$(awk -v a="$ARCHIVE" '$2==a {print $1}' "$TMP/checksums.txt")"
+[ -n "$EXPECTED" ] || die "no checksum listed for ${ARCHIVE}"
+GOT="$($HASH "$TMP/$ARCHIVE" | awk '{print $1}')"
+[ "$EXPECTED" = "$GOT" ] || die "checksum mismatch for ${ARCHIVE}"
+good "Checksum verified."
 
 # ── Install ─────────────────────────────────────────────────────────────────
 mkdir -p "$INSTALL_DIR"

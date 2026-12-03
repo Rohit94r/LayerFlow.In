@@ -1,8 +1,9 @@
+// Package permission carries approval requests from the agent to the TUI's
+// permission dialog and the user's answer back.
 package permission
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -10,8 +11,7 @@ import (
 	"github.com/layerflow/terminal/internal/ui/pubsub"
 )
 
-var ErrorPermissionDenied = errors.New("permission denied")
-
+// The user's answers.
 const (
 	ActionAllowSession = "allow_session"
 	ActionAllow        = "allow"
@@ -37,65 +37,40 @@ type CreatePermissionRequest struct {
 	Path        string `json:"path"`
 }
 
+// Service publishes approval requests (CreatedEvent) and withdraws them
+// (DeletedEvent) when the run that asked is cancelled. Session-wide grants
+// are kept by the caller (tools.Approver), not here.
 type Service interface {
 	pubsub.Suscriber[PermissionRequest]
 	GrantPersistant(permission PermissionRequest)
 	Grant(permission PermissionRequest)
 	Deny(permission PermissionRequest)
-	Request(opts CreatePermissionRequest) bool
-	AutoApproveSession(sessionID string)
+	// Ask blocks until the user answers and returns ActionAllow,
+	// ActionAllowSession or ActionDeny. A cancelled ctx counts as a deny.
+	Ask(ctx context.Context, opts CreatePermissionRequest) string
 }
 
 type permissionService struct {
 	*pubsub.Broker[PermissionRequest]
-
-	sessionPermissions  []PermissionRequest
-	pendingRequests     sync.Map
-	autoApproveSessions []string
+	pending sync.Map // request id -> chan string
 }
 
 func NewPermissionService() Service {
-	return &permissionService{
-		Broker: pubsub.NewBroker[PermissionRequest](),
+	return &permissionService{Broker: pubsub.NewBroker[PermissionRequest]()}
+}
+
+func (s *permissionService) answer(p PermissionRequest, action string) {
+	if ch, ok := s.pending.LoadAndDelete(p.ID); ok {
+		ch.(chan string) <- action
 	}
 }
 
-func (s *permissionService) GrantPersistant(permission PermissionRequest) {
-	s.grant(permission)
-	s.sessionPermissions = append(s.sessionPermissions, permission)
-}
+func (s *permissionService) GrantPersistant(p PermissionRequest) { s.answer(p, ActionAllowSession) }
+func (s *permissionService) Grant(p PermissionRequest)           { s.answer(p, ActionAllow) }
+func (s *permissionService) Deny(p PermissionRequest)            { s.answer(p, ActionDeny) }
 
-func (s *permissionService) grant(permission PermissionRequest) {
-	if respCh, ok := s.pendingRequests.Load(permission.ID); ok {
-		respCh.(chan bool) <- true
-	}
-}
-
-func (s *permissionService) Grant(permission PermissionRequest) {
-	s.grant(permission)
-}
-
-func (s *permissionService) Deny(permission PermissionRequest) {
-	if respCh, ok := s.pendingRequests.Load(permission.ID); ok {
-		respCh.(chan bool) <- false
-	}
-}
-
-func (s *permissionService) AutoApproveSession(sessionID string) {
-	s.autoApproveSessions = append(s.autoApproveSessions, sessionID)
-}
-
-func (s *permissionService) Request(opts CreatePermissionRequest) bool {
-	ctx := context.Background()
-	return s.RequestWithContext(ctx, opts)
-}
-
-// RequestWithContext implements the blocking permission flow used by the
-// backend agent loop. Request delegates to it with a background context.
-func (s *permissionService) RequestWithContext(ctx context.Context, opts CreatePermissionRequest) bool {
-	respCh := make(chan bool, 1)
-
-	permission := PermissionRequest{
+func (s *permissionService) Ask(ctx context.Context, opts CreatePermissionRequest) string {
+	req := PermissionRequest{
 		ID:          newRequestID(),
 		SessionID:   opts.SessionID,
 		ToolName:    opts.ToolName,
@@ -104,32 +79,22 @@ func (s *permissionService) RequestWithContext(ctx context.Context, opts CreateP
 		Params:      opts.Params,
 		Path:        opts.Path,
 	}
-
-	for _, sessionID := range s.autoApproveSessions {
-		if sessionID == permission.SessionID {
-			return true
-		}
-	}
-	for _, p := range s.sessionPermissions {
-		if (p.ToolName == permission.ToolName || p.ToolName == "*") && p.Path == permission.Path {
-			return true
-		}
-	}
-
-	s.pendingRequests.Store(permission.ID, respCh)
-	s.Publish(pubsub.CreatedEvent, permission)
+	ch := make(chan string, 1)
+	s.pending.Store(req.ID, ch)
+	s.Publish(pubsub.CreatedEvent, req)
 
 	select {
-	case result := <-respCh:
-		return result
+	case action := <-ch:
+		return action
 	case <-ctx.Done():
-		return false
+		s.pending.Delete(req.ID)
+		s.Publish(pubsub.DeletedEvent, req)
+		return ActionDeny
 	}
 }
 
 var requestIDCounter atomic.Uint64
 
 func newRequestID() string {
-	n := requestIDCounter.Add(1)
-	return fmt.Sprintf("req-%d", n)
+	return fmt.Sprintf("req-%d", requestIDCounter.Add(1))
 }

@@ -1,3 +1,8 @@
+//go:build founder
+
+// lf content is founder tooling (decision D9): it is compiled only into
+// builds made with -tags founder, never into release binaries.
+
 package main
 
 import (
@@ -13,6 +18,8 @@ import (
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/content"
 )
+
+func init() { rootCmd.AddCommand(newContentCmd()) }
 
 // newContentCmd creates the `lf content` command group for content-marketing
 // automation: planning, draft generation from real product data, keyword

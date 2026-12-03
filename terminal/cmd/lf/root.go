@@ -13,12 +13,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/layerflow/terminal/internal/audit"
-	"github.com/layerflow/terminal/internal/auth"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/session"
 	"github.com/layerflow/terminal/internal/storage"
-	ui "github.com/layerflow/terminal/internal/ui"
 )
 
 var (
@@ -38,9 +36,13 @@ func SetVersionInfo(v, c, d string) {
 var rootCmd = &cobra.Command{
 	Use:   "lf",
 	Short: "LayerFlow Terminal — local-first AI workspace",
-	Long:  `LayerFlow Terminal (lf) is a local-first AI terminal workspace with streaming, tools, memory, and cloud sync.`,
+	Long: `LayerFlow Terminal (lf) is a coding agent for your terminal. Run lf in a
+project folder: the agent reads code, proposes edits (shown as diffs) and runs
+commands, each write and command only after you approve it. Link the folder to
+a LayerFlow project (lf link / lf init) to share its brief and memories with
+the web app and cloud agents.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return ui.Run(buildVersion)
+		return runTUI("", "")
 	},
 }
 
@@ -55,14 +57,16 @@ func init() {
 		newConfigCmd(),
 		newLoginCmd(),
 		newLogoutCmd(),
+		newLinkCmd(),
+		newInitCmd(),
 		newSyncCmd(),
 		newModelsCmd(),
 		newDoctorCmd(),
 		newCostCmd(),
 		newVersionCmd(),
 		newUpgradeCmd(),
-		newContentCmd(),
 		newMcpCmd(),
+		newRemoteCmd(),
 		// The agent leg. `lf chat` already continues the workspace's open
 		// job; these make it visible and let a human close its gates without
 		// going back to the browser.
@@ -76,32 +80,33 @@ func init() {
 // newChatCmd creates the `lf chat` command.
 func newChatCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "chat [query]",
-		Short: "Start or continue a chat session",
-		Long:  `Start or continue a chat session with streaming responses. Use --model and --provider to override defaults.`,
-		Args:  cobra.MaximumNArgs(1),
+		Use:   "chat [message]",
+		Short: "Run the coding agent (TUI, or one message headless)",
+		Long: `Without a message, open the coding agent TUI (same as lf).
+
+With a message, run the agent once and print the answer. Writes and commands
+are confirmed on the terminal. With -n (non-interactive) nothing is ever
+confirmed: writes and commands are refused unless you pass --yes.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			model, _ := cmd.Flags().GetString("model")
-			provider, _ := cmd.Flags().GetString("provider")
-			sessionID, _ := cmd.Flags().GetString("id")
-			nonInteractive, _ := cmd.Flags().GetBool("non-interactive")
-
-			query := ""
+			opts := chatOptions{}
+			opts.model, _ = cmd.Flags().GetString("model")
+			opts.provider, _ = cmd.Flags().GetString("provider")
+			opts.sessionID, _ = cmd.Flags().GetString("id")
+			opts.nonInteractive, _ = cmd.Flags().GetBool("non-interactive")
+			opts.yes, _ = cmd.Flags().GetBool("yes")
 			if len(args) > 0 {
-				query = args[0]
+				opts.query = args[0]
 			}
-
-			if nonInteractive {
-				return runNonInteractive(query, model, provider)
-			}
-			return runInteractive(query, model, provider, sessionID)
+			return runChat(opts)
 		},
 	}
 
 	cmd.Flags().StringP("model", "m", "", "Model to use (overrides config)")
-	cmd.Flags().StringP("provider", "p", "", "Provider to use (overrides config)")
-	cmd.Flags().String("id", "", "Session ID to continue")
-	cmd.Flags().BoolP("non-interactive", "n", false, "Non-interactive mode (pipe output)")
+	cmd.Flags().StringP("provider", "p", "", "Provider for direct mode without a LayerFlow key")
+	cmd.Flags().String("id", "", "Session ID to continue (with a message)")
+	cmd.Flags().BoolP("non-interactive", "n", false, "Never prompt; refuse writes and commands unless --yes")
+	cmd.Flags().Bool("yes", false, "Approve every write and command without asking (use with care)")
 
 	return cmd
 }
@@ -306,8 +311,9 @@ func runDoctor(checkAudit bool) error {
 		}
 	}
 
-	// Keychain has a stored refresh token OR a platform API key.
-	if auth.New().IsAuthenticated() || (func() bool { k, err := auth.GetAPIKey(); return err == nil && strings.TrimSpace(k) != "" })() {
+	// A platform key is available (LF_API_KEY, keyring or config file).
+	authCfg, _ := config.Load("")
+	if _, err := cloud.ResolveAPIKey(authCfg); err == nil {
 		reports = append(reports, report{"authentication", "signed in", nil, lvlPass})
 	} else {
 		reports = append(reports, report{"authentication", "not signed in", errors.New("run `lf login`"), lvlWarn})

@@ -1,0 +1,190 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"runtime"
+	gosync "sync"
+	"time"
+
+	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/cloud"
+	"github.com/layerflow/terminal/internal/config"
+	"github.com/layerflow/terminal/internal/link"
+	"github.com/layerflow/terminal/internal/session"
+	"github.com/layerflow/terminal/internal/storage"
+	lfsync "github.com/layerflow/terminal/internal/sync"
+	"github.com/layerflow/terminal/internal/tools"
+	"github.com/layerflow/terminal/internal/ui/backend"
+)
+
+// agentEnv is everything one agent session needs. The TUI (`lf`) and the
+// headless `lf chat` share it, so both get the same project root, approval
+// policy, project context and sync behaviour.
+type agentEnv struct {
+	cfg   *config.Config
+	db    *sql.DB
+	store *session.SQLStore
+	// client is the model client: the LayerFlow gateway, or a direct
+	// provider client when there is no LayerFlow key. nil: no credentials.
+	client  *cloud.Client
+	metered bool // client is the LayerFlow gateway
+	baseURL string
+	key     string
+
+	root        string     // project root: the linked folder, else the working directory
+	link        *link.Link // nil when the folder is not linked
+	projectName string
+	contextText string // shared project context for the system prompt
+	model       string
+	models      []string // gateway models available to this workspace
+	jobID       string
+
+	pushMu gosync.Mutex
+}
+
+// openAgentEnv loads config for the project root, opens local storage and,
+// when logged in, fetches the model list and the linked project's context.
+// Problems that only degrade the session are reported on warn.
+func openAgentEnv(ctx context.Context, modelFlag, providerFlag string, warn io.Writer) (*agentEnv, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	l, root, err := link.Find(cwd)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(root)
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	db, err := storage.Open(&storage.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("open storage: %w", err)
+	}
+	e := &agentEnv{
+		cfg:   cfg,
+		db:    db,
+		store: session.NewSQLStore(db),
+		root:  root,
+		link:  l,
+		model: resolveChatModel(cfg, modelFlag),
+	}
+	if l != nil {
+		e.projectName = l.Name
+	}
+
+	if key, keyErr := cloud.ResolveAPIKey(cfg); keyErr == nil {
+		e.baseURL, e.key = cloud.ResolveBaseURL(cfg), key
+		e.client = cloud.NewClient(e.baseURL, key)
+		e.metered = true
+		e.loadRemote(ctx, warn)
+	} else if dc, provider, err := resolveDirectClient(cfg, providerFlag); err == nil {
+		e.client = dc
+		fmt.Fprintf(warn, "  (direct mode → %s — not metered by LayerFlow, no project context. Run `lf login` to fix.)\n", provider)
+	}
+	return e, nil
+}
+
+// loadRemote fetches what the session needs from LayerFlow. Failures only
+// degrade the session.
+func (e *agentEnv) loadRemote(ctx context.Context, warn io.Writer) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if models, err := e.client.ListModels(ctx); err == nil {
+		found, first := false, ""
+		for _, m := range models {
+			if !m.Available {
+				continue
+			}
+			e.models = append(e.models, m.ID)
+			if first == "" {
+				first = m.ID
+			}
+			found = found || m.ID == e.model
+		}
+		if !found && first != "" {
+			fmt.Fprintf(warn, "  (model %q unavailable here — using %q)\n", e.model, first)
+			e.model = first
+		}
+	}
+
+	e.jobID = attachJob(ctx, e.client, e.cfg.JobID)
+
+	if e.link != nil {
+		pc, err := e.client.GetProjectContext(ctx, e.link.ProjectID)
+		if err != nil {
+			fmt.Fprintf(warn, "  (project context for %s unavailable: %v)\n", e.link.Name, err)
+			return
+		}
+		e.contextText = pc.ContextText
+		if pc.Project.Name != "" {
+			e.projectName = pc.Project.Name
+		}
+	}
+}
+
+func (e *agentEnv) close() { _ = storage.Close() }
+
+func (e *agentEnv) projectID() string {
+	if e.link == nil {
+		return ""
+	}
+	return e.link.ProjectID
+}
+
+func (e *agentEnv) systemPrompt() string {
+	return agent.SystemPrompt(agent.Env{
+		Root:        e.root,
+		OS:          runtime.GOOS,
+		Shell:       tools.ShellName(),
+		ProjectName: e.projectName,
+		ContextText: e.contextText,
+	})
+}
+
+// recorder journals sessions and messages for sync. Only gateway sessions
+// sync; direct mode has no LayerFlow account to sync to.
+func (e *agentEnv) recorder() *lfsync.Recorder {
+	if !e.metered {
+		return nil
+	}
+	return &lfsync.Recorder{DB: e.db, ProjectID: e.projectID()}
+}
+
+// push sends the journal to LayerFlow. Concurrent calls collapse into one.
+func (e *agentEnv) push(ctx context.Context) {
+	if !e.metered || !e.pushMu.TryLock() {
+		return
+	}
+	defer e.pushMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := lfsync.PushPending(ctx, e.db, lfsync.NewHTTPClientWithKey(e.baseURL, e.key)); err != nil {
+		slog.Warn("sync push", "err", err)
+	}
+}
+
+// backendState prepares the TUI backend.
+func (e *agentEnv) backendState() *backend.State {
+	return &backend.State{
+		Client:       e.client,
+		Sessions:     e.store,
+		Project:      e.root,
+		Model:        e.model,
+		Models:       e.models,
+		ProjectID:    e.projectID(),
+		ProjectName:  e.projectName,
+		SystemPrompt: e.systemPrompt(),
+		JobID:        e.jobID,
+		Policy:       tools.PolicyFromConfig(e.cfg.Permissions),
+		Recorder:     e.recorder(),
+		AfterTurn:    e.push,
+	}
+}

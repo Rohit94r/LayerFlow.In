@@ -92,19 +92,21 @@ try {
         $checksums = ([string]$resp.Content) -split "`r?`n"
     }
 } catch {
-    Write-Host "  Warning: could not fetch checksums.txt ($_) — skipping verification." -ForegroundColor Yellow
-    $checksums = @()
+    Remove-Item -Force $zip -ErrorAction SilentlyContinue
+    throw "Could not fetch checksums.txt for v$Version ($_). Refusing to install an unverified binary."
 }
-$want = ($checksums | Where-Object { $_ -match "\s+$([regex]::Escape($Archive))\s*$" }) -split "\s+" | Select-Object -First 1
-if ($want) {
-    $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -ne $want.ToLowerInvariant()) {
-        throw "Checksum verification FAILED for $Archive. Expected $want, got $actual. Aborting to keep your system safe."
-    }
-    Write-Host "  Checksum verified." -ForegroundColor Green
-} elseif ($checksums) {
-    Write-Host "  Warning: $Archive not found in checksums.txt — skipping verification." -ForegroundColor Yellow
+# Fail closed: nothing is installed unless the archive matches the published checksum.
+$want = ($checksums | Where-Object { $_ -match "\s+$([regex]::Escape($Archive))\s*$" } | Select-Object -First 1) -split "\s+" | Select-Object -First 1
+if (-not $want) {
+    Remove-Item -Force $zip -ErrorAction SilentlyContinue
+    throw "No checksum listed for $Archive in checksums.txt. Refusing to install an unverified binary."
 }
+$actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $want.ToLowerInvariant()) {
+    Remove-Item -Force $zip -ErrorAction SilentlyContinue
+    throw "Checksum verification FAILED for $Archive. Expected $want, got $actual. Aborting to keep your system safe."
+}
+Write-Host "  Checksum verified." -ForegroundColor Green
 
 # ── Install ────────────────────────────────────────────────────────────────
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null

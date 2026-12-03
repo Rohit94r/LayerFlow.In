@@ -1,13 +1,15 @@
 // Package remote implements the "driver / car" loop: the web dashboard
-// enqueues shell commands via the LayerFlow API, and this worker — running
-// inside the local `lf` daemon — polls for them, executes them on this
-// machine, and streams the output back.
+// enqueues shell commands via the LayerFlow API, and this worker — run by
+// `lf remote` — polls for them, asks the person at this machine to confirm
+// each one, executes it, and streams the output back. Nothing runs without
+// that local confirmation (decision D3).
 package remote
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/layerflow/terminal/internal/tools"
 )
 
 // Command is the server-side command DTO (device_commands row).
@@ -27,7 +31,13 @@ type Command struct {
 	Command     string `json:"command"`
 	Cwd         string `json:"cwd"`
 	Status      string `json:"status"`
+	// RequiresConfirmation is set by the server on every command. The worker
+	// confirms locally whatever its value.
+	RequiresConfirmation bool `json:"requires_confirmation"`
 }
+
+// ExitDenied is reported when the person at the device refuses a command.
+const ExitDenied = 126
 
 // MaxCommandRuntime bounds how long a single remote command may run.
 const MaxCommandRuntime = 15 * time.Minute
@@ -136,12 +146,15 @@ func (c *Client) SendResult(ctx context.Context, id, output string, finished boo
 	return nil
 }
 
-// Worker owns the poll→execute→report loop for one daemon.
+// Worker owns the poll→confirm→execute→report loop for one device.
 type Worker struct {
 	client   *Client
 	deviceID string
-	mu       sync.Mutex
-	running  bool
+	// Confirm asks the person at this machine whether to run cmd. It is
+	// required: with Confirm nil every command is refused.
+	Confirm func(ctx context.Context, cmd *Command) bool
+	// Out, when set, receives a line per finished command.
+	Out io.Writer
 }
 
 // NewWorker builds a worker bound to a device ID.
@@ -149,7 +162,7 @@ func NewWorker(client *Client, deviceID string) *Worker {
 	return &Worker{client: client, deviceID: deviceID}
 }
 
-// Run blocks forever, polling for work. Stops when ctx is cancelled.
+// Run blocks, polling for work, until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
 	slog.Info("remote: remote-control worker started", "device", short(w.deviceID))
 	ticker := time.NewTicker(PollInterval)
@@ -162,13 +175,6 @@ func (w *Worker) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 
-		w.mu.Lock()
-		busy := w.running
-		w.mu.Unlock()
-		if busy {
-			continue
-		}
-
 		cmd, err := w.client.Claim(ctx, w.deviceID)
 		if err != nil || cmd == nil {
 			if err != nil {
@@ -178,27 +184,34 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 
 		slog.Info("remote: claimed command", "id", cmd.ID, "command", truncate(cmd.Command, 80))
-		w.execute(ctx, cmd)
+		w.handle(ctx, cmd)
 	}
 }
 
-func (w *Worker) execute(parent context.Context, cmd *Command) {
-	w.mu.Lock()
-	w.running = true
-	w.mu.Unlock()
-	defer func() {
-		w.mu.Lock()
-		w.running = false
-		w.mu.Unlock()
-	}()
+// handle confirms a claimed command locally, then runs it or reports the
+// refusal.
+func (w *Worker) handle(ctx context.Context, cmd *Command) {
+	if w.Confirm == nil || !w.Confirm(ctx, cmd) {
+		if w.Out != nil {
+			fmt.Fprintln(w.Out, "  refused:", truncate(cmd.Command, 80))
+		}
+		if err := w.client.SendResult(context.WithoutCancel(ctx), cmd.ID, "", true, ExitDenied, "denied on the device"); err != nil {
+			slog.Warn("remote: report refusal failed", "id", cmd.ID, "err", err)
+		}
+		return
+	}
+	w.execute(ctx, cmd)
+}
 
+func (w *Worker) execute(parent context.Context, cmd *Command) {
 	runCtx, cancel := context.WithTimeout(parent, MaxCommandRuntime)
 	defer cancel()
 
-	var buf bytes.Buffer
-	var mu sync.Mutex
+	var buf lockedBuffer
+	snapshot := buf.String
 
-	execCmd := exec.CommandContext(runCtx, "/bin/sh", "-c", cmd.Command)
+	// The platform shell: sh on Unix, PowerShell (else cmd) on Windows.
+	execCmd := tools.ShellCommand(runCtx, cmd.Command)
 	if cmd.Cwd != "" {
 		execCmd.Dir = cmd.Cwd
 	} else if dir, err := os.Getwd(); err == nil {
@@ -206,12 +219,6 @@ func (w *Worker) execute(parent context.Context, cmd *Command) {
 	}
 	execCmd.Stdout = &buf
 	execCmd.Stderr = &buf
-
-	snapshot := func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		return buf.String()
-	}
 
 	done := make(chan error, 1)
 	go func() {
@@ -246,20 +253,44 @@ func (w *Worker) execute(parent context.Context, cmd *Command) {
 	execErr := ""
 	if err != nil {
 		execErr = err.Error()
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else if runCtx.Err() == context.DeadlineExceeded {
+		var exitErr *exec.ExitError
+		switch {
+		case runCtx.Err() == context.DeadlineExceeded:
 			exitCode = 124
 			execErr = "command timed out after " + MaxCommandRuntime.String()
-		} else {
+		case errors.As(err, &exitErr):
+			exitCode = exitErr.ExitCode()
+		default:
 			exitCode = 1
 		}
 	}
 
 	slog.Info("remote: command finished", "id", cmd.ID, "exit", exitCode, "duration", time.Since(started).Round(time.Millisecond))
-	if err := w.client.SendResult(runCtx, cmd.ID, output, true, exitCode, execErr); err != nil {
+	if w.Out != nil {
+		fmt.Fprintln(w.Out, "  exit", exitCode, "after", time.Since(started).Round(time.Millisecond))
+	}
+	if err := w.client.SendResult(context.WithoutCancel(runCtx), cmd.ID, output, true, exitCode, execErr); err != nil {
 		slog.Warn("remote: final result failed", "id", cmd.ID, "err", err)
 	}
+}
+
+// lockedBuffer collects command output written from the process while the
+// streaming goroutine reads snapshots.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func short(s string) string {

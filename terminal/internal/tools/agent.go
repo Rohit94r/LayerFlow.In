@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
 )
 
 // ToolSpec is a JSON-serializable description of a registered tool, suitable
@@ -15,7 +17,8 @@ type ToolSpec struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
-// DescribeAll returns OpenAI-style tool specs for every registered tool.
+// DescribeAll returns OpenAI-style tool specs for every registered tool,
+// sorted by name so the request (and the provider's prompt cache) is stable.
 func DescribeAll() []ToolSpec {
 	list := List()
 	specs := make([]ToolSpec, 0, len(list))
@@ -27,6 +30,7 @@ func DescribeAll() []ToolSpec {
 			Parameters:  asParams(s.Args),
 		})
 	}
+	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
 	return specs
 }
 
@@ -47,48 +51,149 @@ func asParams(args any) map[string]any {
 	}
 }
 
-// ApprovalFunc asks the user whether a tool invocation may proceed. It returns
-// true to run, false to deny. Called only for tools whose risk >= RiskWrite
-// unless nil (auto-approve reads).
-type ApprovalFunc func(spec Spec, plan *Plan) (bool, error)
+// Decision is the user's answer to an approval prompt.
+type Decision int
 
-// ExecuteCall runs a single tool call from the model and returns the resulting
-// tool-role message content.
-func ExecuteCall(ctx context.Context, name string, rawArgs string, cwd string, approve ApprovalFunc) (string, error) {
+const (
+	// Deny refuses the call; the model is told it was denied.
+	Deny Decision = iota
+	// AllowOnce runs this call only.
+	AllowOnce
+	// AllowSession runs this call and every later call with the same grant
+	// key (all file writes, or the same exact command) until the process exits.
+	AllowSession
+)
+
+// ApprovalRequest is what the user is shown before a write or command runs.
+type ApprovalRequest struct {
+	Tool        string
+	Risk        Risk
+	Description string
+	Path        string // file tools: target relative to the project root
+	Command     string // run_command: the exact command line
+	Diff        string // write tools: unified diff of the change
+}
+
+// Approver decides whether a planned tool call may run.
+//
+// Reads inside the project root run without asking (confinement already
+// rejected anything outside it). Writes, commands and git mutations need an
+// explicit yes: from Prompt, from an earlier "allow for session" answer, or
+// from AutoYes (the --yes flag). Without a Prompt (non-interactive) and
+// without AutoYes they are always denied — a config "allow" policy does not
+// change that. A "deny" policy refuses the tool outright.
+type Approver struct {
+	Policy PolicyMap
+	// Prompt asks the user. nil means non-interactive.
+	Prompt func(ctx context.Context, req ApprovalRequest) Decision
+	// AutoYes approves every non-denied call. Only set from an explicit --yes.
+	AutoYes bool
+
+	mu      sync.Mutex
+	granted map[string]bool
+}
+
+// Allow reports whether the call described by spec/plan may run.
+func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
+	if a == nil {
+		a = &Approver{}
+	}
+	policy := a.Policy.PolicyFor(spec.Name, spec)
+	if policy == PolicyDeny {
+		return false
+	}
+	if plan.Risk == RiskRead && policy != PolicyAsk {
+		return true
+	}
+
+	key := plan.GrantKey
+	if key == "" {
+		key = spec.Name
+	}
+	a.mu.Lock()
+	granted := a.granted[key]
+	a.mu.Unlock()
+	switch {
+	case granted, a.AutoYes:
+		return true
+	case a.Prompt == nil:
+		return false
+	case policy == PolicyAllow:
+		return true // explicit user-level allow, interactive sessions only
+	}
+
+	switch a.Prompt(ctx, ApprovalRequest{
+		Tool:        spec.Name,
+		Risk:        plan.Risk,
+		Description: plan.Description,
+		Path:        plan.Path,
+		Command:     plan.Command,
+		Diff:        plan.Diff,
+	}) {
+	case AllowSession:
+		a.mu.Lock()
+		if a.granted == nil {
+			a.granted = map[string]bool{}
+		}
+		a.granted[key] = true
+		a.mu.Unlock()
+		return true
+	case AllowOnce:
+		return true
+	default:
+		return false
+	}
+}
+
+// CallResult is the outcome of one model tool call.
+type CallResult struct {
+	Content string // tool-role message content returned to the model
+	IsError bool   // the call failed or was refused
+	Denied  bool   // the user (or policy) refused it
+	Diff    string // write tools: the diff that was applied
+	Path    string // file tools: target relative to the project root
+}
+
+// Execute plans, approves and runs one tool call from the model. Failures are
+// reported in the result (the model needs to see them), never as a Go error.
+// root is the project root every path is confined to.
+func Execute(ctx context.Context, name, rawArgs, root string, approver *Approver) CallResult {
 	tool, err := Get(name)
 	if err != nil {
-		return "", err
+		return CallResult{Content: "error: unknown tool " + name, IsError: true}
 	}
-
 	var args map[string]any
+	if strings.TrimSpace(rawArgs) == "" {
+		rawArgs = "{}"
+	}
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
-		return "", fmt.Errorf("tool %q: invalid arguments JSON: %w", name, err)
+		return CallResult{Content: fmt.Sprintf("error: invalid arguments JSON for %s: %v", name, err), IsError: true}
 	}
 
-	req := Request{Args: args, CWD: cwd}
+	req := Request{Args: args, Root: root}
 	plan, err := tool.Plan(req)
 	if err != nil {
-		return "", err
+		return CallResult{Content: "error: " + err.Error(), IsError: true}
 	}
-
-	// Read-only tools run without prompting. Write/exec/destructive tools ask
-	// the user first unless an approval policy says otherwise.
-	if approve != nil && plan.Risk >= RiskWrite {
-		ok, err := approve(tool.Spec(), plan)
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "User denied the tool call: " + name + " (" + plan.Description + ")", nil
+	if !approver.Allow(ctx, tool.Spec(), plan) {
+		return CallResult{
+			Content: fmt.Sprintf("The user denied this tool call (%s). Do not retry it; ask the user how to proceed if it is needed.", plan.Description),
+			IsError: true,
+			Denied:  true,
+			Path:    plan.Path,
 		}
 	}
 
 	res, err := tool.Execute(ctx, req)
 	if err != nil {
-		return "", err
+		return CallResult{Content: "error: " + err.Error(), IsError: true, Path: plan.Path}
 	}
-
-	return formatResult(res), nil
+	return CallResult{
+		Content: formatResult(res),
+		IsError: res != nil && !res.OK,
+		Diff:    plan.Diff,
+		Path:    plan.Path,
+	}
 }
 
 // formatResult serializes a tool result into a compact tool-role string.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // ---------------------------------------------------------------------------
@@ -22,7 +23,7 @@ func (t *GitStatusTool) Spec() Spec {
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Repository path, defaults to the request CWD",
+					"description": "Repository directory relative to the project root (default \".\")",
 				},
 			},
 		},
@@ -38,7 +39,7 @@ func (t *GitStatusTool) Plan(req Request) (*Plan, error) {
 		return nil, err
 	}
 	return &Plan{
-		Description: fmt.Sprintf("Show git status in %s", path),
+		Description: "git status in " + relToRoot(req.Root, path),
 		Risk:        RiskRead,
 		Args:        req.Args,
 	}, nil
@@ -76,7 +77,7 @@ func (t *GitPullTool) Spec() Spec {
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Repository path, defaults to the request CWD",
+					"description": "Repository directory relative to the project root (default \".\")",
 				},
 				"rebase": map[string]any{
 					"type":        "boolean",
@@ -96,7 +97,7 @@ func (t *GitPullTool) Plan(req Request) (*Plan, error) {
 		return nil, err
 	}
 	return &Plan{
-		Description: fmt.Sprintf("Git pull in %s", path),
+		Description: "git pull in " + relToRoot(req.Root, path),
 		Risk:        RiskWrite,
 		Args:        req.Args,
 	}, nil
@@ -130,7 +131,7 @@ func (t *GitPushTool) Spec() Spec {
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Repository path, defaults to the request CWD",
+					"description": "Repository directory relative to the project root (default \".\")",
 				},
 				"remote": map[string]any{
 					"type":        "string",
@@ -161,19 +162,28 @@ func (t *GitPushTool) Plan(req Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := gitRef(req, "remote"); err != nil {
+		return nil, err
+	}
+	if _, err := gitRef(req, "branch"); err != nil {
+		return nil, err
+	}
 	force, _ := req.Args["force"].(bool)
 	risk := RiskWrite
 	if force {
 		risk = RiskDestructive
 	}
-	desc := fmt.Sprintf("Git push in %s", path)
+	desc := "git push in " + relToRoot(req.Root, path)
+	key := "git_push"
 	if force {
 		desc += " (force)"
+		key = "git_push:force"
 	}
 	return &Plan{
 		Description: desc,
 		Risk:        risk,
 		Args:        req.Args,
+		GrantKey:    key,
 	}, nil
 }
 
@@ -189,32 +199,43 @@ func (t *GitPushTool) Execute(ctx context.Context, req Request) (*Result, error)
 	if setUpstream, _ := req.Args["set_upstream"].(bool); setUpstream {
 		args = append(args, "-u")
 	}
-	remote, _ := req.Args["remote"].(string)
-	if remote != "" {
-		args = append(args, remote)
+	remote, err := gitRef(req, "remote")
+	if err != nil {
+		return nil, err
 	}
-	branch, _ := req.Args["branch"].(string)
-	if branch != "" {
-		args = append(args, branch)
+	branch, err := gitRef(req, "branch")
+	if err != nil {
+		return nil, err
+	}
+	if branch != "" && remote == "" {
+		remote = "origin"
+	}
+	if remote != "" {
+		args = append(args, "--", remote)
+		if branch != "" {
+			args = append(args, branch)
+		}
 	}
 	out, err := gitOutputErr(ctx, path, args...)
 	return &Result{OK: err == nil, Stdout: out, Stderr: stderrOf(err)}, nil
 }
 
-// gitPath resolves the repository path from args or falls back to req.CWD.
+// gitPath resolves the repository directory (default: the project root),
+// confined to the project root.
 func gitPath(req Request) (string, error) {
-	p := req.CWD
-	if v, ok := req.Args["path"].(string); ok && v != "" {
-		abs, err := resolvePath(req.CWD, v)
-		if err != nil {
-			return "", err
-		}
-		p = abs
+	return optionalDir(req, "path")
+}
+
+// gitRef validates a remote or branch name supplied by the model. Values
+// that start with "-" would be parsed by git as options (e.g.
+// --receive-pack=<cmd>), so they are refused.
+func gitRef(req Request, key string) (string, error) {
+	v, _ := req.Args[key].(string)
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "-") || strings.ContainsAny(v, " \t\n\r\x00") {
+		return "", fmt.Errorf("git: invalid %s %q", key, v)
 	}
-	if p == "" {
-		return "", fmt.Errorf("git: no working directory")
-	}
-	return p, nil
+	return v, nil
 }
 
 // gitOutput runs a git command and returns trimmed stdout (empty on error).

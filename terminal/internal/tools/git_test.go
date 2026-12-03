@@ -44,7 +44,7 @@ func TestGitStatusTool(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	res, err := tool.Execute(ctx, Request{Args: map[string]any{}, CWD: dir})
+	res, err := tool.Execute(ctx, Request{Args: map[string]any{}, Root: dir})
 	if err != nil {
 		t.Fatalf("git_status: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestGitStatusTool(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err = tool.Execute(ctx, Request{Args: map[string]any{}, CWD: dir})
+	res, err = tool.Execute(ctx, Request{Args: map[string]any{}, Root: dir})
 	if err != nil {
 		t.Fatalf("git_status (dirty): %v", err)
 	}
@@ -75,7 +75,7 @@ func TestGitPushNoRemote(t *testing.T) {
 	tool := &GitPushTool{}
 	ctx := context.Background()
 
-	res, err := tool.Execute(ctx, Request{Args: map[string]any{}, CWD: dir})
+	res, err := tool.Execute(ctx, Request{Args: map[string]any{}, Root: dir})
 	if err != nil {
 		t.Fatalf("unexpected error from Execute: %v", err)
 	}

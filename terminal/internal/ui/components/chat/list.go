@@ -148,6 +148,7 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.messages = append(m.messages, msg.Payload)
 					delete(m.cachedContent, m.currentMsgID)
 					m.currentMsgID = msg.Payload.ID
+					m.invalidateToolOwners(msg.Payload)
 					needsRerender = true
 				}
 			}
@@ -165,6 +166,7 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if v.ID == msg.Payload.ID {
 					m.messages[i] = msg.Payload
 					delete(m.cachedContent, msg.Payload.ID)
+					m.invalidateToolOwners(msg.Payload)
 					needsRerender = true
 					break
 				}
@@ -189,6 +191,27 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.spinner = spinner
 	cmds = append(cmds, cmd)
 	return m, tea.Batch(cmds...)
+}
+
+// invalidateToolOwners drops the cached render of every assistant message
+// whose tool calls msg answers, so their cards show the new results.
+func (m *messagesCmp) invalidateToolOwners(msg message.Message) {
+	results := msg.ToolResults()
+	if len(results) == 0 {
+		return
+	}
+	answered := make(map[string]bool, len(results))
+	for _, r := range results {
+		answered[r.ToolCallID] = true
+	}
+	for _, v := range m.messages {
+		for _, c := range v.ToolCalls() {
+			if answered[c.ID] {
+				delete(m.cachedContent, v.ID)
+				break
+			}
+		}
+	}
 }
 
 func (m *messagesCmp) atBottom() bool {
@@ -475,7 +498,7 @@ func (m *messagesCmp) help() string {
 			lipgloss.Left,
 			baseStyle.Foreground(t.TextMuted()).Bold(true).Render("press "),
 			baseStyle.Foreground(t.Text()).Bold(true).Render("esc"),
-			baseStyle.Foreground(t.TextMuted()).Bold(true).Render(" to exit cancel"),
+			baseStyle.Foreground(t.TextMuted()).Bold(true).Render(" to cancel"),
 		)
 	} else {
 		text += lipgloss.JoinHorizontal(

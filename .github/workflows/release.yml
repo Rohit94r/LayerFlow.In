@@ -32,7 +32,8 @@ jobs:
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
-          version: latest
+          # Pinned: a new GoReleaser release must not change what we ship.
+          version: v2.12.7
           args: release --clean
           workdir: terminal
         env:
