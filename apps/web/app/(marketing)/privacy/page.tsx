@@ -54,11 +54,13 @@ const SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: "6. Who we share data with",
     body: [
-      "We share only what is necessary to operate the service, with:",
-      "Infrastructure providers — Neon (database), Upstash (Redis and job queue), Vercel (frontend hosting), Fly.io (API hosting), and Cloudflare (DNS and traffic). They process data only as our sub-processors.",
-      "Payment processing — Dodo Payments handles all card data.",
-      "Email delivery — Resend sends transactional alerts, including budget threshold notifications.",
-      "Model providers — only if you choose to route a request through us, and only to the provider you selected. Those providers have their own data policies, which we do not control.",
+      "We share only what is necessary to operate the service, with the sub-processors below. They process data only on our instructions.",
+      "Hosting — Hostinger, which provides the virtual private server that runs the LayerFlow web app, API, background workers and Redis cache and job queue.",
+      "Database — Neon, which hosts our Postgres database. (Where the database runs on our own server instead, no third party holds it.)",
+      "Sign-in — Google, only if you choose to sign in with Google.",
+      "Payment processing — Dodo Payments handles checkout and all card data.",
+      "Email delivery — Resend, or an SMTP email provider, sends transactional email such as verification, password reset and usage alerts.",
+      "Model providers — when you use an AI feature, the prompt and the project context needed to answer it are sent to the provider that serves the model: OpenAI, Anthropic, Google (Gemini), DeepSeek, Groq, xAI, Moonshot (Kimi) or OpenRouter. If you add your own provider key, requests made with it go to that provider. Those providers have their own data policies, which we do not control.",
     ],
   },
   {
@@ -126,7 +128,7 @@ export default function PrivacyPage() {
       <h1 className="text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
         Privacy Policy
       </h1>
-      <p className="mt-3 text-sm text-muted">Last updated: 10 October 2026</p>
+      <p className="mt-3 text-sm text-muted">Last updated: 4 December 2026</p>
 
       <div className="mt-10 space-y-10">
         {SECTIONS.map((s) => (
@@ -145,7 +147,7 @@ export default function PrivacyPage() {
         ))}
       </div>
 
-      <div className="mt-14 border-t border-hairline pt-8">
+      <div className="mt-14 border-t border-border pt-8">
         <Link href="/terms" className="text-sm font-medium text-brand hover:underline">
           Read our Terms of Service →
         </Link>
