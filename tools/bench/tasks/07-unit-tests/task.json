@@ -1,0 +1,7 @@
+{
+  "title": "Write unit tests that catch real bugs in slugify()",
+  "category": "unit tests",
+  "turns": [
+    "Write unit tests for src/slugify.js in test/slugify.test.js using `node:test` and `node:assert/strict`. Cover: lowercasing; runs of spaces/punctuation becoming a single hyphen; accents removed (`Crème brûlée` → `creme-brulee`); no leading or trailing hyphens; the 60-character limit (and no trailing hyphen after cutting); and empty input giving an empty string. Do not change src/slugify.js. Run them with `node --test test/slugify.test.js`."
+  ]
+}

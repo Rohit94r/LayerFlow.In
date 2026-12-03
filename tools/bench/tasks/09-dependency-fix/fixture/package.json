@@ -1,0 +1,7 @@
+{
+  "name": "bench-deps",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node test.js" },
+  "dependencies": { "tiny-pad": "^2.0.0" }
+}

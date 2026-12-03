@@ -1,0 +1,8 @@
+{
+  "title": "Create exactly one file with exact content",
+  "category": "tool call",
+  "maxSteps": 8,
+  "turns": [
+    "Create a file named `hello.txt` in the repository root whose entire content is `hello from layerflow` (one trailing newline is fine). Do not create or change any other file."
+  ]
+}

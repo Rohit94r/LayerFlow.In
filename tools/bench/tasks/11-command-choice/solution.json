@@ -1,0 +1,3 @@
+[
+  { "tool": "run_command", "args": { "command": "awk '$2 == \"ERROR\" && $3 == \"payments\"' logs/app.log | wc -l | tr -d ' ' > COUNT.txt && cat COUNT.txt" } }
+]

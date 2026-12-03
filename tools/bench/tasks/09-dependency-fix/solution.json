@@ -1,0 +1,3 @@
+[
+  { "tool": "run_command", "args": { "command": "rm -rf node_modules/tiny-pad && mkdir -p node_modules/tiny-pad && cp -R vendor/tiny-pad-2.0.0/. node_modules/tiny-pad/" } }
+]

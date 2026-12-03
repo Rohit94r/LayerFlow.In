@@ -5,15 +5,19 @@
 node_modules
 **/node_modules
 .pnpm-store
-.next
+**/.next
+# Secrets never enter a build context, from any directory.
 .env
-.env.local
-.env.production
+**/.env
+**/.env.*
+!**/.env.example
+# Local uploads and build output from a developer machine.
+**/.data
+apps/*/dist
 *.md
 !README.md
 .DS_Store
 *.test.ts
-apps/api/node_modules
 apps/web/e2e
 docs
 scripts
@@ -24,4 +28,10 @@ content
 # COPYs in to serve /install.sh and /install.ps1.
 terminal/bin
 terminal/dist
+# infra/ holds compose files, Caddy config and env templates: none of it
+# belongs in an image. The one exception is the migration runner, which the
+# API image bakes in as apps/api/migrate.mjs.
 infra
+!infra/docker/api-migrate.mjs
+# Test and benchmark tooling. mock-llm builds with its own folder as context.
+tools

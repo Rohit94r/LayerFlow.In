@@ -1,0 +1,7 @@
+{
+  "title": "Run the tests, read the failures, fix the code",
+  "category": "recover from failing test",
+  "turns": [
+    "Run `node --test test/` and make every test pass by fixing src/cart.js. Do not edit anything in test/."
+  ]
+}

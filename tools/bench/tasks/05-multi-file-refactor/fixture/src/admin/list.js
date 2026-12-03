@@ -1,0 +1,8 @@
+import { getUserName, initials } from "../users.js";
+
+/** Lines like "AL  Ada Lovelace (admin)" for every admin. */
+export function listAdmins(users) {
+  return users
+    .filter((u) => u.role === "admin")
+    .map((u) => `${initials(u).padEnd(3)} ${getUserName(u)} (admin)`);
+}

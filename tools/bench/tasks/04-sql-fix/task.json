@@ -1,0 +1,8 @@
+{
+  "title": "Fix a revenue report query (joins, grouping, ordering)",
+  "category": "sql fix",
+  "requires": ["node:sqlite"],
+  "turns": [
+    "The revenue report in report.sql is wrong. It must list every customer, including customers with no paid orders (revenue 0); count only orders with status 'paid'; keep customers who share a name as separate rows; and sort by revenue (highest first), then by name. Columns: `name`, `revenue_cents`. `node test.js` shows the expected result for the sample data. Fix report.sql only (it runs on SQLite)."
+  ]
+}

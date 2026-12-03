@@ -1,29 +1,334 @@
 # Deployment — LayerFlow
 
-How this project is built, and how it reaches production. Replaces the old
-Fly.io + Vercel + Upstash era; LayerFlow runs on one VPS and has since.
+The runbook for running LayerFlow on **one Hostinger KVM 8** (8 vCPU, 32 GB,
+400 GB NVMe, Ubuntu 24.04). Everything here is done by hand, by the founder,
+with the scripts in this repo. Part 2 explains the stack and why it is built
+the way it is.
 
 **The short version**
 
 ```bash
-pnpm install
-pnpm typecheck && pnpm lint && pnpm test:api && pnpm test
-pnpm deploy:vps --migrate        # or: --migrate on the box first, then deploy
-pnpm check:vps
-cd apps/api && npx tsx scripts/smoke-product.ts
+# once, as root on a fresh box
+bash bootstrap-vps.sh --ssh-key "ssh-ed25519 AAAA... you@laptop"
+# every release, as the deploy user, after CI has built the images
+/opt/layerflow/repo/scripts/deploy.sh origin/main
+# if it went wrong
+/opt/layerflow/repo/scripts/deploy.sh --rollback
 ```
 
-The operational runbook — box access, DNS, secrets — is
-[`infra/README.md`](../infra/README.md). This document is the *what and why*:
-what stack this is, how the pieces fit, and how a change reaches the server.
+| File | What it is |
+|---|---|
+| [`infra/bootstrap-vps.sh`](../infra/bootstrap-vps.sh) | Fresh Ubuntu → hardened Docker host. Idempotent; read it before running it |
+| [`infra/compose.kvm8.yml`](../infra/compose.kvm8.yml) | The production stack: caddy, web, api, worker, redis, optional postgres / mailpit |
+| [`infra/Caddyfile`](../infra/Caddyfile) | TLS, HSTS, security headers, compression; installed root-owned at `/etc/layerflow/Caddyfile` |
+| [`scripts/deploy.sh`](../scripts/deploy.sh) | Deploy a commit: pull → migrate → up → health gate → automatic rollback |
+| [`scripts/lf-compose.sh`](../scripts/lf-compose.sh) | `docker compose` with the right project, file and image tag (`ps`, `logs`, `exec` …) |
+| [`scripts/healthcheck.sh`](../scripts/healthcheck.sh) | Web, API, worker, Redis, Postgres, disk, backups, TLS. Exit 0 / 1 down / 2 degraded |
+| [`scripts/backup.sh`](../scripts/backup.sh), [`scripts/restore.sh`](../scripts/restore.sh) | Encrypted nightly backups; restore drill into a throwaway container |
+| [`.env.production.example`](../.env.production.example) | Every variable the app reads, commented |
+| [`infra/compose.local-e2e.yml`](../infra/compose.local-e2e.yml) | The whole stack on a laptop against a mock LLM ([`tools/mock-llm`](../tools/mock-llm/README.md)) |
 
 ---
 
-# Part 1 — The stack
+# Part 1 — Runbook
+
+## 1.1 Layout on the box
+
+```
+/opt/layerflow/                 owned by the deploy user
+  repo/                         git checkout (deploy.sh checks out the deployed commit)
+  .env                          secrets, mode 600 (from .env.production.example)
+  release.env                   LF_IMAGE_TAG / LF_PREVIOUS_TAG (+ COMPOSE_PROFILES), written by deploy.sh
+  backups/                      nightly dumps, 7 days
+  logs/                         deploy.log, backup.log, health.log (rotated weekly)
+/etc/layerflow/Caddyfile        root-owned; the deploy user cannot change routing or TLS
+```
+
+Containers: `lf-caddy` (the only one with public ports, 80/443), `lf-web`
+(Next + the whole API in-process, serves `layerflow.dev`), `lf-api` (the
+direct API host `api.layerflow.dev` and `/api/ws`), `lf-worker` (BullMQ,
+agents), `lf-redis` (AOF on, `noeviction`, 1 GB), and with
+`COMPOSE_PROFILES=localdb` `lf-postgres`. CPU and memory limits follow
+overall.md §8.3; logs are capped at 10 MB × 5 per container.
+
+## 1.2 First-time VPS setup
+
+You need: the box's IP and root password or key (from Hostinger), and your
+SSH public key.
+
+```bash
+# from your laptop
+scp infra/bootstrap-vps.sh root@<ip>:/root/
+ssh root@<ip> 'bash /root/bootstrap-vps.sh --ssh-key "$(cat ~/.ssh/id_ed25519.pub)"'
+```
+
+What it does (each step is safe to re-run; the script prints what it changes):
+deploy user `deploy` with your key; SSH keys only, no root login, no
+passwords; ufw allowing 22, 80, 443 only; fail2ban on sshd;
+unattended security upgrades; Docker Engine + compose plugin from Docker's own
+apt repo with log caps; a 4 GB swapfile if there is none; a few sysctls;
+`/opt/layerflow` and `/etc/layerflow`; logrotate for the logs.
+
+**Before you close the root session**, open a new terminal and check
+`ssh deploy@<ip>` works. Then, as `deploy`:
+
+```bash
+# 1. The repo (a read-only deploy key: GitHub → repo → Settings → Deploy keys)
+ssh-keygen -t ed25519 -f ~/.ssh/github -N "" && cat ~/.ssh/github.pub   # add as deploy key
+printf 'Host github.com\n  IdentityFile ~/.ssh/github\n' >> ~/.ssh/config
+git clone git@github.com:Rohit94r/LayerFlow.In.git /opt/layerflow/repo
+
+# 2. Install the Caddyfile (bootstrap copies it only when the repo is there)
+sudo bash /opt/layerflow/repo/infra/bootstrap-vps.sh
+
+# 3. Pull access to the images: a GitHub token with only read:packages
+docker login ghcr.io -u <github-user>
+```
+
+Docker group membership is root-equivalent; treat the `deploy` account like root.
+
+## 1.3 DNS
+
+At the registrar (Spaceship), a few hours before the switch lower the TTL to
+300, then:
+
+| Name | Type | Value |
+|---|---|---|
+| `layerflow.dev` | A | `<ip>` |
+| `api.layerflow.dev` | A | `<ip>` |
+| `www.layerflow.dev` | A | `<ip>` (then uncomment the `www` block in `infra/Caddyfile`) |
+
+Add AAAA records only if the box has IPv6 and you test it. Caddy gets the
+certificates on its own once DNS points at the box and ports 80/443 are open;
+`scripts/lf-compose.sh logs caddy` shows it. Check from your laptop:
+`dig +short layerflow.dev` and `curl -I https://layerflow.dev`.
+
+## 1.4 Environment
+
+```bash
+cp /opt/layerflow/repo/.env.production.example /opt/layerflow/.env
+chmod 600 /opt/layerflow/.env
+nano /opt/layerflow/.env
+```
+
+The file explains every variable. The ones you must fill in:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | Neon: the **pooled** URL with `sslmode=require`. Local: `postgres://layerflow:<POSTGRES_PASSWORD>@postgres:5432/layerflow` |
+| `MIGRATE_DATABASE_URL` | Neon only: the **direct** (non-pooler) URL. Migrations take a session lock |
+| `BETTER_AUTH_SECRET` | `openssl rand -hex 32` |
+| `PROVIDER_KEYS_KEK` | `openssl rand -hex 32`. **Never change it after launch** (stored provider keys become unreadable); keep a copy in your password manager |
+| `ADMIN_EMAILS` | Your email. Only verified accounts with these emails get `/admin` |
+| `RESEND_API_KEY` or `SMTP_URL`, `FROM_EMAIL` | Email for verification links. With `REQUIRE_EMAIL_VERIFICATION=true` (the default) production refuses to boot without one |
+
+Keep the defaults for `REQUIRE_EMAIL_VERIFICATION=true`,
+`REMOTE_TERMINAL_ENABLED=false`, `GATEWAY_FAIL_OPEN=deny` and the demo caps.
+Leave a variable commented out rather than `KEY=` with nothing after it: an
+empty value is passed to the app as `""`, and some settings reject that.
+
+**Postgres on the box instead of Neon (D7).** Set `POSTGRES_PASSWORD`
+(`openssl rand -hex 24`), point `DATABASE_URL` at `postgres` as above, and
+add the profile so every command starts it:
+
+```bash
+echo 'COMPOSE_PROFILES=localdb' >> /opt/layerflow/release.env
+```
+
+It gets 2 CPUs / 8 GB, `shared_buffers=2GB`, and its own volume. Backups then
+come from the container (`backup.sh` notices). Neon needs no profile.
+
+## 1.5 First deploy
+
+CI builds images for every push to `main` (`.github/workflows/docker.yml`) and
+tags them `sha-<full commit sha>`. Wait for that workflow to be green, then:
+
+```bash
+/opt/layerflow/repo/scripts/deploy.sh origin/main
+```
+
+It checks the box (docker, `.env` mode 600, Caddyfile, ≥ 5 GB free, no other
+deploy running), checks out the commit, pulls
+`ghcr.io/rohit94r/layerflow-{api,web}:sha-<sha>`, runs the migrations in a
+one-shot container (failure stops here, nothing running has changed), starts
+the new containers, and waits up to 180 s for `healthcheck.sh` to pass. Then
+it records the release in `release.env` and `logs/deploy.log`.
+
+```bash
+/opt/layerflow/repo/scripts/deploy.sh --status         # current and previous release
+/opt/layerflow/repo/scripts/lf-compose.sh ps
+/opt/layerflow/repo/scripts/healthcheck.sh --public https://layerflow.dev
+```
+
+Deploy a specific commit with `deploy.sh <sha>`; `--skip-migrate` skips step 4.
+
+## 1.6 Creating the admin
+
+1. Open `https://layerflow.dev`, **sign up** with the address in `ADMIN_EMAILS`.
+2. **Verify** the email (the link from Resend/SMTP). Unverified accounts never get admin.
+3. Go to **`/admin`**.
+4. **Add a provider key** (e.g. DeepSeek, OpenRouter). It is encrypted with `PROVIDER_KEYS_KEK`.
+   On the provider's own dashboard, set a monthly hard limit too.
+5. **Add a model** that uses that key (an https base URL), and make it the default.
+6. **Set caps**: daily free messages per user and globally, per-plan budgets,
+   and check the agents kill switch is where you want it.
+7. Sign up a second, normal account and send one chat message to see the whole path work.
+
+## 1.7 Backups and the restore drill
+
+`backup.sh` dumps the database (Neon or local, with `pg_dump -Fc`), records an
+exact row count per table, archives the uploads volume, and, when encryption is
+configured, `.env` + `release.env` + the Caddyfile. It keeps 7 days on the box
+and can copy everything off the box with rclone (refused unless encrypted).
+
+Set up once:
+
+```bash
+# on your LAPTOP (the private key never goes on the box)
+age-keygen -o ~/.config/layerflow/backup-age.key     # prints the public key: age1...
+# on the box, in /opt/layerflow/.env
+BACKUP_AGE_RECIPIENT=age1...
+BACKUP_RCLONE_REMOTE=r2:layerflow-backups            # after `rclone config` (R2/S3/B2)
+# BACKUP_PG_IMAGE=postgres:17-alpine                 # if your Neon project runs Postgres 17
+```
+
+Cron for the `deploy` user (`crontab -e`; bootstrap prints these lines):
+
+```
+15 3 * * *   /opt/layerflow/repo/scripts/backup.sh >> /opt/layerflow/logs/backup.log 2>&1
+*/5 * * * *  /opt/layerflow/repo/scripts/healthcheck.sh --quiet --alert >> /opt/layerflow/logs/health.log 2>&1
+```
+
+**Restore drill — monthly, and before any risky migration.** It restores a
+dump into a throwaway pgvector container and compares the row counts with the
+ones recorded at backup time. Nothing else is touched.
+
+```bash
+scp deploy@<ip>:/opt/layerflow/backups/db-<ts>.dump.age .     # newest file
+scp deploy@<ip>:/opt/layerflow/backups/db-<ts>.counts .
+scripts/restore.sh --drill db-<ts>.dump.age --identity ~/.config/layerflow/backup-age.key
+# → "restore drill PASSED: 93 tables, <n> rows, 0 with small drift"
+```
+
+(The drill can run on the box too if you copy the key there briefly; your
+laptop is the better place for it.) A missing table, an emptied table or a
+different number of applied migrations fails the drill; small drift between
+backup and count is a warning.
+
+**Real restore** (overwrites the target database; take a fresh backup first):
+
+```bash
+scripts/restore.sh --into "$DATABASE_URL" --yes-overwrite db-<ts>.dump.age --identity <key>
+```
+
+For Neon, restoring into a new Neon branch and switching `DATABASE_URL` is
+safer than overwriting. Uploads: `tar xzf uploads-<ts>.tar.gz` into the
+`layerflow_uploads` volume.
+
+## 1.8 Rollback
+
+The health gate already rolls back by itself: if the new release is not
+healthy within 180 s, `deploy.sh` starts the previous images again, checks
+them, and exits 1. To go back by hand (a bug found after a good deploy):
+
+```bash
+/opt/layerflow/repo/scripts/deploy.sh --rollback      # previous release, no migrations
+/opt/layerflow/repo/scripts/deploy.sh <older-sha> --skip-migrate   # any older release
+```
+
+**Migrations are forward-only.** A rollback runs the old code on the new
+schema. So every release must work on the schema of the next one:
+add columns and tables; do not rename or drop in the same release that stops
+using them (expand, then contract a release later). If a migration damaged
+data, restore the database from the last backup (§1.7) and redeploy the
+release that matches it.
+
+## 1.9 Monitoring
+
+- **Cron health check** every 5 minutes (§1.7). With `ALERT_WEBHOOK_URL` in `.env`
+  (a Slack, Discord or ntfy-compatible webhook) it posts when something is down
+  or degraded: web, API, worker liveness and queue depth, Redis ping and memory
+  (warn 70 %, fail 90 %), Postgres, disk (warn 75 %, fail 90 %), age of the
+  newest backup (warn after 26 h), TLS expiry.
+- **External uptime**: a free uptime monitor (UptimeRobot, Better Stack) on
+  `https://layerflow.dev/api/lf-health`, so you hear about it when the whole box is down.
+- **By hand**:
+
+  ```bash
+  scripts/healthcheck.sh                       # the full table
+  scripts/lf-compose.sh logs -f --tail 100 web worker
+  docker stats --no-stream
+  scripts/lf-compose.sh exec redis redis-cli info memory | grep used_memory_human
+  ```
+
+- **Upgrade trigger** (overall.md §8.3): CPU above 70 % for 15 minutes, RAM
+  above 75 %, queue wait p95 above 60 s, or roughly 150–200 active paying users.
+
+## 1.10 Cost guardrails
+
+Model spend is the one cost that can run away. The layers, cheapest first:
+
+1. **Provider dashboards**: a hard monthly limit on every provider key you add.
+   This is the only limit that holds even if LayerFlow has a bug.
+2. **Free usage caps**: `DEMO_DAILY_MSGS_PER_USER` / `DEMO_DAILY_MSGS_GLOBAL`
+   in `.env` (and in `/admin`). Never 0 with real keys.
+3. **Budgets** per plan and workspace in `/admin`; `GATEWAY_FAIL_OPEN=deny` and
+   `REDIS_DOWN_MODE` (default deny) mean nothing reaches a provider unmetered,
+   even with Redis down.
+4. **Kill switches**: `/admin` → Settings → pause agents; if the panel is down,
+   `AGENTS_PAUSED=true` in `.env` and `scripts/lf-compose.sh up -d`
+   (recreates the containers whose settings changed).
+   The runaway-loop guard pauses an API key that repeats identical requests.
+5. **Remote terminal stays off** (`REMOTE_TERMINAL_ENABLED=false`).
+6. **Email verification on**, so throwaway accounts cannot farm the free caps.
+7. **Benchmarks and load tests** never touch real providers unless asked:
+   `tools/loadtest` runs against mock-llm; `tools/bench` is a dry run by
+   default and a paid run needs a key, `--yes` and stops at `--max-usd`.
+
+## 1.11 Staging and local testing
+
+- **Laptop, whole stack, no secrets, no spend**:
+
+  ```bash
+  docker compose -f infra/compose.local-e2e.yml up -d --build --wait
+  scripts/healthcheck.sh --e2e
+  # http://localhost:3000 (sign up as admin@e2e.local), mail at http://localhost:8025
+  docker compose -f infra/compose.local-e2e.yml down -v
+  ```
+
+  Every model call goes to `tools/mock-llm`; `kimi-k2` is routed there by
+  default, and the mock's markers (`[[tool:read_file {"path":"README.md"}]]`,
+  `[[tokens:200]]`, `[[error:429]]`, …) script its replies. Load tests:
+  [`tools/loadtest/README.md`](../tools/loadtest/README.md). Benchmark:
+  [`tools/bench/README.md`](../tools/bench/README.md).
+- **Staging on a box**: the same compose file with `COMPOSE_PROFILES=staging`
+  (mailpit catches email; point `SMTP_URL=smtp://mailpit:1025`),
+  `LF_HTTP_PORT` / `LF_HTTPS_PORT` / `LF_CADDYFILE` to run beside something else.
+
+## 1.12 When something breaks
+
+| Symptom | Look at |
+|---|---|
+| Deploy stops at "migrate" | `scripts/lf-compose.sh run --rm migrate` prints the failing migration; nothing running changed |
+| Health gate fails, rolled back | `logs/deploy.log`, then `scripts/lf-compose.sh logs --tail 200 web api worker` |
+| Site down, containers healthy | `scripts/lf-compose.sh logs caddy` (certificates, DNS); `sudo ufw status` |
+| Boot loop with an env error | the app prints which variable failed validation; check for `KEY=` with an empty value |
+| Redis memory warning | queue backlog (`healthcheck.sh` shows depth); `noeviction` means writes fail at 1 GB rather than losing jobs |
+| Disk warning | `docker system df`; `docker image prune` (deploy.sh does this after each good deploy); old backups |
+
+Legacy: `scripts/deploy-vps.sh`, `scripts/check-vps.sh`,
+`infra/compose.vps.yml`, `infra/Caddyfile.layerflow`,
+`infra/apply-caddy-route.py` and `infra/install-caddy-cron.sh` belong to the
+old shared-box deploy (2 vCPU, a Caddy owned by someone else). They are not
+used on the KVM 8 and will be removed.
+
+---
+
+# Part 2 — The stack
 
 Everything LayerFlow is, and why it is that.
 
-## 1.1 Languages
+## 2.1 Languages
 
 | Language | Version | Where | Why this one |
 |---|---|---|---|
@@ -34,7 +339,7 @@ Everything LayerFlow is, and why it is that.
 
 There is no fourth language. A config file is not a language.
 
-## 1.2 Frontend — Next.js 16, React 19
+## 2.2 Frontend — Next.js 16, React 19
 
 `apps/web`
 
@@ -101,7 +406,7 @@ The parentheses are route groups: they organise files without affecting the URL.
 | `/api/admin/analytics` | Reads server-side state the browser already has a session for |
 | `/api/lf-health` | The sign-in page polls it before offering to sign in |
 
-## 1.3 Backend — Hono 4, one image, three processes
+## 2.3 Backend — Hono 4, one image, three processes
 
 `apps/api`
 
@@ -168,14 +473,14 @@ crashes at startup with a precise message, rather than surfacing as a 500 at
 3am in production. The sign-in page catches `Invalid environment
 configuration` and returns **503**, not 500 — a misconfiguration is not a bug.
 
-## 1.4 Database — Postgres via Drizzle
+## 2.4 Database — Postgres via Drizzle
 
 | | |
 |---|---|
-| Database | **Postgres** on **Neon** (us-east-1, serverless) |
+| Database | **Postgres 16** on **Neon** (us-east-1, serverless) or in a container on the KVM 8 (D7) |
 | Driver | **`pg`** 8 — a real pool, not a driver |
 | ORM | **Drizzle 0.45** |
-| Migrations | 33 hand-written `.sql` files |
+| Migrations | 37 hand-written `.sql` files, applied by `apps/api/migrate.mjs` in the API image |
 | Vector | **pgvector** for memory embeddings |
 
 ### Why Drizzle and not Prisma
@@ -184,10 +489,13 @@ Prisma hides the SQL and generates a client. Drizzle keeps the SQL visible and
 generates types. For a product whose selling point is *an auditable record of
 what happened*, being able to read the query matters.
 
-### Why Neon and not a local Postgres
+### Neon or a local Postgres (D7)
 
-The box is shared, 2 vCPUs, and already loaded. Neon also gives branching for
-staging — a copy-on-write database per branch, which costs nothing when idle.
+Both are supported. Neon gives branching for staging (a copy-on-write database
+per branch, free when idle) and keeps the database off the box. A local
+`pgvector/pgvector` container (`COMPOSE_PROFILES=localdb`, 2 CPU / 8 GB) removes
+the network hop and the Neon bill, and makes backups the only copy you have,
+so the nightly backup and the monthly restore drill (§1.7) are not optional.
 
 ### 89 tables, 24 modules
 
@@ -225,7 +533,7 @@ and applied manually. Each file adds its entry to
 This is a real debt and should be fixed properly. Until then, do not run
 `db:generate`.
 
-## 1.5 Redis — queue, budgets, cache
+## 2.5 Redis — queue, budgets, cache
 
 | | |
 |---|---|
@@ -248,7 +556,7 @@ tool for a reservation that must hold. Everything LayerFlow keeps in Redis must
 be reconstructible from Postgres, but reconstructible-on-demand is not the same
 as durable.
 
-## 1.6 Shared packages
+## 2.6 Shared packages
 
 ```
 packages/
@@ -264,7 +572,7 @@ is in this repo".
 `packages/contracts` is the reason a TypeScript type mismatch across the network
 boundary is a build error rather than a production incident.
 
-## 1.7 The Go CLI
+## 2.7 The Go CLI
 
 `terminal/` — the `lf` binary.
 
@@ -290,7 +598,7 @@ imply pnpm workspace membership it does not have, and every editor, test runner
 and CI matrix would then treat it as a Node package with a missing
 `package.json`.
 
-## 1.8 Testing and CI
+## 2.8 Testing and CI
 
 | | |
 |---|---|
@@ -310,8 +618,14 @@ pnpm test:api      pnpm test
 ```
 
 CI runs Node 22 and Go in parallel jobs, and runs `go test -race` for the CLI.
+An `infra` job shellchecks the VPS scripts, renders both compose files and
+validates the Caddyfile; the node job also runs the mock-llm and benchmark
+self-tests. On `main` and on manual runs, an `e2e` job builds the whole stack
+from `infra/compose.local-e2e.yml` (mock LLM, no secrets), runs
+`scripts/healthcheck.sh --e2e` and a short k6 smoke. `docker.yml` builds the
+images and tags them `sha-<commit>` for `deploy.sh`.
 
-## 1.9 The complete picture
+## 2.9 The complete picture
 
 ```
 Browser
@@ -325,7 +639,7 @@ Next.js 16 / React 19 / Tailwind 4        ← owns /api/auth, analytics, health
   ▼
 Hono 4 / TypeScript / tsup
   │
-  ├──▶ Postgres 15 + pgvector  (Neon, us-east-1)   89 tables
+  ├──▶ Postgres 16 + pgvector  (Neon, or local on the box)   89 tables
   ├──▶ Redis 7  (local container)                   queue, budgets, cache
   └──▶ Model providers (OpenAI, Anthropic, Gemini, Groq, …)
 
@@ -336,286 +650,13 @@ Go 1.25 `lf` CLI ── SQLite locally, talks to the same API
 
 ---
 
-# Part 2 — Deploying
-
-## 2.1 Where it runs
-
-One VPS. `rohit@72.60.99.68`, Ubuntu 24.04, **2 shared vCPUs**, 7.8 GB RAM.
-
-The box is **shared** with other people's applications. That is not a detail —
-it changes how you deploy:
-
-- Never `docker system prune -a`.
-- Never touch a container without an `lf-` prefix.
-- Never build images here (see §2.4).
-- Host port 3000 belongs to someone else.
-
-| Container | Image | Port | CPU | Memory |
-|---|---|---|---|---|
-| `lf-web` | `layerflow/web:latest` | `127.0.0.1:3200` | 1.0 | 768 MB |
-| `lf-api` | `layerflow/api:latest` | `127.0.0.1:3100` | 1.0 | 512 MB |
-| `lf-worker` | `layerflow/worker:latest` | none | 0.5 | 384 MB |
-| `lf-redis` | `redis:7-alpine` | none | — | 384 MB |
-
-Both app ports bind **loopback only**. If the proxy config is ever wrong, the
-failure is "the site is down" — never "the site is up but unprotected". Fail
-closed.
-
-Memory limits total ~2 GB of 7.8 GB. The rest belongs to other apps.
-
-## 2.2 Two environment overrides that are not optional
-
-`compose.vps.yml` sets these on `lf-web`, and they override the shared `.env`:
-
-```yaml
-environment:
-  PORT: "3000"
-  HOSTNAME: "0.0.0.0"
-```
-
-**`PORT`.** The shared `.env` sets `PORT=8787` for the API. A Next standalone
-server that inherits it listens on 8787 instead of 3000 — so the container
-starts, reports healthy, and Caddy gets connection-refused on the port it is
-proxying. Healthy and broken at the same time.
-
-**`HOSTNAME`.** Next's standalone server binds to `$HOSTNAME`, and Docker sets
-that to the container ID. It then listens on one interface only, so a loopback
-healthcheck fails and the container reports unhealthy while serving traffic
-perfectly.
-
-`environment` overrides `env_file`. That ordering is load-bearing — remove it and
-the site goes down in a way that looks like a network fault.
-
-## 2.3 Deploying by hand
-
-```bash
-pnpm deploy:vps                  # everything
-pnpm deploy:vps -- --web-only    # just the frontend
-pnpm deploy:vps -- --api-only    # just the API and worker
-pnpm deploy:vps -- --migrate     # run migrations first, then deploy
-```
-
-The script, in order:
-
-1. **Preflight** — pnpm, docker, clean git tree, passwordless SSH. Cheap checks
-   that turn a confusing failure in ten minutes into an obvious one now.
-2. **Build** both Dockerfiles locally.
-3. **Ship** — `docker save | gzip | ssh | gunzip | docker load`. No registry
-   credentials needed, so no "works locally, 404 from the registry".
-4. **Migrate**, only with `--migrate`.
-5. **Restart** with `docker compose -f docker-compose.vps.yml up -d`.
-6. **Verify** — hits `/health` on 3100 and `/` on 3200 and **exits non-zero if
-   either fails**, printing container logs.
-
-Step 6 matters most. A deploy script that prints "done" and leaves a crashed
-container is worse than no deploy script.
-
-`HOST` defaults to the SSH alias `lf-vps`. Override with `LF_VPS_HOST`,
-`LF_VPS_DIR`, `LF_REGISTRY`.
-
-## 2.4 CI builds; it does not deploy
-
-`.github/workflows/docker.yml` builds all three images on every push to `main`
-and pushes them to `ghcr.io/rohit94r/`:
-
-```
-ghcr.io/rohit94r/layerflow-api    API + worker
-ghcr.io/rohit94r/layerflow-web    Next.js frontend
-ghcr.io/rohit94r/layerflow-lf     the Go CLI
-```
-
-**There is no auto-deploy workflow.** Push, wait for green, then run
-`pnpm deploy:vps`.
-
-Wiring one up needs three repository secrets — `VPS_HOST`, `VPS_USER`,
-`VPS_SSH_KEY` — and a dedicated **deploy key**, not a personal one:
-
-```bash
-ssh-keygen -t ed25519 -C "github-deploy-vps" -f ~/.ssh/lf_deploy -N ""
-ssh-copy-id -i ~/.ssh/lf_deploy.pub lf-vps
-# paste the PRIVATE key into VPS_SSH_KEY
-```
-
-### Why the VPS never builds
-
-This was tried. A Next.js production build saturated the shared box — load
-average **21** on 2 vCPUs — and froze it for minutes. Other people's services
-went down with it.
-
-The VPS now only ever pulls a finished image, which costs seconds. This is the
-reason `docker.yml` exists at all.
-
-## 2.5 Migrations
-
-**Migrations do not run as part of a deploy.** Deliberately:
-
-```bash
-ssh lf-vps
-cd ~/apps/layerflow
-pnpm --filter @layerflow/api db:migrate
-```
-
-A migration inside a deploy can take the site down at the worst moment and
-leaves no clean rollback point. Run it, confirm, then deploy the code that
-needs it.
-
-**This has already cost real downtime.** Migrations 0023–0032 sat unapplied for
-weeks because the step was manual and got forgotten. Every authenticated request
-returned 500. Nothing in the code noticed; only a human did.
-
-Fly.io used to solve this with `release_command` — migrations run on a throwaway
-machine *before* new machines go live, and a failed migration **aborts the
-deploy**. We do not have that safety net. The fix is one step in a workflow:
-
-```yaml
-- name: Apply migrations
-  run: pnpm --filter @layerflow/api db:migrate
-  env:
-    DATABASE_URL: ${{ secrets.DATABASE_URL }}
-```
-
-It has not been added. Until it is, run migrations by hand.
-
-## 2.6 Verifying a deploy
-
-```bash
-pnpm check:vps
-```
-
-This checks what `docker ps` cannot. A container can read `Up` for a week while
-the process inside it serves 500s — which is exactly what happened to the worker,
-whose healthcheck probes a port it never listens on.
-
-```bash
-pnpm check:vps -- --local    # check the containers from inside the box
-```
-
-What it verifies:
-
-- API `/health` on `127.0.0.1:3100` reports `status: ok`
-- Web `/` on `127.0.0.1:3200` returns 2xx/3xx
-- all four `lf-*` containers are running
-- **worker logs contain no error / fatal / ECONNREFUSED**
-- Redis answers `PONG`
-- public endpoints respond from the outside
-
-From anywhere:
-
-```bash
-curl -s https://layerflow.dev/api/lf-health     # {"ok":true,...}
-curl -sI https://layerflow.dev | head -1         # HTTP/2 200
-```
-
-**A container being `Up` proves nothing about the worker.** It has no healthcheck
-on purpose, so it will show `Up` forever even if the consumer died:
-
-```bash
-docker logs --tail 50 lf-worker
-docker exec lf-redis redis-cli LLEN bull:layerflow:wait
-```
-
-## 2.7 Proving the product works, not just the ports
-
-Port checks miss everything that matters. This is the real verification:
-
-```bash
-cd apps/api && npx tsx scripts/smoke-product.ts
-```
-
-Signs up through the real auth endpoint, then **uses the product**: creates a
-chat, creates a job, reads the timeline, composes a blueprint, runs a real SEO
-audit against example.com, and confirms a second user cannot read the first
-user's job. 13 checks.
-
-Against local:
-
-```bash
-SMOKE_BASE=http://localhost:3200 npx tsx scripts/smoke-product.ts
-```
-
-Run it after **every** deploy. It found the unapplied-migrations bug that port
-checks reported as healthy.
-
-## 2.8 Rollback
-
-```bash
-ssh lf-vps
-cd ~/apps/layerflow
-docker compose -f docker-compose.vps.yml up -d   # previous images, if still local
-```
-
-There is no automated rollback and no image tag per release — `latest` is
-overwritten. If you deploy often, pin release tags; that is worth doing.
-
-**Database rollbacks are forward-only.** There is no `down` migration. If a
-migration is wrong, write a new one that corrects it.
-
-## 2.9 When something breaks
-
-```bash
-ssh lf-vps
-docker ps --filter name=lf-                        # what is running
-docker stats --no-stream                           # memory
-docker logs --tail 100 lf-api
-docker logs --tail 100 lf-worker
-docker logs --tail 100 lf-web
-docker compose -f docker-compose.vps.yml restart lf-api
-```
-
-| Symptom | Most likely cause |
-|---|---|
-| Site loads, every API call 401s | `BETTER_AUTH_URL` ≠ `WEB_URL`, or the secret differs between containers |
-| Every request 500s | Migrations not applied. Run `db:migrate` |
-| Web healthy, Caddy gets connection refused | The `PORT` override is missing from `compose.vps.yml` |
-| Web reports unhealthy but serves fine | The `HOSTNAME` override is missing |
-| Worker silent, jobs never run | Check `docker logs lf-worker`; its healthcheck is disabled so `Up` lies |
-| 502s under load | Memory. `docker stats` before anything else |
-| Site fine, `/api/auth/*` 404s | Caddy is splitting `/api/*` instead of sending everything to Next |
-
-## 2.10 What will bite you
-
-**Memory.** ~2 GB of limits on a shared 7.8 GB box. If the API returns 502s
-under load, check `docker stats` first.
-
-**Redis eviction is off** (`noeviction`). Correct: silently dropping a queued job
-is worse than failing a write. A full Redis errors loudly.
-
-**Ports 3200 and 3100 are LayerFlow's. 3000 is not.** Do not "tidy" these
-numbers without checking what is listening.
-
-**Caddy runs on the admin API.** `rohit` has no sudo and `/etc/caddy/Caddyfile`
-is root-owned, so the route is applied via `127.0.0.1:2019`. **Admin API changes
-are runtime-only and vanish on restart.** That is why `infra/install-caddy-cron.sh`
-exists — a cron job that re-applies the route every 5 minutes. Delete the cron
-the moment someone with root appends `infra/Caddyfile.layerflow` to the Caddyfile.
-
-**Migrations are forward-only.** No `down`. Correct a mistake with a new
-migration.
-
-**`db:generate` is broken.** The snapshot chain skips 0021–0031. Write SQL by
-hand. Running the generator emits `CREATE TABLE` for the whole schema and fails
-against a live database.
-
-## 2.11 Current gaps in the deploy path
-
-Stated plainly rather than buried:
-
-| Gap | Effect | Fix |
-|---|---|---|
-| No auto-deploy | A green build does not ship. Someone must run `pnpm deploy:vps` | Add `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and a workflow step |
-| Migrations manual | Already caused a full outage. 0023–0032 sat unapplied for weeks | One workflow step, run before the deploy |
-| `www.layerflow.dev` points at Vercel | The `www` host does not reach this box | Add `A → 72.60.99.68` at Spaceship |
-| Caddy route not in the Caddyfile | A Caddy restart silently drops the route until cron re-applies it | Root appends `infra/Caddyfile.layerflow` |
-| No release tags | No clean rollback point | Tag images with the commit SHA |
-| Single worker, single box | A restart drops in-flight jobs; BullMQ retries from that step | Accept it, or run two workers |
-
----
-
 ## Related
 
 | | |
 |---|---|
-| [`infra/README.md`](../infra/README.md) | Box access, DNS, secrets, Caddy route — the runbook |
+| [`infra/README.md`](../infra/README.md) | What each file in `infra/` is for |
+| [`scripts/README.md`](../scripts/README.md) | What each ops script does |
+| [`tools/loadtest/README.md`](../tools/loadtest/README.md), [`tools/bench/README.md`](../tools/bench/README.md) | Load tests and the coding-agent benchmark |
 | [`docs/STATUS.md`](STATUS.md) | What is built, verified, and still broken |
 | [`docs/learning/`](learning/README.md) | The same stack, taught as a 4-chapter course |
 | [`docs/SECURITY.md`](SECURITY.md) | Auth, key encryption, SSRF, tenant isolation |

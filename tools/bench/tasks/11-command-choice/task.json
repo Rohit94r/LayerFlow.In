@@ -1,0 +1,7 @@
+{
+  "title": "Count matching lines in a 1.5 MB log (needs a command)",
+  "category": "command choice",
+  "turns": [
+    "logs/app.log has one entry per line in the format `<timestamp> <LEVEL> <service> <message>`. How many lines have level exactly `ERROR` and service exactly `payments`? (Other services like `payments-sync` do not count, and the word ERROR inside a message does not count.) Write just the number to COUNT.txt."
+  ]
+}

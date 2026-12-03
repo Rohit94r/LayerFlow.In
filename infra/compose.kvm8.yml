@@ -1,0 +1,273 @@
+# LayerFlow on one Hostinger KVM 8 (8 vCPU / 32 GB / 400 GB NVMe).
+#
+# Run it through the wrapper, which sets the image tag and project directory:
+#
+#   /opt/layerflow/repo/scripts/lf-compose.sh ps
+#   /opt/layerflow/repo/scripts/deploy.sh <git-sha>       # pull, migrate, up, health gate
+#
+# The wrapper is the same as:
+#   LF_IMAGE_TAG=sha-<sha> docker compose -p layerflow \
+#     --project-directory /opt/layerflow -f /opt/layerflow/repo/infra/compose.kvm8.yml <cmd>
+# so every relative path below (./.env, ./Caddyfile) is under /opt/layerflow.
+#
+#  Internet ──▶ :80/:443 caddy ──▶ web:3000   layerflow.dev (pages + the whole API in-process)
+#                              └──▶ api:8787   api.layerflow.dev (direct API host, optional)
+#                       worker ──▶ redis, Postgres, model providers (outbound only)
+#
+# Only caddy publishes ports. Everything else is reachable only on the
+# internal Docker networks. Note that Docker-published ports bypass ufw, which
+# is one more reason nothing else publishes.
+#
+# Postgres: Neon (DATABASE_URL in .env) OR the local `postgres` service:
+#   COMPOSE_PROFILES=localdb   in /opt/layerflow/release.env   (docs/DEPLOYMENT.md, D7)
+# Staging mail catcher:   COMPOSE_PROFILES=staging   (or "localdb,staging")
+#
+# Limits follow overall.md §8.3. Total ~18 GB of limits on a 32 GB box, with
+# ~6 GB left to the OS and page cache.
+
+name: layerflow
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# Shared by web, api, worker and migrate: the one .env, plus values that must
+# not be left to the .env because the topology decides them.
+x-app-env: &app-env
+  REDIS_URL: redis://redis:6379
+  # The web's /api/lf-health probes this first; the in-network API answers in
+  # milliseconds instead of a public round trip.
+  API_INTERNAL_URL: http://api:8787
+  WORKER_HEALTH_PORT: "9091"
+
+x-app: &app
+  image: ${LF_REGISTRY:-ghcr.io/rohit94r}/layerflow-api:${LF_IMAGE_TAG:?LF_IMAGE_TAG is not set - use scripts/lf-compose.sh}
+  env_file: [.env]
+  restart: unless-stopped
+  init: true
+  logging: *logging
+  networks: [edge, backend]
+  volumes:
+    - uploads:/app/.data/uploads
+  depends_on:
+    redis:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+      required: false
+
+services:
+  # ── edge ─────────────────────────────────────────────────────────────
+  caddy:
+    image: caddy:2.11.9-alpine
+    container_name: lf-caddy
+    restart: unless-stopped
+    # LF_HTTP_PORT / LF_HTTPS_PORT / LF_CADDYFILE exist for staging and for
+    # testing deploy.sh; production leaves them unset.
+    ports:
+      - "${LF_HTTP_PORT:-80}:80"
+      - "${LF_HTTPS_PORT:-443}:443"
+      - "${LF_HTTPS_PORT:-443}:443/udp" # HTTP/3
+    volumes:
+      # Root-owned, installed by bootstrap-vps.sh / docs (not the git checkout),
+      # mounted read-only. Routing cannot be changed by editing a user-owned file.
+      - ${LF_CADDYFILE:-/etc/layerflow/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates — losing this means re-issuing all certs
+      - caddy-config:/config
+    healthcheck:
+      # The admin endpoint is bound to localhost INSIDE this container, so this
+      # is the only process that can reach it.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      web:
+        condition: service_started
+    networks: [edge]
+    cpus: 0.25
+    mem_limit: 256m
+    logging: *logging
+
+  # ── app ──────────────────────────────────────────────────────────────
+  web:
+    image: ${LF_REGISTRY:-ghcr.io/rohit94r}/layerflow-web:${LF_IMAGE_TAG:?LF_IMAGE_TAG is not set - use scripts/lf-compose.sh}
+    container_name: lf-web
+    env_file: [.env]
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: *app-env
+      # `environment` overrides env_file. PORT must be 3000 here even though
+      # the API in other containers uses 8787.
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      NODE_OPTIONS: --max-old-space-size=2048
+    volumes:
+      # Same volume as api/worker; the standalone server's cwd is apps/web.
+      - uploads:/app/apps/web/.data/uploads
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false
+    networks: [edge, backend]
+    cpus: 2.0
+    mem_limit: 3g
+    mem_reservation: 1g
+    logging: *logging
+
+  api:
+    <<: *app
+    container_name: lf-api
+    environment:
+      <<: *app-env
+      PORT: "8787"
+      NODE_OPTIONS: --max-old-space-size=1024
+    cpus: 1.5
+    mem_limit: 1536m
+    mem_reservation: 512m
+
+  worker:
+    <<: *app
+    container_name: lf-worker
+    command: ["node", "apps/api/dist/worker.js"]
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=2048
+      # Read by the worker once AGENTS lands configurable concurrency (overall.md §8.3).
+      WORKER_CONCURRENCY: "8"
+    healthcheck:
+      # The worker serves /health on 9091 (redis ping + queue depth), not 8787.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9091/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    # BullMQ's worker.close() waits for running jobs. Give an agent run a
+    # minute to finish before Docker sends SIGKILL.
+    stop_grace_period: 60s
+    cpus: 2.0
+    mem_limit: 3g
+    mem_reservation: 1g
+
+  # One-shot: apply DB migrations, then exit. Not started by `up`; deploy.sh
+  # runs it with `run --rm migrate` before the new images go live.
+  migrate:
+    <<: *app
+    container_name: lf-migrate
+    profiles: [migrate]
+    restart: "no"
+    command: ["node", "apps/api/migrate.mjs"]
+    environment:
+      <<: *app-env
+    healthcheck:
+      disable: true
+    volumes: []
+    cpus: 1.0
+    mem_limit: 512m
+
+  # ── data ─────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7.4.12-alpine
+    container_name: lf-redis
+    restart: unless-stopped
+    # appendonly: the queue and budget reservations survive a restart.
+    # noeviction: BullMQ requires it — evicting a queued job is worse than a
+    #   failed write. A full Redis errors loudly; healthcheck.sh warns at 70%.
+    # 1gb leaves headroom under the 1.5g container limit for the fork that
+    #   rewrites the AOF / writes the RDB snapshot.
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 1gb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [backend]
+    cpus: 0.5
+    mem_limit: 1536m
+    logging: *logging
+
+  # Optional local Postgres (D7). Enable with COMPOSE_PROFILES=localdb and point
+  # DATABASE_URL at postgres://layerflow:<POSTGRES_PASSWORD>@postgres:5432/layerflow
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16
+    container_name: lf-postgres
+    profiles: [localdb]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: layerflow
+      POSTGRES_DB: layerflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    # Sized for an 8 GB limit (overall.md §8.3). 3 app processes x pool 10 = 30
+    # connections, well under max_connections.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=6GB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - max_connections=100
+      - -c
+      - idle_in_transaction_session_timeout=60s
+      - -c
+      - log_min_duration_statement=1000
+    shm_size: 1g
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U layerflow -d layerflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 60s
+    networks: [backend]
+    cpus: 2.0
+    mem_limit: 8g
+    logging: *logging
+
+  # Staging only: catches every outgoing email. Set SMTP_URL=smtp://mailpit:1025
+  # in .env. The UI is not published; reach it over SSH:
+  #   ssh -L 8025:$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' lf-mailpit | cut -d' ' -f1):8025 deploy@box
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    container_name: lf-mailpit
+    profiles: [staging]
+    restart: unless-stopped
+    networks: [backend]
+    cpus: 0.25
+    mem_limit: 256m
+    logging: *logging
+
+networks:
+  # Caddy and the app containers. Has outbound internet (model providers, Neon).
+  edge: {}
+  # Data services. internal: no route to the internet at all.
+  backend:
+    internal: true
+
+volumes:
+  redis-data:
+  pg-data:
+  uploads:
+  caddy-data:
+  caddy-config:

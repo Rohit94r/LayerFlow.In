@@ -1,0 +1,6 @@
+# Shell scripts and the Caddyfile run on Linux (the VPS and containers): keep
+# LF line endings even in a Windows checkout with core.autocrlf.
+*.sh text eol=lf
+infra/Caddyfile text eol=lf
+# Benchmark fixtures are compared byte for byte by their checks.
+tools/bench/tasks/** text=auto eol=lf

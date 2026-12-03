@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual runs also get the whole-stack E2E job (see `e2e` below).
+  workflow_dispatch:
 
 # A second push to the same branch cancels the first. On a monorepo the queue
 # behind a busy branch is pure wasted minutes.
@@ -65,6 +67,15 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # Both are Node-only and take seconds. The bench self-test proves every
+      # benchmark check fails on its fixture and passes on its reference
+      # solution (06-ts-errors needs the typescript installed above).
+      - name: Mock LLM self-test
+        run: node tools/mock-llm/selftest.mjs
+
+      - name: Benchmark self-test (mock-llm, no network)
+        run: node tools/bench/run.mjs --self-test
+
       - name: Verify DB migrations (in-memory Postgres)
         run: pnpm --filter @layerflow/api db:verify
 
@@ -79,6 +90,77 @@ jobs:
 
       - name: Build frontend (Next.js)
         run: pnpm --filter @layerflow/web build
+
+  infra:
+    name: infra · shellcheck · compose · caddy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The scripts the founder runs on the VPS. (The legacy shared-box
+      # scripts deploy-vps.sh / check-vps.sh / install-caddy-cron.sh are not
+      # part of the KVM 8 flow and are not checked.)
+      - name: Shellcheck
+        run: |
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0 \
+            infra/bootstrap-vps.sh scripts/lf-compose.sh scripts/deploy.sh scripts/healthcheck.sh \
+            scripts/backup.sh scripts/restore.sh tools/loadtest/run.sh
+
+      # The production compose file needs a .env and an image tag to render;
+      # the example env file is enough to catch syntax and interpolation errors.
+      - name: Compose files render
+        run: |
+          mkdir -p "$RUNNER_TEMP/lf"
+          cp .env.production.example "$RUNNER_TEMP/lf/.env"
+          LF_IMAGE_TAG=sha-ci docker compose -p layerflow --project-directory "$RUNNER_TEMP/lf" \
+            -f infra/compose.kvm8.yml --profile localdb --profile staging --profile migrate config -q
+          docker compose -f infra/compose.local-e2e.yml config -q
+
+      - name: Caddyfile is valid and formatted
+        run: |
+          docker run --rm -v "$PWD/infra/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine \
+            sh -c 'caddy validate --config /etc/caddy/Caddyfile && caddy fmt /etc/caddy/Caddyfile | diff -u /etc/caddy/Caddyfile -'
+
+  # Whole stack in Docker (postgres, redis, mailpit, mock-llm, migrate, web,
+  # api, worker) with every model call going to mock-llm: no secrets, no spend.
+  # Slow (~10 min with image builds), so only on main and on manual runs.
+  e2e:
+    name: E2E stack · health · k6 smoke
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Lift the per-user limits so the k6 smoke measures the server.
+      E2E_RATE_LIMIT_ENABLED: "false"
+      E2E_DEMO_DAILY_MSGS_PER_USER: "0"
+      E2E_DEMO_DAILY_MSGS_GLOBAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and start the stack
+        run: docker compose -f infra/compose.local-e2e.yml up -d --build --wait --wait-timeout 300
+
+      - name: Health
+        run: bash scripts/healthcheck.sh --e2e
+
+      - name: k6 smoke (chat streams, sync, gateway burst)
+        run: |
+          for s in chat-stream sync gateway-burst; do
+            docker run --rm --network layerflow-e2e_default -v "$PWD/tools/loadtest:/scripts:ro" grafana/k6:2.4.0 run \
+              -e BASE_URL=http://web:3000 -e MAILPIT_URL=http://mailpit:8025 \
+              -e VUS=3 -e DURATION=20s -e TOKENS=50 -e ITERATIONS=30 "/scripts/$s.js"
+          done
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f infra/compose.local-e2e.yml logs --no-color --tail 200
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f infra/compose.local-e2e.yml down -v
 
   go-cli:
     name: Go CLI build · vet · test

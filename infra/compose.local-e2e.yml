@@ -1,0 +1,201 @@
+# The whole LayerFlow stack on a laptop, against the mock LLM. For E2E tests,
+# load tests and trying a change end to end. Nothing here is a real secret.
+#
+#   docker compose -f infra/compose.local-e2e.yml up -d --build
+#   bash scripts/healthcheck.sh --e2e
+#   docker compose -f infra/compose.local-e2e.yml down -v      # wipe everything
+#
+#   http://localhost:3000   web app + API (sign in, /admin, /v1, /api/*)
+#   http://localhost:8025   mailpit: every email the stack sends (verification links)
+#   http://localhost:4010   mock-llm (plain http; the app uses https://mock-llm:4443/v1)
+#   127.0.0.1:55432 / 56379 postgres / redis, for poking at data (not the usual ports)
+#
+# Admin: sign up as admin@e2e.local, open the link from mailpit, go to /admin.
+# Provider for the admin panel: OpenAI-compatible, base URL
+# https://mock-llm:4443/v1, API key sk-mock-e2e, any model id (e.g. mock-chat).
+#
+# Knobs (environment variables when you run `up`):
+#   E2E_RATE_LIMIT_ENABLED=false        turn the per-IP/per-user limiters off (load tests)
+#   E2E_DEMO_DAILY_MSGS_PER_USER=0 E2E_DEMO_DAILY_MSGS_GLOBAL=0
+#                                       lift the free daily message caps (load tests)
+#   E2E_REQUIRE_EMAIL_VERIFICATION=false
+
+name: layerflow-e2e
+
+x-api-build: &api-build
+  context: ..
+  dockerfile: apps/api/Dockerfile
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://layerflow:layerflow@postgres:5432/layerflow
+  REDIS_URL: redis://redis:6379
+  # Test-only values. >= 16 chars / 64 hex chars, as config/env.ts requires.
+  BETTER_AUTH_SECRET: e2e-only-auth-secret-do-not-use-anywhere-else
+  PROVIDER_KEYS_KEK: e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0
+  BETTER_AUTH_URL: http://localhost:3000
+  WEB_URL: http://localhost:3000
+  API_URL: http://localhost:3000
+  CORS_ORIGINS: http://localhost:3000
+  API_INTERNAL_URL: http://api:8787
+  WORKER_HEALTH_PORT: "9091"
+  LOG_LEVEL: info
+  # V1 settings (read once the SEC / GW / AGENTS streams are merged).
+  ADMIN_EMAILS: admin@e2e.local
+  REQUIRE_EMAIL_VERIFICATION: ${E2E_REQUIRE_EMAIL_VERIFICATION:-true}
+  SMTP_URL: smtp://mailpit:1025
+  FROM_EMAIL: LayerFlow E2E <noreply@e2e.local>
+  REMOTE_TERMINAL_ENABLED: "false"
+  AGENTS_PAUSED: "false"
+  # mock-llm lives on the private Docker network. GW's admin base-URL check
+  # must let it through in this stack (cross-stream request); never set in prod.
+  PLATFORM_ALLOW_PRIVATE_BASE_URL: "true"
+  # Trust mock-llm's throwaway test CA so https://mock-llm:4443 verifies.
+  NODE_EXTRA_CA_CERTS: /certs/ca.crt
+  # Env-key fallback that works before the admin panel exists: the `kimi`
+  # provider slot is pointed at mock-llm, so model "kimi-k2" chats via the mock.
+  KIMI_API_KEY: sk-mock-e2e
+  KIMI_BASE_URL: https://mock-llm:4443/v1
+  KIMI_MODEL: kimi-k2
+  RATE_LIMIT_ENABLED: ${E2E_RATE_LIMIT_ENABLED:-true}
+  DEMO_DAILY_MSGS_PER_USER: ${E2E_DEMO_DAILY_MSGS_PER_USER:-20}
+  DEMO_DAILY_MSGS_GLOBAL: ${E2E_DEMO_DAILY_MSGS_GLOBAL:-1000}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-depends: &app-depends
+  migrate:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+  mock-llm:
+    condition: service_healthy
+  mailpit:
+    condition: service_started
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16
+    environment:
+      POSTGRES_USER: layerflow
+      POSTGRES_PASSWORD: layerflow
+      POSTGRES_DB: layerflow
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U layerflow -d layerflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7.4.12-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "8025:8025"
+    logging: *logging
+
+  mock-llm:
+    build:
+      context: ../tools/mock-llm
+    image: layerflow/mock-llm:e2e
+    environment:
+      MOCK_API_KEY: sk-mock-e2e
+      MOCK_TLS_PORT: "4443"
+      MOCK_MODELS: mock-chat,mock-coder,kimi-k2
+      MOCK_QUIET: "1"
+    ports:
+      - "4010:4010"
+    volumes:
+      - mock-certs:/certs
+    logging: *logging
+
+  # One-shot: apply migrations, exit 0. Everything else waits for it.
+  migrate:
+    build: *api-build
+    image: layerflow/api:e2e
+    command: ["node", "apps/api/migrate.mjs"]
+    environment:
+      DATABASE_URL: postgres://layerflow:layerflow@postgres:5432/layerflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    restart: "no"
+    logging: *logging
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    image: layerflow/web:e2e
+    environment:
+      <<: *app-env
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+    ports:
+      - "3000:3000"
+    volumes:
+      - uploads:/app/apps/web/.data/uploads
+      - mock-certs:/certs:ro
+    depends_on: *app-depends
+    logging: *logging
+
+  api:
+    build: *api-build
+    image: layerflow/api:e2e
+    environment:
+      <<: *app-env
+      PORT: "8787"
+    volumes:
+      - uploads:/app/.data/uploads
+      - mock-certs:/certs:ro
+    depends_on: *app-depends
+    logging: *logging
+
+  worker:
+    build: *api-build
+    image: layerflow/api:e2e
+    command: ["node", "apps/api/dist/worker.js"]
+    init: true
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: "8"
+    volumes:
+      - uploads:/app/.data/uploads
+      - mock-certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9091/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 60s
+    depends_on: *app-depends
+    logging: *logging
+
+volumes:
+  pg-data:
+  redis-data:
+  uploads:
+  mock-certs:
