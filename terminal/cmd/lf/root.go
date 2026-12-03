@@ -67,6 +67,7 @@ func init() {
 		newUpgradeCmd(),
 		newContentCmd(),
 		newMcpCmd(),
+		newRemoteCmd(),
 		// The agent leg. `lf chat` already continues the workspace's open
 		// job; these make it visible and let a human close its gates without
 		// going back to the browser.
