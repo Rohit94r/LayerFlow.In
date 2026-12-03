@@ -1,53 +1,41 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   createProjectRequestSchema,
   listProjectsQuerySchema,
+  quickCreateProjectRequestSchema,
+  updateProjectBriefRequestSchema,
   updateProjectRequestSchema,
   type ListProjectsResponse,
-  type Project,
+  type ProjectContextResponse,
   type ProjectResponse,
+  type ProjectWithBriefResponse,
 } from "@layerflow/contracts";
 import { db } from "../../db/client";
 import { projects } from "../../db/schema/workspace";
-import { prompts } from "../../db/schema/prompts";
 import { requireAuth } from "../../middleware/auth";
 import { AppError } from "../../middleware/app-error";
+import { requireSessionOrApiKey } from "../../services/context/auth";
+import { buildProjectContext } from "../../services/context/project-context";
 import { recordActivity } from "../../services/workspace/activity";
+import {
+  ensureGeneralDomain,
+  projectCounts,
+  toProjectDto,
+  toProjectWithBriefDto,
+} from "../../services/workspace/projects";
 import type { AppEnv } from "../../types";
 
 export const projectsRouter = new Hono<AppEnv>();
 
-projectsRouter.use(requireAuth);
-
-async function projectCounts(projectId: string) {
-  const [promptRow] = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(prompts)
-    .where(and(eq(prompts.projectId, projectId), isNull(prompts.archivedAt)));
-  return {
-    promptCount: Number(promptRow?.count ?? 0),
-    learningCount: 0,
-  };
-}
-
-function toProjectDto(row: typeof projects.$inferSelect, counts?: { promptCount: number; learningCount: number }): Project {
-  return {
-    id: row.id,
-    workspaceId: row.workspaceId,
-    domainId: row.domainId,
-    name: row.name,
-    description: row.description,
-    status: row.status,
-    promptCount: counts?.promptCount ?? 0,
-    learningCount: counts?.learningCount ?? 0,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
+// Auth is per route: the `lf` CLI uses an `lf_live_` key for listing (`lf
+// link`), quick-create, the brief and the context. Everything else stays
+// session-only.
+const sessionOrKey = requireSessionOrApiKey;
+const sessionOnly = requireAuth;
 
 // GET /api/projects?domainId=&status=
-projectsRouter.get("/", async (c) => {
+projectsRouter.get("/", sessionOrKey, async (c) => {
   const workspaceId = c.get("workspaceId");
   const query = listProjectsQuerySchema.parse(c.req.query());
 
@@ -74,8 +62,72 @@ projectsRouter.get("/", async (c) => {
   return c.json(response);
 });
 
+// POST /api/projects/quick — create without choosing a domain ("General" is
+// created on demand). Registered before "/:id" routes so "quick" is literal.
+projectsRouter.post("/quick", sessionOrKey, async (c) => {
+  const workspaceId = c.get("workspaceId");
+  const userId = c.get("userId");
+  const body = quickCreateProjectRequestSchema.parse(await c.req.json());
+
+  const domainId = await ensureGeneralDomain(workspaceId);
+  const brief = body.brief?.trim() ? body.brief : null;
+  const [created] = await db
+    .insert(projects)
+    .values({ workspaceId, domainId, name: body.name, description: body.description, brief })
+    .returning();
+
+  await recordActivity({
+    workspaceId,
+    // API-key callers have no user; the activity row then has no author.
+    userId: userId || undefined,
+    type: "project.created",
+    title: `Created project "${created.name}"`,
+    meta: { projectId: created.id, domainId: created.domainId, quick: true },
+  });
+
+  const response: ProjectWithBriefResponse = { project: toProjectWithBriefDto(created) };
+  return c.json(response, 201);
+});
+
+// GET /api/projects/:id/context — brief, memories, chats (web + CLI), agent
+// runs, agents, month spend and a ready-to-inject text block.
+projectsRouter.get("/:id/context", sessionOrKey, async (c) => {
+  const response: ProjectContextResponse = await buildProjectContext(
+    c.get("workspaceId"),
+    c.req.param("id"),
+  );
+  return c.json(response);
+});
+
+// PUT /api/projects/:id/brief
+projectsRouter.put("/:id/brief", sessionOrKey, async (c) => {
+  const workspaceId = c.get("workspaceId");
+  const userId = c.get("userId");
+  const id = c.req.param("id");
+  const body = updateProjectBriefRequestSchema.parse(await c.req.json());
+
+  const [updated] = await db
+    .update(projects)
+    .set({ brief: body.brief.trim() ? body.brief : null })
+    .where(and(eq(projects.id, id), eq(projects.workspaceId, workspaceId)))
+    .returning();
+  if (!updated) throw new AppError(404, "not_found", "Project not found");
+
+  await recordActivity({
+    workspaceId,
+    userId: userId || undefined,
+    type: "project.updated",
+    title: `Updated the brief of "${updated.name}"`,
+    meta: { projectId: updated.id, field: "brief" },
+  });
+
+  const counts = await projectCounts(updated.id);
+  const response: ProjectWithBriefResponse = { project: toProjectWithBriefDto(updated, counts) };
+  return c.json(response);
+});
+
 // GET /api/projects/:id
-projectsRouter.get("/:id", async (c) => {
+projectsRouter.get("/:id", sessionOrKey, async (c) => {
   const workspaceId = c.get("workspaceId");
   const id = c.req.param("id");
 
@@ -90,7 +142,7 @@ projectsRouter.get("/:id", async (c) => {
 });
 
 // POST /api/projects
-projectsRouter.post("/", async (c) => {
+projectsRouter.post("/", sessionOnly, async (c) => {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
   const body = createProjectRequestSchema.parse(await c.req.json());
@@ -124,7 +176,7 @@ projectsRouter.post("/", async (c) => {
 });
 
 // PATCH /api/projects/:id — rename, edit description, archive/restore.
-projectsRouter.patch("/:id", async (c) => {
+projectsRouter.patch("/:id", sessionOnly, async (c) => {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
   const id = c.req.param("id");
@@ -156,7 +208,7 @@ projectsRouter.patch("/:id", async (c) => {
 // DELETE /api/projects/:id — hard delete. Folders cascade away; prompts
 // survive with projectId set to null (see FK definitions in the schema).
 // Prefer PATCH { status: "archived" } when the work should be recoverable.
-projectsRouter.delete("/:id", async (c) => {
+projectsRouter.delete("/:id", sessionOnly, async (c) => {
   const workspaceId = c.get("workspaceId");
   const id = c.req.param("id");
 
