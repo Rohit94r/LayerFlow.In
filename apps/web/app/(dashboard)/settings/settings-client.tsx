@@ -1,5 +1,6 @@
 "use client";
 
+import { PLAN_DESCRIPTIONS, PLAN_LABELS, PLAN_PRICES } from "@layerflow/contracts";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { User, Bell, Shield, KeyRound, Palette, CreditCard, Check, Loader2 } from "@/components/ui/icons";
@@ -185,20 +186,19 @@ export default function SettingsClient() {
         </Panel>
 
         <Panel>
-          <PanelHeader title="Plan" description="Workflow value pricing — never pay per AI credit" action={<CreditCard className="h-4 w-4 text-faint" />} />
+          <PanelHeader title="Plan" description="Your plan, invoices and payment method live on Billing." action={<CreditCard className="h-4 w-4 text-faint" />} />
           <PanelBody>
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-2/40 p-5">
               <div>
-                <p className="text-sm font-semibold text-ink">Free plan</p>
-                <p className="mt-0.5 text-[11px] text-faint">
-                  3 Rescue Reports / month · Upgrade for unlimited reports + Cost Check + BYOK
+                <p className="text-sm font-semibold text-ink">
+                  {PLAN_LABELS.pro} · ${PLAN_PRICES.pro}/month
                 </p>
+                <p className="mt-0.5 text-[11px] text-faint">{PLAN_DESCRIPTIONS.pro}</p>
               </div>
               <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={() => router.push("/billing")}>
-                  Compare plans
+                <Button size="sm" onClick={() => router.push("/billing")}>
+                  Plans and billing
                 </Button>
-                <Button size="sm" onClick={() => router.push("/billing")}>Upgrade to Starter · $5</Button>
               </div>
             </div>
           </PanelBody>

@@ -3,7 +3,10 @@
 // status, invoices, and checkout initiation.
 // ─────────────────────────────────────────────────────────────
 
+import { z } from "zod";
 import { apiFetch, getServerCookieHeader } from "@/lib/api/client";
+
+const portalResponseSchema = z.object({ url: z.string().url() });
 
 export interface BillingPlanDisplay {
   id: "pro";
@@ -61,6 +64,14 @@ export const billingService = {
       subscription: { ...statusRes.status, configured: statusRes.configured },
       invoices: invoicesRes.invoices,
     };
+  },
+
+  /**
+   * POST /api/billing/portal — a one-time link to the payment provider's
+   * customer portal (change card, cancel, invoices). Browser-side.
+   */
+  async portal(): Promise<{ url: string }> {
+    return apiFetch("/api/billing/portal", { method: "POST" }, portalResponseSchema);
   },
 
   async startCheckout(plan: "pro"): Promise<{ checkout_url: string }> {

@@ -7,13 +7,23 @@ import { Stat } from "@/components/shared/stat";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { billingService } from "@/lib/services/billing";
 import { CheckoutButton } from "@/components/billing/checkout-button";
+import { CheckoutReturn } from "@/components/billing/checkout-return";
+import { ManageSubscriptionButton } from "@/components/billing/manage-subscription-button";
+import { PLAN_LABELS, PLAN_PRICES, planIdSchema } from "@layerflow/contracts";
 import { cn } from "@/lib/utils";
 
-
-
-export default async function BillingPage() {
+export default async function BillingPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const returned = params.status === "success" || params.status === "cancelled" ? params.status : null;
   const { plans, subscription, invoices } = await billingService.getStatus();
   const isFree = subscription.plan === "free";
+  // Labels and prices come from @layerflow/contracts (plans.ts), the one price sheet.
+  const planId = planIdSchema.catch("free").parse(subscription.plan);
+  const planLabel = PLAN_LABELS[planId];
 
   return (
     <div className="space-y-6">
@@ -22,12 +32,17 @@ export default async function BillingPage() {
         description={
           isFree
             ? "Choose Pro to unlock unlimited gateway requests, cost exports, and full spend control."
-            : "You're on the Pro plan."
+            : `You're on the ${planLabel} plan.`
         }
+        action={!isFree && subscription.provider ? <ManageSubscriptionButton /> : undefined}
       />
 
+      {returned ? (
+        <CheckoutReturn status={returned} planActive={!isFree && subscription.active} planLabel={planLabel} />
+      ) : null}
+
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Stat label="Current plan" value={subscription.plan === "free" ? "Free" : subscription.plan} icon={<Zap className="h-4 w-4" />} />
+        <Stat label="Current plan" value={planLabel} icon={<Zap className="h-4 w-4" />} />
         <Stat label="Status" value={subscription.active ? "Active" : subscription.status} icon={<Shield className="h-4 w-4" />} />
         {subscription.currentPeriodEnd ? (
           <Stat
@@ -39,8 +54,8 @@ export default async function BillingPage() {
           <Stat label="Period" value="—" icon={<CreditCard className="h-4 w-4" />} />
         )}
         <Stat
-          label={isFree ? "Billing" : "Amount due"}
-          value={isFree ? "Not configured" : "$0.00"}
+          label="Price"
+          value={PLAN_PRICES[planId] > 0 ? `$${PLAN_PRICES[planId]}/mo` : isFree ? "$0" : "Per contract"}
           icon={<Shield className="h-4 w-4" />}
         />
       </div>
