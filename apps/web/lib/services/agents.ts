@@ -113,7 +113,12 @@ export const agentsService = {
     );
   },
 
-  create: async (body: CreateAgentRequest): Promise<CreateAgentResponse> =>
+  /**
+   * `projectId` attaches the agent to a project so its runs appear in the
+   * project context. It is not in the contract's create schema yet; an API
+   * that does not know it strips it (zod objects are non-strict).
+   */
+  create: async (body: CreateAgentRequest & { projectId?: string }): Promise<CreateAgentResponse> =>
     apiFetch<CreateAgentResponse>(
       "/api/agents",
       { method: "POST", body },

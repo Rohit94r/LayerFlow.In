@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import type {
   AgentTemplate,
   AgentToolCatalogResponse,
@@ -168,6 +169,8 @@ type Props = {
   initial: Partial<AgentFormValues> & { permissions?: AgentPermissionDefinition[] };
   /** Create only — the template is fixed once the agent exists. */
   defaultTemplateKey?: string;
+  /** Create only — attach the new agent to this project (from ?projectId=). */
+  project?: { id: string; name: string } | null;
 };
 
 export function AgentForm({
@@ -178,6 +181,7 @@ export function AgentForm({
   models,
   initial,
   defaultTemplateKey = "common_assistant",
+  project = null,
 }: Props) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -293,7 +297,8 @@ export function AgentForm({
             extraContext: context,
           },
           permissions: template?.permissions ?? [],
-        } satisfies CreateAgentRequest);
+          ...(project ? { projectId: project.id } : {}),
+        } satisfies CreateAgentRequest & { projectId?: string });
 
         if (resume) {
           // The bytes were never uploaded before — only the filename was
@@ -361,6 +366,15 @@ export function AgentForm({
             ? "Name it, say what it is for, and choose what it may reach. It starts in the background and asks before anything high-risk."
             : "Changes apply to the next run. An agent mid-run keeps the configuration it started with."}
         </p>
+        {mode === "create" && project ? (
+          <p className="mt-2 text-xs text-muted">
+            Project:{" "}
+            <Link href={`/workspace/${project.id}`} className="font-semibold text-ink underline-offset-2 hover:underline">
+              {project.name}
+            </Link>{" "}
+            — its runs show up on the project page.
+          </p>
+        ) : null}
       </div>
 
       {/* ── Template ─────────────────────────────────────────────────── */}

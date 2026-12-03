@@ -2,6 +2,7 @@ import { AgentForm } from "@/components/features/agents/agent-form";
 import { agentsService } from "@/lib/services/agents";
 import { modelService } from "@/lib/services/models";
 import { BASE_TOOLS } from "@/components/features/agents/tool-defaults";
+import { workspaceService } from "@/lib/services/workspace";
 
 /**
  * The agent builder.
@@ -27,10 +28,15 @@ export default async function NewAgentPage({
   const requested =
     typeof params.template === "string" ? params.template : "common_assistant";
 
-  const [templateRes, toolRes, models] = await Promise.all([
+  const projectId = typeof params.projectId === "string" ? params.projectId : null;
+
+  const [templateRes, toolRes, models, project] = await Promise.all([
     agentsService.templatesServer().catch(() => null),
     agentsService.toolsServer().catch(() => null),
     modelService.listModels().catch(() => []),
+    // ?projectId= from the project page: attach the new agent to it. An
+    // unknown or foreign id resolves to null and the agent stays unattached.
+    projectId ? workspaceService.getProject(projectId).catch(() => null) : Promise.resolve(null),
   ]);
 
   const templates = templateRes?.templates ?? [];
@@ -47,6 +53,7 @@ export default async function NewAgentPage({
     <AgentForm
       mode="create"
       defaultTemplateKey={templateKey}
+      project={project ? { id: project.id, name: project.name } : null}
       templates={templates}
       tools={tools}
       models={models.map((m) => ({
