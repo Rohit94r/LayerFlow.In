@@ -9,30 +9,30 @@ export default function Navbar() {
           <Logo size={26} />
         </Link>
         <div className="nav-links">
-          <a
+          <Link
             href="/#how"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             How it works
-          </a>
-          <a
+          </Link>
+          <Link
             href="/#terminal"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Terminal
-          </a>
-          <a
+          </Link>
+          <Link
             href="/#features"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Features
-          </a>
-          <a
+          </Link>
+          <Link
             href="/#pricing"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
           >
             Pricing
-          </a>
+          </Link>
           <Link
             href="/docs"
             className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
