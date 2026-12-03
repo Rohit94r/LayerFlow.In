@@ -101,7 +101,7 @@ export function AdminModels() {
           />
         </div>
         <label className="flex items-center gap-2 text-xs text-muted">
-          <input type="checkbox" checked={onlyEnabled} onChange={(e) => setOnlyEnabled(e.target.checked)} className="accent-[var(--brand)]" />
+          <input type="checkbox" checked={onlyEnabled} onChange={(e) => setOnlyEnabled(e.target.checked)} className="accent-[var(--color-brand)]" />
           Enabled only
         </label>
         <span className="text-xs text-faint">
@@ -365,7 +365,7 @@ function ModelForm({
                 type="checkbox"
                 checked={f[key]}
                 onChange={(e) => set(key, e.target.checked)}
-                className="h-4 w-4 accent-[var(--brand)]"
+                className="h-4 w-4 accent-[var(--color-brand)]"
               />
               {label}
             </label>

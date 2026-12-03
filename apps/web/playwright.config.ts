@@ -1,10 +1,11 @@
-7558705115
 import { defineConfig } from "@playwright/test";
 
 const PORT = process.env.E2E_WEB_PORT ?? "3100";
 
 export default defineConfig({
   testDir: "./e2e",
+  // e2e/stack runs against an already running stack: playwright.stack.config.ts.
+  testIgnore: ["stack/**"],
   fullyParallel: false,
   workers: 1,
   retries: 0,
