@@ -4,10 +4,9 @@ import { z } from "zod";
 import { logger } from "../../config/logger";
 import { db } from "../../db/client";
 import { memories } from "../../db/schema/memory";
-import { resolveAdapter } from "../../services/ai/providers";
-import { resolveFirstChatKey } from "../../services/chat/context";
-import { hasWorkspaceByokKey } from "../../services/ai/providers/keys";
-import { canUseManagedProvider } from "../../middleware/plan-limits";
+import type { Provider } from "@layerflow/model-registry";
+import { meteredCompletion } from "../../services/ai/metered";
+import { getDefaultModelId, resolveModelProvider } from "../../services/platform/models";
 import { scheduleMemoryEmbedding } from "../../services/memory/embed";
 
 export interface MemoryExtractPayload {
@@ -40,8 +39,8 @@ const extractSchema = z
   )
   .max(10);
 
-/** Cheapest-first provider order for extraction calls. */
-const EXTRACT_CHAIN: Array<{ provider: string; model: string }> = [
+/** Cheapest-first provider order for extraction calls (after the platform default model). */
+const EXTRACT_CHAIN: Array<{ provider: Provider; model: string }> = [
   { provider: "groq", model: "openai/gpt-oss-120b" },
   { provider: "google", model: "gemini-flash-latest" },
   { provider: "openai", model: "gpt-4o-mini" },
@@ -78,41 +77,43 @@ export async function processMemoryExtract(job: Job<MemoryExtractPayload>): Prom
     .execute();
   if (Number(countRow?.n ?? 0) >= MAX_PER_SESSION) return;
 
+  // Every call is metered (D4): a BYOK key pays through the workspace budget,
+  // a platform key only when managed access allows the model, within the plan
+  // and global caps. Providers with no usable key are skipped.
+  const defaultModel = await getDefaultModelId();
+  const defaultProvider = await resolveModelProvider(defaultModel);
+  const chain = [
+    ...(defaultProvider ? [{ provider: defaultProvider, model: defaultModel }] : []),
+    ...EXTRACT_CHAIN.filter((c) => c.model !== defaultModel),
+  ];
+
   let facts: z.infer<typeof extractSchema> = [];
-  for (const { provider, model } of EXTRACT_CHAIN) {
-    // Plan access is checked before the key lookup. openai leads this chain and
-    // a free workspace has a platform OPENAI_API_KEY in the environment, so
-    // key presence alone passes, openai is chosen, and the run is then refused
-    // with 402 plan_provider_not_included — extraction silently produces
-    // nothing. groq and google lead the chain because the free plan allows
-    // managed access to exactly those two.
-    const hasByok = await hasWorkspaceByokKey(workspaceId, provider);
-    const access = await canUseManagedProvider(workspaceId, provider, hasByok);
-    if (!access.allowed) continue;
-    const apiKey = await resolveFirstChatKey(workspaceId, provider as never);
-    if (!apiKey) continue;
-    const adapter = resolveAdapter(provider as never);
+  for (const { provider, model } of chain) {
+    const result = await meteredCompletion({
+      workspaceId,
+      provider,
+      model,
+      maxTokens: 512,
+      temperature: 0.2,
+      source: "memory_extract",
+      timeoutMs: 30_000,
+      messages: [
+        { role: "system", content: EXTRACT_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: `CONVERSATION:\n\nUser: ${exchange.user.slice(0, 4000)}\n\nAssistant: ${exchange.assistant.slice(0, 4000)}`,
+        },
+      ],
+    });
+    if (!result) continue;
     try {
-      const result = await adapter.chatCompletion({
-        model,
-        apiKey,
-        maxTokens: 512,
-        temperature: 0.2,
-        messages: [
-          { role: "system", content: EXTRACT_SYSTEM_PROMPT },
-          {
-            role: "user",
-            content: `CONVERSATION:\n\nUser: ${exchange.user.slice(0, 4000)}\n\nAssistant: ${exchange.assistant.slice(0, 4000)}`,
-          },
-        ],
-      });
       const parsed = extractSchema.safeParse(JSON.parse(result.content.trim()));
       if (parsed.success) {
         facts = parsed.data;
         break;
       }
     } catch (err) {
-      logger.warn({ err, provider }, "memory extraction call failed; trying next provider");
+      logger.warn({ err, provider }, "memory extraction returned invalid JSON; trying next provider");
     }
   }
 

@@ -1,13 +1,15 @@
 import { logger } from "../../config/logger";
-import { getEnv } from "../../config/env";
-import { db } from "../../db/client";
-import { decryptSecret } from "../../services/crypto";
+import { resolveBackgroundKey } from "../ai/metered";
+import { estimateTokens } from "../intelligence/analyze";
+import { budgetRelease, budgetReserve, budgetSettle } from "../runs/budget-hook";
 
 /**
  * Text → vector embedding, with two interchangeable backends:
  *
- * 1. **OpenAI** (`text-embedding-3-small`, 1536 dims) — used when the server
- *    has OPENAI_API_KEY set, or the workspace stored a BYOK OpenAI key.
+ * 1. **OpenAI** (`text-embedding-3-small`, 1536 dims) — used with the
+ *    workspace's own (BYOK) OpenAI key, else the platform OpenAI key when
+ *    managed access allows it. Every call is metered (reserve → settle), so
+ *    platform spend counts against the plan and global caps.
  * 2. **Local hash embedding** (`local-hash-v1`, 1536 dims) — a deterministic,
  *    dependency-free fallback so search works offline. See README.md in this
  *    folder for how it works and its limitations.
@@ -23,6 +25,11 @@ export const EMBEDDING_DIMENSIONS = 1536;
 
 export const LOCAL_EMBEDDING_MODEL = "local-hash-v1";
 export const OPENAI_EMBEDDING_MODEL = "text-embedding-3-small";
+/** text-embedding-3-small list price: $0.02 per 1M input tokens. */
+export const OPENAI_EMBEDDING_PRICE_PER_MTOK_MICRO = 20_000;
+
+const embeddingCostMicro = (tokens: number) =>
+  Math.ceil((tokens * OPENAI_EMBEDDING_PRICE_PER_MTOK_MICRO) / 1_000_000);
 
 export interface EmbeddingResult {
   vector: number[];
@@ -80,16 +87,21 @@ export function localEmbed(text: string): number[] {
 
 // ── OpenAI backend ────────────────────────────────────────────────────────────
 
-async function openaiEmbed(text: string, apiKey: string): Promise<number[]> {
-  const res = await fetch("https://api.openai.com/v1/embeddings", {
+const OPENAI_BASE_URL = "https://api.openai.com/v1";
+
+async function openaiEmbed(
+  text: string,
+  key: { apiKey: string; baseUrl?: string },
+): Promise<{ vector: number[]; tokens: number }> {
+  const res = await fetch(`${(key.baseUrl ?? OPENAI_BASE_URL).replace(/\/$/, "")}/embeddings`, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${apiKey}`,
+      authorization: `Bearer ${key.apiKey}`,
       "content-type": "application/json",
     },
     body: JSON.stringify({
       model: OPENAI_EMBEDDING_MODEL,
-      input: text.slice(0, 8_000), // stay well under the token limit
+      input: text,
       dimensions: EMBEDDING_DIMENSIONS,
     }),
     signal: AbortSignal.timeout(15_000),
@@ -97,47 +109,58 @@ async function openaiEmbed(text: string, apiKey: string): Promise<number[]> {
   if (!res.ok) {
     throw new Error(`OpenAI embeddings failed: ${res.status} ${await res.text()}`);
   }
-  const json = (await res.json()) as { data: { embedding: number[] }[] };
-  return json.data[0].embedding;
+  const json = (await res.json()) as {
+    data: { embedding: number[] }[];
+    usage?: { prompt_tokens?: number };
+  };
+  return { vector: json.data[0].embedding, tokens: json.usage?.prompt_tokens ?? 0 };
 }
 
-/** Find an OpenAI key: server env first, then the workspace's BYOK key. */
-async function findOpenAiKey(workspaceId: string): Promise<string | undefined> {
-  const envKey = getEnv().OPENAI_API_KEY;
-  if (envKey) return envKey;
-
-  const byok = await db.query.providerKeys.findFirst({
-    where: (k, { and, eq, isNull }) =>
-      and(eq(k.workspaceId, workspaceId), eq(k.provider, "openai"), isNull(k.revokedAt)),
-  });
-  if (!byok) return undefined;
-  try {
-    return decryptSecret(byok.ciphertext);
-  } catch (err) {
-    logger.warn({ err, workspaceId }, "could not decrypt BYOK openai key; using local embeddings");
-    return undefined;
-  }
-}
+const localResult = (text: string): EmbeddingResult => ({
+  vector: localEmbed(text),
+  model: LOCAL_EMBEDDING_MODEL,
+});
 
 /**
- * Pick the best available embedder for a workspace. If the OpenAI call fails
- * at runtime (offline, bad key), we fall back to the local embedding so the
- * API never hard-fails on embeddings.
+ * Pick the best available embedder for a workspace. If the OpenAI call is
+ * refused by the budget or fails at runtime (offline, bad key), we fall back
+ * to the local embedding so the API never hard-fails on embeddings.
  */
 export async function resolveEmbedder(workspaceId: string): Promise<Embedder> {
-  const apiKey = await findOpenAiKey(workspaceId);
-  if (!apiKey) {
-    return {
-      embed: async (text) => ({ vector: localEmbed(text), model: LOCAL_EMBEDDING_MODEL }),
-    };
-  }
+  const key = await resolveBackgroundKey(workspaceId, "openai");
+  if (!key) return { embed: async (text) => localResult(text) };
+
   return {
     embed: async (text) => {
+      const input = text.slice(0, 8_000); // stay well under the token limit
+      const estTokens = estimateTokens(input);
+      const reservation = await budgetReserve({
+        workspaceId,
+        estimatedCostMicro: embeddingCostMicro(estTokens),
+        source: "embedding",
+        keySource: key.source,
+      });
+      if (reservation.blocked) return localResult(text);
       try {
-        return { vector: await openaiEmbed(text, apiKey), model: OPENAI_EMBEDDING_MODEL };
+        const { vector, tokens } = await openaiEmbed(input, key);
+        await budgetSettle({
+          workspaceId,
+          reservationId: reservation.reservationId,
+          actualCostMicro: embeddingCostMicro(tokens || estTokens),
+          runId: `embedding:${Date.now()}`,
+          provider: "openai",
+          model: OPENAI_EMBEDDING_MODEL,
+          source: "embedding",
+          inputTokens: tokens || estTokens,
+          outputTokens: 0,
+        }).catch((err) => logger.warn({ err, workspaceId }, "embedding settle failed"));
+        return { vector, model: OPENAI_EMBEDDING_MODEL };
       } catch (err) {
+        await budgetRelease({ workspaceId, reservationId: reservation.reservationId }).catch(
+          () => undefined,
+        );
         logger.warn({ err, workspaceId }, "OpenAI embedding failed; falling back to local");
-        return { vector: localEmbed(text), model: LOCAL_EMBEDDING_MODEL };
+        return localResult(text);
       }
     },
   };
