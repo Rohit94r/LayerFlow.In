@@ -1,6 +1,7 @@
 "use client";
 
-import type { ChatSession } from "@layerflow/contracts";
+import type { ReactNode } from "react";
+import type { ChatSession } from "@/lib/services/chat";
 import {
   ClipboardPaste,
   History,
@@ -42,6 +43,7 @@ export function Landing({
   onStart,
   onOpenRescue,
   busy,
+  projectSlot,
 }: {
   sessions: ChatSession[];
   onOpen: (id: string) => void;
@@ -52,6 +54,8 @@ export function Landing({
   onStart: (prompt: string) => void;
   onOpenRescue: () => void;
   busy: "rescue" | "new" | null;
+  /** Where new chats go (the project picker); hidden when there are no projects. */
+  projectSlot?: ReactNode;
 }) {
   /** Fills the new thread's composer — see ChatClient.startWithPrompt. */
   const newChatWith = (prompt: string) => onStart(prompt);
@@ -121,6 +125,7 @@ export function Landing({
             Import last rescue
           </Button>
         </div>
+        {projectSlot ? <div className="mt-4 flex w-full justify-center">{projectSlot}</div> : null}
       </div>
     );
   }
@@ -169,6 +174,8 @@ export function Landing({
             </Button>
           </div>
         </div>
+
+        {projectSlot ? <div className="mt-3">{projectSlot}</div> : null}
 
         {/* Starters stay on this screen even once there is history. The most
             common reason to open /chat is still "do a thing", and the list

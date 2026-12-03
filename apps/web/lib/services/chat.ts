@@ -122,8 +122,22 @@ export const chatService = {
 };
 
 /**
+ * How a reply stream ended:
+ *   done  — the server sent its final `done` frame (the reply is saved)
+ *   error — the server sent an `error` frame
+ *   eof   — the connection closed without either (proxy timeout, deploy,
+ *           dropped network); whatever text arrived is all there is
+ */
+export type ChatStreamEnd = "done" | "error" | "eof";
+
+/**
  * Send a message and consume the SSE stream.
- * Kicks off with the streaming POST; errors are surfaced as thrown ApiClientError.
+ *
+ * Non-2xx answers throw ApiClientError (status + code, so the caller can tell
+ * a spend cap (402) from a suspended account or paused AI (403)). An abort
+ * through `signal` throws the fetch AbortError. Otherwise it resolves with how
+ * the stream ended — never silently, so a reply cut off mid-way is not left
+ * looking like it is still being typed.
  */
 export async function streamChatMessage(input: {
   sessionId: string;
@@ -132,7 +146,7 @@ export async function streamChatMessage(input: {
   autoSwitch?: boolean;
   signal?: AbortSignal;
   onEvent: (event: ChatEvent) => void;
-}): Promise<void> {
+}): Promise<ChatStreamEnd> {
   const { sessionId, content, model, autoSwitch, signal, onEvent } = input;
 
   const res = await fetch(`${getApiBaseUrl()}/api/chat/${sessionId}/messages`, {
@@ -150,9 +164,11 @@ export async function streamChatMessage(input: {
     let code = `http_${res.status}`;
     let message = res.statusText || `Request failed (${res.status})`;
     try {
-      const json = (await res.json()) as { error?: { code?: string; message?: string } };
-      if (json.error?.code) code = json.error.code;
-      if (json.error?.message) message = json.error.message;
+      const json = (await res.json()) as { error?: { code?: string; message?: string } | string; message?: string };
+      if (typeof json.error === "string") code = json.error;
+      else if (json.error?.code) code = json.error.code;
+      if (typeof json.error === "object" && json.error?.message) message = json.error.message;
+      else if (json.message) message = json.message;
     } catch {
       /* non-JSON error body */
     }
@@ -166,27 +182,45 @@ export async function streamChatMessage(input: {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let end: ChatStreamEnd | null = null;
+
+  /** Handle one SSE frame; returns true once the stream is finished. */
+  const handleFrame = (frame: string): boolean => {
+    for (const line of frame.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (!data) continue;
+      if (data === "[DONE]") {
+        end ??= "eof";
+        return true;
+      }
+      let event: ChatEvent;
+      try {
+        event = JSON.parse(data) as ChatEvent;
+      } catch {
+        continue; // malformed frame
+      }
+      if (event.type === "done") end = "done";
+      else if (event.type === "error") end ??= "error";
+      onEvent(event);
+    }
+    return false;
+  };
 
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
     let sep: number;
     while ((sep = buffer.indexOf("\n\n")) !== -1) {
-      const chunk = buffer.slice(0, sep);
+      const frame = buffer.slice(0, sep);
       buffer = buffer.slice(sep + 2);
-      for (const line of chunk.split("\n")) {
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (!data) continue;
-        if (data === "[DONE]") return;
-        try {
-          onEvent(JSON.parse(data) as ChatEvent);
-        } catch {
-          /* ignore malformed frame */
-        }
-      }
+      if (handleFrame(frame)) return end ?? "eof";
     }
   }
+  // A last frame the server flushed without the blank line after it.
+  buffer += decoder.decode();
+  if (buffer.trim()) handleFrame(buffer);
+  return end ?? "eof";
 }

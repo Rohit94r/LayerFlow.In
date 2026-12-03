@@ -9,12 +9,11 @@
  *      1) "Start with LayerFlow's keys" — free platform keys, zero setup.
  *      2) "Add your own key" — BYOK under API Keys → Private own keys.
  *
- *   variant="limit"    → a usage limit was hit (daily demo cap or budget cap).
- *      Two clear options: "Upgrade plan" (Pro checkout) or "Top up"
- *      (raise your budget cap). Nothing here charges money on its own.
- *
- * The same two-option mental model the founder asked for: platform keys vs
- * BYOK to get in, and upgrade vs top-up when a limit is reached.
+ *   variant="limit"     → 402: the plan's AI spend cap is used up. Options:
+ *      upgrade the plan (/billing) or bring your own key (/keys). The cap is
+ *      the plan's, so there is no "raise your cap" here.
+ *   variant="suspended" → 403: the account was suspended by an operator.
+ *   variant="paused"    → AI was paused for everyone by an operator.
  */
 
 import Link from "next/link";
@@ -24,12 +23,12 @@ import {
   KeyRound,
   Sparkles,
   TrendingUp,
-  Wallet,
 } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
+import { appConfig } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
 
-export type AccessNoticeVariant = "no-keys" | "limit";
+export type AccessNoticeVariant = "no-keys" | "limit" | "suspended" | "paused";
 
 export function ChatAccessNotice({
   variant,
@@ -115,69 +114,98 @@ export function ChatAccessNotice({
     );
   }
 
-  // variant === "limit"
+  const dismiss = onDismiss ? (
+    <button
+      type="button"
+      onClick={onDismiss}
+      aria-label="Dismiss"
+      className="shrink-0 rounded text-faint transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+    >
+      ✕
+    </button>
+  ) : null;
+
+  if (variant === "suspended" || variant === "paused") {
+    const suspended = variant === "suspended";
+    return (
+      <div className={cn("rounded-2xl border border-amber-500/25 bg-amber-500/[0.06] p-4", className)} role="alert">
+        <div className="flex items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-500">
+            <AlertTriangle className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold text-ink">
+              {suspended ? "Your account is suspended" : "AI is paused right now"}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted">{message}</p>
+            {suspended ? (
+              <a
+                href={`mailto:${appConfig.supportEmail}`}
+                className="mt-2 inline-flex items-center gap-1 text-[11.5px] font-semibold text-brand hover:underline"
+              >
+                Contact {appConfig.supportEmail} <ArrowRight className="h-3 w-3" />
+              </a>
+            ) : null}
+          </div>
+          {dismiss}
+        </div>
+      </div>
+    );
+  }
+
+  // variant === "limit" — the plan's AI spend cap (402). The cap is set by
+  // the plan, not by the user, so the ways forward are a bigger plan or the
+  // user's own provider key.
   return (
-    <div className={cn("rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-4", className)} role="status">
+    <div className={cn("rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-4", className)} role="alert">
       <div className="flex items-start gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-400">
           <AlertTriangle className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-ink">You&apos;ve reached your usage limit</h3>
+          <h3 className="text-sm font-semibold text-ink">You&apos;ve reached your plan&apos;s AI limit</h3>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            {message ?? "Your free usage for now is used up. Two ways to keep going:"}
+            {message ?? "You've used this period's AI allowance on your plan."} Two ways to keep going:
           </p>
 
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <Link
-              href="/pricing"
-              className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-brand/40"
+              href="/billing"
+              className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-brand/40 focus-visible:outline-2 focus-visible:outline-brand"
             >
               <div className="flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-brand" />
                 <p className="text-xs font-semibold text-ink">Upgrade your plan</p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-muted">
-                Go Pro for unlimited managed requests and every model.
+                A bigger plan comes with a bigger monthly AI allowance.
               </p>
               <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-brand">
-                View plans <ArrowRight className="h-3 w-3" />
+                See plans <ArrowRight className="h-3 w-3" />
               </span>
             </Link>
 
             <Link
-              href="/costs"
-              className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-brand/40"
+              href="/keys"
+              className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-brand/40 focus-visible:outline-2 focus-visible:outline-brand"
             >
               <div className="flex items-center gap-2">
-                <Wallet className="h-4 w-4 text-brand" />
-                <p className="text-xs font-semibold text-ink">Top up</p>
+                <KeyRound className="h-4 w-4 text-brand" />
+                <p className="text-xs font-semibold text-ink">Use your own key</p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-muted">
-                Raise your budget cap to keep using models on your current plan.
+                Add an OpenAI, Anthropic or other provider key. Your own keys don&apos;t count against the plan limit.
               </p>
               <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-brand">
-                Set a higher cap <ArrowRight className="h-3 w-3" />
+                Add a key <ArrowRight className="h-3 w-3" />
               </span>
             </Link>
           </div>
 
-          <p className="mt-2.5 text-[11px] text-faint">
-            Or add your own provider key (BYOK) — your own keys are never limited by us.
-          </p>
+          <p className="mt-2.5 text-[11px] text-faint">The allowance resets at the start of your next billing period.</p>
         </div>
-        {onDismiss ? (
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss"
-            className="shrink-0 text-faint transition-colors hover:text-ink"
-          >
-            ✕
-          </button>
-        ) : null}
+        {dismiss}
       </div>
     </div>
   );
 }
-
