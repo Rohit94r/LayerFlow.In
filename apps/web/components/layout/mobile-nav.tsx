@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { LogOut, Menu, X } from "@/components/ui/icons";
 import { Avatar, LogoMark, initialsFor } from "@/components/ui/avatar";
@@ -57,7 +58,12 @@ export function MobileNav() {
         <Menu className="h-4 w-4" />
       </button>
 
-      {open ? (
+      {/* Portalled to <body>: the Topbar has a backdrop blur, and a
+          backdrop-filter ancestor makes `position: fixed` relative to that
+          56px header instead of the viewport. The drawer rendered as a clipped
+          strip over the page — a second, broken layer on top of the first. */}
+      {open
+        ? createPortal(
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
           <div
             className="absolute inset-0 bg-black/40 backdrop-blur-sm"
@@ -109,8 +115,10 @@ export function MobileNav() {
               </div>
             </div>
           </div>
-        </div>
-      ) : null}
+        </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

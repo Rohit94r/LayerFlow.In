@@ -1,34 +1,35 @@
 "use client";
 
-import { useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, type Ref } from "react";
 import { ArrowUp, ChevronDown, Loader2, Save, Sparkles, Stop, Zap } from "@/components/ui/icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PICKER_MODELS } from "./chat-models";
 
+/** Tallest the message box grows before it scrolls inside itself. */
+const MAX_TEXTAREA_PX = 200;
+
 /**
- * The message box.
+ * The message box, pinned under the message list.
  *
- * Two things were wrong with the previous one, both visible on a phone:
- * a control row of six labelled items (`Auto (best available)`, `Auto-switch`
- * plus a switch, `Save`, `Improve`, send) that overflowed 390px and pushed the
- * send button off the edge, and full text labels on actions that are used a
- * handful of times per account. The row is now: model on the left, then send —
- * with the rest as icons that reveal their label once there is room for it.
- *
- * The textarea keeps `aria-label="Message"`; the placeholder disappears as soon
- * as anything is typed, and an input with no accessible name is an input a
- * screen reader cannot describe.
+ * Its height depends only on its own text: it grows with what is typed (up
+ * to 200px) and shrinks back the moment the text is cleared — including when
+ * a message is sent, which used to leave it at its tall size until the next
+ * keystroke. The textarea stays editable while a reply streams, so the next
+ * message can be written; only Send is swapped for Stop.
  */
 export function Composer({
+  ref,
   value,
   onChange,
   onSend,
   onStop,
   streaming,
+  sending,
   onOpenModel,
   onImprove,
   onSaveMemory,
+  canSaveMemory,
   currentModel,
   disabled,
   improveBusy,
@@ -36,56 +37,70 @@ export function Composer({
   autoSwitch,
   onToggleAutoSwitch,
 }: {
+  ref?: Ref<HTMLTextAreaElement>;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
   /** Abort the reply being streamed; shown in place of Send while streaming. */
-  onStop?: () => void;
-  streaming?: boolean;
+  onStop: () => void;
+  streaming: boolean;
+  /** The chat is being created for its first message. */
+  sending?: boolean;
   onOpenModel: () => void;
   onImprove: () => void;
   onSaveMemory: () => void;
+  canSaveMemory: boolean;
   currentModel: string | null;
+  /** Nothing can be typed or sent (the thread is loading or failed to load). */
   disabled?: boolean;
   improveBusy?: boolean;
   saveBusy?: boolean;
   autoSwitch: boolean;
   onToggleAutoSwitch: (v: boolean) => void;
 }) {
-  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement | null>(null);
+  const setRefs = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      areaRef.current = el;
+      if (typeof ref === "function") ref(el);
+      else if (ref) ref.current = el;
+    },
+    [ref],
+  );
+
+  // Size to content on every value change, before paint.
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_PX)}px`;
+  }, [value]);
+
   const current = PICKER_MODELS.find((m) => m.id === (currentModel ?? "auto"));
-  const canSend = value.trim().length > 0 && !disabled;
+  const canSend = value.trim().length > 0 && !disabled && !streaming && !sending;
   const canImprove = value.trim().length >= 10 && !disabled && !improveBusy;
+  const canSave = canSaveMemory && !disabled && !saveBusy;
 
   const submit = () => {
-    if (!canSend) return;
-    onSend();
+    if (canSend) onSend();
   };
 
   return (
     <div
       className={cn(
-        "rounded-2xl border border-border bg-surface transition-colors",
-        "focus-within:border-border-strong",
-        disabled && "opacity-90",
+        "rounded-2xl border border-border bg-surface transition-colors focus-within:border-border-strong",
+        disabled && "opacity-70",
       )}
     >
       <textarea
-        ref={areaRef}
+        ref={setRefs}
         rows={1}
         value={value}
         disabled={disabled}
         aria-label="Message"
-        onChange={(e) => {
-          onChange(e.target.value);
-          const el = areaRef.current;
-          if (el) {
-            el.style.height = "auto";
-            el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-          }
-        }}
+        onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }
@@ -94,11 +109,11 @@ export function Composer({
             if (canImprove) onImprove();
           }
         }}
-        placeholder="Ask anything…"
-        className="max-h-[200px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14.5px] leading-relaxed text-ink placeholder:text-faint focus:outline-none disabled:cursor-not-allowed"
+        placeholder={streaming ? "Write your next message…" : "Ask anything…"}
+        className="block max-h-[200px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14.5px] leading-relaxed text-ink placeholder:text-faint focus:outline-none disabled:cursor-not-allowed"
       />
 
-      <div className="flex items-center gap-1 px-2 pb-2 pt-1">
+      <div className="flex h-11 items-center gap-1 px-2 pb-1">
         <button
           type="button"
           onClick={onOpenModel}
@@ -109,13 +124,9 @@ export function Composer({
           <ChevronDown className="h-3 w-3 shrink-0 text-faint" />
         </button>
 
-        {/* Auto-switch is a standing preference, not a per-message choice, so it
-            reads as a status light rather than a fourth button competing with
-            send. The switch stays: the setting is on the critical path when a
-            key runs out mid-session. */}
         <span
           className="hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-faint sm:flex"
-          title="When a key runs out, continue on the next working model"
+          title="When a model is unavailable, continue on the next working one"
         >
           <Zap className={cn("h-3 w-3", autoSwitch && "text-brand")} />
           <span className="hidden md:inline">Auto-switch</span>
@@ -132,21 +143,15 @@ export function Composer({
         <button
           type="button"
           onClick={onSaveMemory}
-          disabled={disabled || saveBusy}
+          disabled={!canSave}
           aria-label="Save to memory"
-          title="Save the last reply as a permanent memory"
+          title="Save the last reply as a memory"
           className={cn(
             "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium transition-colors",
-            disabled
-              ? "cursor-not-allowed text-faint/60"
-              : "text-muted hover:bg-surface-2 hover:text-brand-2",
+            canSave ? "text-muted hover:bg-surface-2 hover:text-brand-2" : "cursor-not-allowed text-faint/60",
           )}
         >
-          {saveBusy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Save className="h-3.5 w-3.5" />
-          )}
+          {saveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
           <span className="hidden md:inline">Save</span>
         </button>
 
@@ -155,21 +160,18 @@ export function Composer({
           onClick={onImprove}
           disabled={!canImprove}
           aria-label="Improve prompt"
-          title="Improve this prompt with AI (⌘I)"
+          title="Improve this prompt (⌘I)"
           className={cn(
             "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium transition-colors",
             canImprove ? "text-brand hover:bg-brand/10" : "cursor-not-allowed text-faint/60",
           )}
         >
-          {improveBusy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
+          {improveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           <span className="hidden md:inline">Improve</span>
         </button>
 
-        {streaming && onStop ? (
+        {/* Send and Stop share one 32px slot, so swapping them moves nothing. */}
+        {streaming ? (
           <button
             type="button"
             onClick={onStop}
@@ -187,12 +189,10 @@ export function Composer({
             aria-label="Send"
             className={cn(
               "ml-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-all",
-              canSend
-                ? "bg-brand text-white hover:brightness-110 active:scale-95"
-                : "bg-surface-2 text-faint",
+              canSend ? "bg-brand text-white hover:brightness-110 active:scale-95" : "bg-surface-2 text-faint",
             )}
           >
-            <ArrowUp className="h-4 w-4" />
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
           </button>
         )}
       </div>

@@ -15,8 +15,8 @@ test.describe("virtual terminal", () => {
   test("carries a chat answer into the terminal's generate box", async ({ page }) => {
     await signUpViaUi(page);
 
-    // A fresh workspace shows the chat empty state — there is no composer until
-    // a thread exists.
+    // A new chat: the composer is ready and the first message creates the
+    // thread.
     await page.goto("/chat");
     await page.getByRole("button", { name: "New chat" }).first().click();
 
