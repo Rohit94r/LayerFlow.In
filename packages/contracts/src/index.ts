@@ -33,3 +33,5 @@ export * from "./events";
 export * from "./job";
 export * from "./terminal";
 export * from "./mcp";
+export * from "./admin-platform";
+export * from "./project-context";
