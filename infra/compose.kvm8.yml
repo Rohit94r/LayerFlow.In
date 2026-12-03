@@ -138,7 +138,8 @@ services:
     environment:
       <<: *app-env
       NODE_OPTIONS: --max-old-space-size=2048
-      # Read by the worker once AGENTS lands configurable concurrency (overall.md §8.3).
+      # BullMQ jobs this worker runs at once (overall.md §8.3). Agent runs are
+      # further capped per workspace by AGENT_WORKSPACE_CONCURRENCY in .env.
       WORKER_CONCURRENCY: "8"
     healthcheck:
       # The worker serves /health on 9091 (redis ping + queue depth), not 8787.
