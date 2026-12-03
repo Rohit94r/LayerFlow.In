@@ -6,14 +6,25 @@ import { syncDevices, syncOperations } from "../../db/schema/sync";
 import { requireSyncAuth } from "../../middleware/auth-sync";
 import { AppError } from "../../middleware/app-error";
 import type { AppEnv } from "../../types";
+import { materializeOp, syncRowOwner, type MaterializeContext } from "./materialize";
 
 /**
  * CLI sync protocol (mirrors terminal/internal/sync).
  *
  *   POST /api/v1/sync/handshake  { device_id, last_watermark }
- *        → { server_watermark, ops }
- *   POST /api/v1/sync/push       { ops: [...] } → { accepted, rejected }
- *   POST /api/v1/sync/pull       { since }      → { ops }
+ *        → { server_watermark, ops, has_more }
+ *   POST /api/v1/sync/push       { ops: [...] } → { accepted, rejected, server_watermark }
+ *   POST /api/v1/sync/pull       { since }      → { ops, server_watermark, watermark, has_more }
+ *
+ * Watermarks are the server-assigned `sequence` of an op (each op DTO carries
+ * it). The handshake returns the backlog AFTER the client's last_watermark, and
+ * pull returns ops AFTER the client's `since` — never "since the server head".
+ * Pages hold at most MAX_PULL ops; when `has_more` is true the client stores
+ * the returned watermark and asks again.
+ *
+ * Push stores each op once (op_id is the idempotency key; a replay is a no-op)
+ * and, in the same transaction, mirrors CLI session/message ops into the chat
+ * tables with origin = 'cli' (see ./materialize.ts).
  *
  * Plus dashboard endpoints (session-authenticated):
  *   GET  /api/v1/sync/operations → recent synced operations
@@ -71,8 +82,23 @@ function toOpDto(row: typeof syncOperations.$inferSelect) {
     op_tick: row.opTick,
     state: row.state,
     attempts: row.attempts,
+    /** Server watermark of this op; store the highest one you have applied. */
+    sequence: row.sequence,
     created_at: row.createdAt.toISOString(),
   };
+}
+
+type OpRow = typeof syncOperations.$inferSelect;
+
+/** At most MAX_PULL ops after `since`, plus whether more are waiting. */
+async function opsAfter(workspaceId: string, since: number): Promise<{ ops: OpRow[]; hasMore: boolean }> {
+  const rows = await db
+    .select()
+    .from(syncOperations)
+    .where(and(eq(syncOperations.workspaceId, workspaceId), gt(syncOperations.sequence, since)))
+    .orderBy(asc(syncOperations.sequence))
+    .limit(MAX_PULL + 1);
+  return { ops: rows.slice(0, MAX_PULL), hasMore: rows.length > MAX_PULL };
 }
 
 async function currentWatermark(workspaceId: string): Promise<number> {
@@ -109,19 +135,16 @@ syncRouter.post("/handshake", async (c) => {
 
   await upsertDevice(workspaceId, deviceId);
 
-  const watermark = await currentWatermark(workspaceId);
-  const backlog = await db
-    .select()
-    .from(syncOperations)
-    .where(
-      and(eq(syncOperations.workspaceId, workspaceId), gt(syncOperations.sequence, body.last_watermark)),
-    )
-    .orderBy(asc(syncOperations.sequence))
-    .limit(MAX_PULL);
+  const head = await currentWatermark(workspaceId);
+  const { ops, hasMore } = await opsAfter(workspaceId, body.last_watermark);
+  const last = ops.at(-1)?.sequence ?? body.last_watermark;
 
   return c.json({
-    server_watermark: watermark,
-    ops: backlog.map(toOpDto),
+    // When the backlog is truncated this is the last op returned, so pulling
+    // from it continues exactly where the backlog stopped.
+    server_watermark: hasMore ? last : Math.max(head, last),
+    ops: ops.map(toOpDto),
+    has_more: hasMore,
   });
 });
 
@@ -133,27 +156,50 @@ syncRouter.post("/push", async (c) => {
   const deviceId = c.req.header("x-lf-device") ?? body.ops[0]?.device_id ?? "";
   if (deviceId) await upsertDevice(workspaceId, deviceId);
 
+  const owner = await syncRowOwner(workspaceId, c.get("userId"));
+  const ctx: MaterializeContext | null = owner
+    ? { workspaceId, userId: owner, projectCache: new Map() }
+    : null;
+
   const accepted: string[] = [];
   const rejected: { op_id: string; reason: string }[] = [];
 
   for (const op of body.ops) {
     try {
-      const [row] = await db
-        .insert(syncOperations)
-        .values({
-          id: op.op_id,
-          workspaceId,
-          deviceId,
-          entity: op.entity,
-          entityId: op.entity_id,
-          payload: op.payload,
-          opTick: op.op_tick,
-          state: op.state,
-          attempts: op.attempts,
-        })
-        .onConflictDoNothing({ target: syncOperations.id })
-        .returning({ id: syncOperations.id });
-      accepted.push(row?.id ?? op.op_id);
+      // Op row + chat mirror commit together: a failed mirror rejects the op
+      // so the client retries it, and a replay (op_id already here) is a no-op.
+      const outcome = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(syncOperations)
+          .values({
+            id: op.op_id,
+            workspaceId,
+            deviceId,
+            entity: op.entity,
+            entityId: op.entity_id,
+            payload: op.payload,
+            opTick: op.op_tick,
+            state: op.state,
+            attempts: op.attempts,
+          })
+          .onConflictDoNothing({ target: syncOperations.id })
+          .returning({ id: syncOperations.id });
+        if (!row) {
+          // op_id is globally unique: only a replay from this workspace is fine.
+          const existing = await tx.query.syncOperations.findFirst({
+            where: eq(syncOperations.id, op.op_id),
+            columns: { workspaceId: true },
+          });
+          return existing?.workspaceId === workspaceId ? "replay" : "foreign";
+        }
+        if (ctx) await materializeOp(tx, ctx, op);
+        return "stored";
+      });
+      if (outcome === "foreign") {
+        rejected.push({ op_id: op.op_id, reason: "op_id already in use" });
+      } else {
+        accepted.push(op.op_id);
+      }
     } catch (err) {
       rejected.push({ op_id: op.op_id, reason: err instanceof Error ? err.message : "insert failed" });
     }
@@ -168,16 +214,15 @@ syncRouter.post("/pull", async (c) => {
   const workspaceId = c.get("workspaceId");
   const body = pullSchema.parse(await c.req.json());
 
-  const ops = await db
-    .select()
-    .from(syncOperations)
-    .where(
-      and(eq(syncOperations.workspaceId, workspaceId), gt(syncOperations.sequence, body.since)),
-    )
-    .orderBy(asc(syncOperations.sequence))
-    .limit(MAX_PULL);
-
-  return c.json({ ops: ops.map(toOpDto), server_watermark: await currentWatermark(workspaceId) });
+  const { ops, hasMore } = await opsAfter(workspaceId, body.since);
+  return c.json({
+    ops: ops.map(toOpDto),
+    // Head of the workspace log (informational).
+    server_watermark: await currentWatermark(workspaceId),
+    // What the client should store: the last op returned (or its own `since`).
+    watermark: ops.at(-1)?.sequence ?? body.since,
+    has_more: hasMore,
+  });
 });
 
 // GET /api/v1/sync/operations — recent synced operations (dashboard).
