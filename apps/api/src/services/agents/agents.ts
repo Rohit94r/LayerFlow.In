@@ -29,12 +29,34 @@ import {
 import { enqueue, syncAgentSchedule } from "../../jobs/queues";
 import { AppError } from "../../middleware/app-error";
 import { recordActivity } from "../workspace/activity";
+import { isServerAgentTool } from "./spec";
 
 /**
  * Agents — V2 CRUD + durable orchestration support. The full execution engine
  * still lives in jobs/processors/agent.ts; this service owns persistence,
  * marketplace metadata, progress projections, approvals, and document links.
  */
+
+/**
+ * D1: a cloud agent's tool list is cut to what the server may run, whatever
+ * the client sent. Shell, file writes and server file reads are dropped.
+ */
+export function serverTools(tools: string[] | undefined): string[] {
+  return [...new Set((tools ?? []).filter(isServerAgentTool))];
+}
+
+/**
+ * D1: a permission for a tool outside SERVER_AGENT_TOOLS is stored as `deny`,
+ * ignoring the mode the client sent. `shell: allow_always` in a crafted
+ * request is how a cloud agent used to get a shell on the worker.
+ */
+export function serverPermissions(
+  permissions: AgentPermissionDefinition[] | undefined,
+): AgentPermissionDefinition[] {
+  return (permissions ?? []).map((permission) =>
+    isServerAgentTool(permission.key) ? permission : { ...permission, mode: "deny" },
+  );
+}
 
 /**
  * `tools` is omitted here on purpose — it is derived from `permissions` in
@@ -50,11 +72,7 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
     expectedOutcome: "A reliable AI worker that researches, drafts, and answers with your saved tools.",
     defaultSchedule: "On demand",
     permissions: [
-      { key: "search", label: "Search the web", description: "Run web searches to find current information.", category: "Research", mode: "allow_always" },
       { key: "fetch_url", label: "Open pages", description: "Visit and read web pages in a safe sandbox.", category: "Research", mode: "allow_always" },
-      { key: "read_file", label: "Read files", description: "Read project files you point it at.", category: "Your machine", mode: "allow_always" },
-      { key: "write_file", label: "Save drafts", description: "Write draft files only after you approve once.", category: "Your machine", mode: "allow_once" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands automatically.", category: "High risk", mode: "deny" },
     ],
   },
   {
@@ -66,11 +84,7 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
     expectedOutcome: "A pipeline of freelance opportunities with proposal drafts and follow-up reminders.",
     defaultSchedule: "Weekdays at 09:00 and 15:00",
     permissions: [
-      { key: "search", label: "Find gigs & clients", description: "Search freelance platforms and client opportunities.", category: "Discovery", mode: "allow_always" },
       { key: "fetch_url", label: "Read listings", description: "Open gig and client listings to extract requirements.", category: "Discovery", mode: "allow_always" },
-      { key: "read_file", label: "Read portfolio", description: "Read your portfolio/rates file when shaping proposals.", category: "Your machine", mode: "allow_once" },
-      { key: "write_file", label: "Draft proposals", description: "Write proposal drafts for your review.", category: "Writing", mode: "allow_always" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands.", category: "High risk", mode: "deny" },
     ],
   },
   {
@@ -82,11 +96,7 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
     expectedOutcome: "A tracked pipeline of matching jobs with approval-ready applications.",
     defaultSchedule: "Weekdays at 09:00, 13:00, and 18:00",
     permissions: [
-      { key: "search", label: "Search jobs", description: "Search public job listings.", category: "Discovery", mode: "allow_always" },
       { key: "fetch_url", label: "Read job posts", description: "Open job posts and company career pages.", category: "Discovery", mode: "allow_always" },
-      { key: "read_file", label: "Read resume", description: "Read your resume to score fit.", category: "Your machine", mode: "allow_once" },
-      { key: "write_file", label: "Draft applications", description: "Draft cover letters and applications for review.", category: "Writing", mode: "allow_always" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands or auto-submits applications.", category: "High risk", mode: "deny" },
     ],
   },
   {
@@ -98,11 +108,7 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
     expectedOutcome: "A ranked product/supplier shortlist with specs, pricing, and notes.",
     defaultSchedule: "On demand",
     permissions: [
-      { key: "search", label: "Search products", description: "Search marketplaces, suppliers, and price sources.", category: "Discovery", mode: "allow_always" },
       { key: "fetch_url", label: "Open listings", description: "Open product and supplier listing pages.", category: "Discovery", mode: "allow_always" },
-      { key: "read_file", label: "Read requirements", description: "Read your requirements list.", category: "Your machine", mode: "allow_once" },
-      { key: "write_file", label: "Save shortlist", description: "Save the shortlist as a file for review.", category: "Your machine", mode: "allow_once" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands.", category: "High risk", mode: "deny" },
     ],
   },
   {
@@ -114,11 +120,7 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
     expectedOutcome: "A reviewable content queue with channel-specific variants.",
     defaultSchedule: "On demand",
     permissions: [
-      { key: "search", label: "Research topics", description: "Research trends and references for the content.", category: "Research", mode: "allow_always" },
       { key: "fetch_url", label: "Read sources", description: "Open source articles and trend pages.", category: "Research", mode: "allow_always" },
-      { key: "read_file", label: "Read tone guide", description: "Read your brand/tone notes if you upload one.", category: "Your machine", mode: "allow_once" },
-      { key: "write_file", label: "Save drafts", description: "Write drafts for your review.", category: "Writing", mode: "allow_always" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands or post automatically.", category: "High risk", mode: "deny" },
     ],
   },
   {
@@ -130,11 +132,7 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
     expectedOutcome: "A ranked startup list with funding, hiring, and opportunity signals.",
     defaultSchedule: "Twice weekly",
     permissions: [
-      { key: "search", label: "Search companies", description: "Search companies, founders, and market signals.", category: "Research", mode: "allow_always" },
       { key: "fetch_url", label: "Open company pages", description: "Open company and funding pages.", category: "Research", mode: "allow_always" },
-      { key: "read_file", label: "Read notes", description: "Read your existing notes and prompts.", category: "Your machine", mode: "allow_once" },
-      { key: "write_file", label: "Save briefs", description: "Save briefs and reports for review.", category: "Your machine", mode: "allow_once" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands.", category: "High risk", mode: "deny" },
     ],
   },
   {
@@ -148,13 +146,9 @@ export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = 
       "A ranked competitive gap list: who outranks you, on what, and the evidence behind each claim.",
     defaultSchedule: "On demand",
     permissions: [
-      { key: "search", label: "Find competitors", description: "Search for the competitors you name.", category: "Discovery", mode: "allow_always" },
       { key: "audit_page", label: "Measure a page", description: "Pull real on-page signals — title, meta, canonical, headings, word count, structured data — instead of guessing what a page contains.", category: "Measurement", mode: "allow_always" },
       { key: "compare_sites", label: "Compare against rivals", description: "Audit your site against up to 12 competitors and get measured gaps in priority order.", category: "Measurement", mode: "allow_always" },
       { key: "fetch_url", label: "Open pages", description: "Read a page directly when the measured signals are not enough.", category: "Discovery", mode: "allow_always" },
-      { key: "read_file", label: "Read your notes", description: "Read a requirements or brand-notes file when you upload one.", category: "Your machine", mode: "allow_once" },
-      { key: "write_file", label: "Save the report", description: "Save the findings brief for you to review.", category: "Writing", mode: "allow_always" },
-      { key: "shell", label: "Run commands", description: "Never runs shell commands and never contacts anyone.", category: "High risk", mode: "deny" },
     ],
   },
 ];
@@ -242,7 +236,7 @@ export async function createAgent(
       systemPrompt: input.systemPrompt,
       modelId: input.modelId ?? null,
       temperature: input.temperature ?? null,
-      tools: input.tools ?? [],
+      tools: serverTools(input.tools),
       schedule: input.schedule ?? null,
       scheduleCron: input.scheduleCron ?? null,
       scheduleTz: input.scheduleTz ?? null,
@@ -254,9 +248,10 @@ export async function createAgent(
     })
     .returning();
 
-  if (input.permissions?.length) {
+  const permissions = serverPermissions(input.permissions);
+  if (permissions.length) {
     await db.insert(agentPermissions).values(
-      input.permissions.map((permission) => ({
+      permissions.map((permission) => ({
         agentId: agent.id,
         workspaceId,
         key: permission.key,
@@ -334,7 +329,7 @@ export async function updateAgent(
   if (input.systemPrompt !== undefined) patch.systemPrompt = input.systemPrompt;
   if (input.modelId !== undefined) patch.modelId = input.modelId;
   if (input.temperature !== undefined) patch.temperature = input.temperature;
-  if (input.tools !== undefined) patch.tools = input.tools;
+  if (input.tools !== undefined) patch.tools = serverTools(input.tools);
   if (input.schedule !== undefined) patch.schedule = input.schedule;
   if (input.scheduleCron !== undefined) patch.scheduleCron = input.scheduleCron;
   if (input.scheduleTz !== undefined) patch.scheduleTz = input.scheduleTz;
