@@ -40,6 +40,9 @@ import { terminalPatchesRouter } from "./terminal/patches";
 import { teamRouter } from "./team/team";
 import { adminRouter } from "./admin/analytics";
 import { adminSecurityRouter } from "./admin/security";
+import { adminPlatformRouter } from "./admin/platform";
+import { adminMeRouter, adminUsersRouter } from "./admin/users";
+import { refuseSuspended } from "../middleware/suspended";
 import { wsRouter } from "./ws/ws";
 import { deviceAuthRouter } from "./auth/device";
 import { waitlistRouter } from "./waitlist/waitlist";
@@ -52,8 +55,16 @@ import { approvalsRouter } from "./jobs/approvals";
  * Route registration. Add new feature routers here:
  */
 export function registerRoutes(app: Hono<AppEnv>): void {
+  // V1 GW: suspended accounts get 403 on every route below (Better Auth's
+  // /api/auth/* is answered earlier, so sign-in/out still work).
+  app.use("/api/*", refuseSuspended);
+  app.use("/v1/*", refuseSuspended);
+  // /api/admin/me is session-only: mounted before the admin-guarded routers.
+  app.route("/api/admin", adminMeRouter);
   app.route("/api/admin", adminRouter);
   app.route("/api/admin", adminSecurityRouter);
+  app.route("/api/admin", adminUsersRouter);
+  app.route("/api/admin/platform", adminPlatformRouter);
   app.route("/api/waitlist", waitlistRouter);
   // Registered BEFORE jobsRouter, and before its siblings, so the literal
   // "/active" and "/approvals" segments are matched before ":jobId" can
