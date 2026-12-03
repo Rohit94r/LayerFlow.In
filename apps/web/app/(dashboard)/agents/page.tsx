@@ -17,12 +17,11 @@ import {
   Minus,
   Play,
   Plus,
-  ShieldCheck,
   Sparkles,
   Users,
 } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/shared/page-header";
 import { formatMoney, timeAgo } from "@/lib/data/providers";
 import { agentsService } from "@/lib/services/agents";
 import { cn } from "@/lib/utils";
@@ -66,7 +65,6 @@ export default function AgentsPage() {
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [pausing, setPausing] = useState<string | null>(null);
-  const [goal, setGoal] = useState("I need help finding freelance clients and drafting client proposals.");
   const [toast, setToast] = useState<string | null>(null);
   const consecutiveFailures = useRef(0);
 
@@ -135,79 +133,40 @@ export default function AgentsPage() {
 
   return (
     <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-        <div className="grid gap-0 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="p-6 md:p-8">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="neutral">Agents V2</Badge>
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-400">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Approval-gated automation
-              </span>
-            </div>
-            <h1 className="mt-4 max-w-2xl text-2xl font-semibold tracking-tight text-ink md:text-3xl">
-              Hire a digital worker and let it keep moving in the background.
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-muted">
-              Create agents that collect context, remember preferences, report progress, and stop for permission before sensitive actions.
-            </p>
+      <PageHeader
+        title="Agents"
+        description="Agents run on a schedule, report back, and stop for your approval before anything sensitive."
+        action={
+          <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => router.push("/agents/new")}>
+            New agent
+          </Button>
+        }
+      />
 
-            <div className="mt-6 rounded-xl border border-border bg-surface-2 p-2">
-              <textarea
-                value={goal}
-                onChange={(event) => setGoal(event.target.value)}
-                rows={3}
-                className="min-h-20 w-full resize-none rounded-lg border border-transparent bg-surface px-3 py-3 text-sm leading-6 text-ink outline-none transition focus:border-border-strong"
-              />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <span className="px-1 text-[11px] font-medium text-muted">
-                  Try: “Find me freelance writing gigs” or “Compare smart-home products”
-                </span>
-                <Button
-                  onClick={() => router.push(encodeNewAgentUrl("common_assistant", goal))}
-                  icon={<Sparkles className="h-3.5 w-3.5" />}
-                  size="sm"
-                >
-                  Generate onboarding
-                </Button>
-              </div>
-            </div>
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {(
+          [
+            ["Agents", agents.length],
+            ["Waiting for approval", totalPendingApprovals],
+            ["Queued", queuedCount],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className="rounded-2xl border border-border bg-surface/60 px-4 py-3">
+            <dt className="text-[11px] font-medium text-muted">{label}</dt>
+            <dd className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-ink">{value}</dd>
           </div>
-
-          <div className="border-t border-border bg-gradient-to-br from-surface-2 via-surface to-bg p-6 text-ink lg:border-l lg:border-t-0 md:p-8">
-            <p className="text-xs font-semibold uppercase tracking-widest text-muted">Workforce pulse</p>
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              {[
-                ["Agents", agents.length],
-                ["Pending approvals", totalPendingApprovals],
-                ["Collected", agents.reduce((sum, agent) => sum + agent.metrics.jobsFound + agent.metrics.jobsApplied, 0)],
-                ["Queued", queuedCount],
-              ].map(([label, value]) => (
-                <div key={label} className="rounded-xl border border-border bg-glass-bg p-4">
-                  <p className="text-2xl font-semibold tracking-tight">{value}</p>
-                  <p className="mt-1 text-[11px] text-muted">{label}</p>
-                </div>
-              ))}
-            </div>
-            <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/10 p-4">
-              <p className="text-sm font-semibold text-amber-300">No silent submissions</p>
-              <p className="mt-1 text-xs leading-5 text-amber-300/75">
-                Applications, uploads, recruiter messages, and emails become approval cards before the worker continues.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+        ))}
+      </dl>
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold tracking-tight text-ink">Agent marketplace</h2>
-            <p className="text-xs text-muted">Reusable workers with permissions, cost expectations, and outcomes built in. Anyone can build their own agent — teachers, students, freelancers, and more.</p>
+            <h2 className="text-base font-semibold tracking-tight text-ink">Start from a template</h2>
+            <p className="text-xs text-muted">Each template comes with its permissions and expected cost. You can change everything before it runs.</p>
           </div>
           <Button variant="outline" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => router.push("/agents/new")}>
-              Blank agent
-            </Button>
+            Blank agent
+          </Button>
         </div>
 
         {loading && templates.length === 0 ? (
@@ -221,7 +180,7 @@ export default function AgentsPage() {
               return (
                 <Link
                   key={template.key}
-                  href={encodeNewAgentUrl(template.key, template.key === "common_assistant" ? goal : "")}
+                  href={encodeNewAgentUrl(template.key)}
                   className="group flex min-h-56 flex-col rounded-2xl border border-border bg-surface p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface-2"
                 >
                   <div className="flex items-start justify-between gap-3">
