@@ -723,6 +723,60 @@ describe("device-code login", () => {
     expect(keys).not.toHaveBeenCalled();
     keys.mockRestore();
   });
+
+  it("the browser approves by the code the terminal shows, once; the key can revoke itself", async () => {
+    const { app, createTestSession } = await setup();
+    const alice = await createTestSession();
+
+    const code = (await (
+      await app.request("/api/v1/auth/device", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.23" },
+        body: "{}",
+      })
+    ).json()) as Json;
+    expect(code.user_code).toMatch(/^[A-Z]{4}-[A-Z]{4}$/);
+    expect(code.verification_uri_complete).toBe(`http://localhost:3000/settings/devices?code=${code.user_code}`);
+
+    // Unknown code → 404; people type codes in lower case without the dash.
+    const wrong = await app.request("/api/v1/auth/approve", {
+      method: "POST",
+      headers: jsonHeaders(alice.cookie),
+      body: JSON.stringify({ user_code: "BBBB-BBBB", action: "approve" }),
+    });
+    expect(wrong.status).toBe(404);
+    const typed = String(code.user_code).replace("-", "").toLowerCase();
+    const ok = await app.request("/api/v1/auth/approve", {
+      method: "POST",
+      headers: jsonHeaders(alice.cookie),
+      body: JSON.stringify({ user_code: typed, action: "approve" }),
+    });
+    expect(ok.status).toBe(200);
+
+    // A second decision on the same code cannot mint a second key.
+    const again = await app.request("/api/v1/auth/approve", {
+      method: "POST",
+      headers: jsonHeaders(alice.cookie),
+      body: JSON.stringify({ user_code: code.user_code, action: "approve" }),
+    });
+    expect(again.status).toBe(409);
+
+    const token = (await (
+      await app.request("/api/v1/auth/token", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.23" },
+        body: JSON.stringify({ device_code: code.device_code }),
+      })
+    ).json()) as Json;
+    expect(String(token.access_token)).toMatch(/^lf_live_/);
+    const bearer = { authorization: `Bearer ${token.access_token}` };
+    expect((await app.request("/api/projects", { headers: bearer })).status).toBe(200);
+
+    // lf logout: the key revokes itself and stops working.
+    expect((await app.request("/api/v1/auth/revoke", { method: "POST", headers: bearer })).status).toBe(200);
+    expect((await app.request("/api/projects", { headers: bearer })).status).toBe(401);
+    expect((await app.request("/api/v1/auth/revoke", { method: "POST", headers: bearer })).status).toBe(401);
+  });
 });
 
 describe("waitlist", () => {

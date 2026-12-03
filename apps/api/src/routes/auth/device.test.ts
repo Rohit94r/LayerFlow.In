@@ -58,8 +58,10 @@ describe("device auth (lf terminal)", () => {
 
     expect(status).toBe(200);
     expect(json.device_code).toMatch(/^[a-f0-9]{64}$/);
-    expect(json.user_code).toMatch(/^[A-F0-9]{6}$/);
-    expect(vi.mocked(redis.set)).toHaveBeenCalledOnce();
+    expect(json.user_code).toMatch(/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
+    // The device record, plus the user_code → device_code index the browser page uses.
+    expect(vi.mocked(redis.set)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(redis.set)).toHaveBeenCalledWith(`lf:device-uc:${json.user_code}`, json.device_code, "EX", 300);
   });
 
   it("POST /auth/token with a form-encoded body returns authorization_pending (not 500)", async () => {
