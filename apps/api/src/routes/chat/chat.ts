@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import {
   createChatSessionRequestSchema,
   listChatSessionsQuerySchema,
@@ -16,10 +16,13 @@ import {
   type SwitchChatModelResponse,
 } from "@layerflow/contracts";
 import { db } from "../../db/client";
+import { logger } from "../../config/logger";
 import { requireAuth } from "../../middleware/auth";
 import { AppError } from "../../middleware/app-error";
 import { rateLimit } from "../../middleware/rate-limit";
 import { chatKeyHealthSnapshot } from "../../services/chat/health";
+import { requireSessionOrApiKey } from "../../services/context/auth";
+import { findWorkspaceProject } from "../../services/workspace/projects";
 import { runChatMessage, type ChatRunEvent } from "../../services/chat/router";
 import {
   archiveChatSession,
@@ -27,6 +30,7 @@ import {
   getChatSession,
   importRescueToChatSession,
   listChatSessions,
+  refreshSessionProjectContext,
   renameChatSession,
   sessionExtrasFor,
   setChatSessionAutoSwitch,
@@ -36,16 +40,32 @@ import {
 import type { AppEnv } from "../../types";
 
 export const chatRouter = new Hono<AppEnv>();
-chatRouter.use(requireAuth);
+// Reads accept a session or an `lf_live_` key (the CLI and the project page
+// list/open chats); everything that writes or spends stays session-only.
+chatRouter.use((c, next) =>
+  c.req.method === "GET" ? requireSessionOrApiKey(c, next) : requireAuth(c, next),
+);
 
 // Spend-generating endpoint: 30 streaming messages/min per user.
 chatRouter.use("/:id/messages", rateLimit({ requestsPerMinute: 30, keyFn: (c) => String(c.get("userId")) }));
 
-// POST /api/chat — new session, optionally imported from a rescue report
-chatRouter.post("/", async (c) => {
+// POST /api/chat (alias POST /api/chat/sessions) — new session, optionally
+// attached to a project or imported from a rescue report.
+async function createSession(c: Context<AppEnv>) {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
   const body = createChatSessionRequestSchema.parse(await c.req.json());
+
+  if (body.projectId) {
+    // A rescue import carries its own conversation summary in the slot the
+    // project context is injected through, so the two do not combine.
+    if (body.rescueReportId) {
+      throw new AppError(400, "validation_error", "projectId cannot be combined with rescueReportId");
+    }
+    if (!(await findWorkspaceProject(workspaceId, body.projectId))) {
+      throw new AppError(404, "not_found", "Project not found");
+    }
+  }
 
   if (body.rescueReportId) {
     const imported = await importRescueToChatSession({
@@ -69,26 +89,45 @@ chatRouter.post("/", async (c) => {
     source: "new",
     defaultModel: body.defaultModel,
     autoSwitch: body.autoSwitch,
+    projectId: body.projectId,
   });
   const extras = await sessionExtrasFor(workspaceId, session.id);
   const response: CreateChatSessionResponse = {
     session: toSessionDto(session, extras),
   };
   return c.json(response, 201);
-});
+}
 
-// GET /api/chat
-chatRouter.get("/", async (c) => {
+// GET /api/chat (alias GET /api/chat/sessions) — ?projectId= lists one
+// project's chats, web and CLI.
+async function listSessions(c: Context<AppEnv>) {
   const workspaceId = c.get("workspaceId");
   const query = listChatSessionsQuerySchema.parse(c.req.query());
   const sessions = await listChatSessions(workspaceId, {
     limit: query.limit,
     offset: query.offset,
     q: query.q,
+    projectId: query.projectId,
   });
   const response: ListChatSessionsResponse = { sessions };
   return c.json(response);
-});
+}
+
+// GET /api/chat/:id (alias GET /api/chat/sessions/:id) — works for CLI chats too.
+async function getSession(c: Context<AppEnv>) {
+  const workspaceId = c.get("workspaceId");
+  const result = await getChatSession(workspaceId, c.req.param("id")!);
+  if (!result) throw new AppError(404, "not_found", "Chat session not found");
+  const response: GetChatSessionResponse = result;
+  return c.json(response);
+}
+
+// The /sessions aliases are registered before "/:id" so "sessions" is literal.
+chatRouter.post("/", createSession);
+chatRouter.post("/sessions", createSession);
+chatRouter.get("/", listSessions);
+chatRouter.get("/sessions", listSessions);
+chatRouter.get("/sessions/:id", getSession);
 
 // GET /api/chat/keys-health — status dots for the model picker
 chatRouter.get("/keys-health", async (c) => {
@@ -131,14 +170,7 @@ chatRouter.patch("/:id", async (c) => {
   return c.json(response);
 });
 
-// GET /api/chat/:id
-chatRouter.get("/:id", async (c) => {
-  const workspaceId = c.get("workspaceId");
-  const result = await getChatSession(workspaceId, c.req.param("id"));
-  if (!result) throw new AppError(404, "not_found", "Chat session not found");
-  const response: GetChatSessionResponse = result;
-  return c.json(response);
-});
+chatRouter.get("/:id", getSession);
 
 // DELETE /api/chat/:id
 chatRouter.delete("/:id", async (c) => {
@@ -162,6 +194,16 @@ chatRouter.post("/:id/messages", async (c) => {
   if (!session || session.status !== "active") {
     throw new AppError(404, "not_found", "Chat session not found");
   }
+  // CLI chats are a one-way mirror of `lf` sessions (tool turns included):
+  // replies sent here would never reach the terminal, so they are read-only.
+  if (session.origin === "cli") {
+    throw new AppError(409, "cli_session_read_only", "This conversation lives in the lf CLI; continue it there");
+  }
+  // V1 shared context: the project's brief/memory/results ride along as a
+  // system message. Best-effort — a context failure must not block the chat.
+  await refreshSessionProjectContext(session).catch((err) =>
+    logger.warn({ err, sessionId }, "project context refresh failed"),
+  );
 
   const encoder = new TextEncoder();
   const signal = c.req.raw.signal;

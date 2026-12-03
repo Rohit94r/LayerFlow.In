@@ -18,7 +18,10 @@ export function toMessageDto(row: AiChatMessageRow): ChatMessageRecord {
   return {
     id: row.id,
     sessionId: row.sessionId,
-    role: row.role as ChatMessageRecord["role"],
+    // CLI tool output is stored as "tool"; the wire role stays within the
+    // contract's three and the flag below says what it really is.
+    role: row.role === "tool" ? "assistant" : row.role,
+    ...(row.role === "tool" ? { tool: true } : {}),
     content: row.content,
     model: row.model ?? null,
     provider: row.provider ?? null,
@@ -46,6 +49,8 @@ export function toSessionDto(
     jobId: row.jobId ?? null,
     title: row.title,
     source: row.source as ChatSession["source"],
+    projectId: row.projectId ?? null,
+    origin: row.origin === "cli" ? "cli" : "web",
     rescueReportId: row.rescueReportId ?? null,
     defaultModel: row.defaultModel ?? null,
     autoSwitch: row.autoSwitch,
@@ -69,6 +74,8 @@ export interface CreateChatSessionInput {
   defaultModel?: string;
   autoSwitch?: boolean;
   context?: Record<string, unknown>;
+  /** V1: project in the same workspace (callers validate ownership). */
+  projectId?: string | null;
 }
 
 export async function createChatSession(input: CreateChatSessionInput): Promise<AiChatSessionRow> {
@@ -88,6 +95,7 @@ export async function createChatSession(input: CreateChatSessionInput): Promise<
       workspaceId: input.workspaceId,
       userId: input.userId,
       jobId: job.id,
+      projectId: input.projectId ?? null,
       title: input.title,
       source: input.source,
       rescueReportId: input.rescueReportId ?? null,
@@ -130,12 +138,13 @@ export async function sessionExtrasFor(
 
 export async function listChatSessions(
   workspaceId: string,
-  opts: { limit?: number; offset?: number; q?: string } = {},
+  opts: { limit?: number; offset?: number; q?: string; projectId?: string } = {},
 ): Promise<ChatSession[]> {
   const where = and(
     eq(aiChatSessions.workspaceId, workspaceId),
     eq(aiChatSessions.status, "active"),
     opts.q ? ilike(aiChatSessions.title, `%${opts.q}%`) : undefined,
+    opts.projectId ? eq(aiChatSessions.projectId, opts.projectId) : undefined,
   );
   const rows = await db.query.aiChatSessions.findMany({
     where,
@@ -321,6 +330,46 @@ export async function archiveChatSession(
   return Boolean(row);
 }
 
+// ── V1 project context ───────────────────────────────────────
+
+/** Marks the project whose context was written into `context.currentState`. */
+const PROJECT_CONTEXT_KEY = "projectContextFor";
+
+/**
+ * Inject the shared project context into a project chat, before each turn.
+ *
+ * buildMessages (services/chat/context.ts) already turns the session's
+ * `context` JSONB into one system message (formatConversationContext: "Project
+ * context …"), placed after memory and before the recent turns, and the
+ * trimmer never drops system messages. Writing the project's contextText into
+ * `context.currentState` reuses that slot, so the model always sees the
+ * current brief while the stored messages, counts, auto-title and retry
+ * detection stay untouched. A chat whose project is gone loses the block.
+ */
+export async function refreshSessionProjectContext(session: AiChatSessionRow): Promise<void> {
+  const context = { ...((session.context ?? {}) as Record<string, unknown>) };
+  let text = "";
+  if (session.projectId) {
+    const { buildProjectContextText } = await import("../context/project-context");
+    text = await buildProjectContextText(session.workspaceId, session.projectId);
+  }
+
+  if (text) {
+    context.currentState = text;
+    context[PROJECT_CONTEXT_KEY] = session.projectId;
+  } else if (context[PROJECT_CONTEXT_KEY]) {
+    delete context.currentState;
+    delete context[PROJECT_CONTEXT_KEY];
+  } else {
+    return;
+  }
+
+  await db
+    .update(aiChatSessions)
+    .set({ context })
+    .where(and(eq(aiChatSessions.id, session.id), eq(aiChatSessions.workspaceId, session.workspaceId)));
+}
+
 // ── Rescue import ────────────────────────────────────────────
 
 /**
@@ -424,6 +473,7 @@ export async function resumeSession(input: {
     source: "new",
     defaultModel: input.defaultModel ?? previousSession.defaultModel ?? undefined,
     autoSwitch: previousSession.autoSwitch,
+    projectId: previousSession.projectId,
     context: {
       ...(previousSession.context as Record<string, unknown>),
       resumedFrom: input.previousSessionId,
