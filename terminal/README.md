@@ -1,19 +1,21 @@
 # LayerFlow Terminal (`lf`)
 
-A local-first AI terminal workspace with streaming, tools, memory, and cloud sync.
+A coding agent for your terminal, connected to your LayerFlow projects.
 
 ## Features
 
-- **Keyboard-first TUI** with streaming, markdown, diffs, and approval cards
-- **Slash-command router** that never leaks commands to the model
-- **Durable sessions** with browser↔terminal continuity
-- **Permissioned tool framework** with before-action approval
-- **Repository intelligence** with auto-generated project context
-- **Hybrid search** (filename + content + git + embeddings + memory)
-- **MCP**, **LSP**, **Git**, and **OpenAI-compatible providers**
-- **Background daemon** for sync, indexing, and notifications
-- **Remote control** — the dashboard can send shell commands to a logged-in daemon and stream the output back
-- **Offline-first** with bidirectional sync
+- **Coding agent TUI** — streaming answers, tool-call cards, diffs for every edit
+- **Approval before action** — reads inside the project run freely; every write
+  (shown as a diff) and every command needs Allow / Allow for session / Deny
+- **Confined to the project** — no tool can read or write outside the project
+  folder (symlinks, `..`, absolute and Windows drive/UNC paths are rejected)
+- **Project context** — `lf link` / `lf init` connect a folder to a LayerFlow
+  project; its brief and memories are loaded into every session
+- **Sync** — sessions and messages sync to the linked project
+- **Remote commands** — `lf remote` runs commands sent from the dashboard,
+  each one confirmed on this machine first
+- **Headless mode** — `lf chat -n` for scripts and CI (never auto-approves
+  without `--yes`)
 
 ## Installation
 
@@ -52,13 +54,6 @@ go build ./...
 go vet ./...
 go test ./...
 ```
-
-Status: the module builds, vets, and tests cleanly with Go 1.26 (`go build
-./...`, `go vet ./...`, `go test -race ./...` all pass). All commands are wired:
-`chat`, `run`, `sessions`, `login`, `logout`, `sync`, `models`, `doctor`,
-`rescue`, `cost`, `mcp list`, `daemon`, `upgrade`. Edges still to come:
-`mcp add/remove/health`, `sessions --open`, and a true `lf upgrade`
-self-update (it currently checks GitHub and prints the installer).
 
 ## Quick Start
 
@@ -119,9 +114,8 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands) |
 | `lf link [projectId]` | Link this folder to a LayerFlow project (`.layerflow/project.json`) |
 | `lf init [name]` | Create a project for this folder and link it |
-| `lf sessions` | List/restore/branch/delete sessions |
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
-| `lf logout` | Revoke + purge tokens |
+| `lf logout` | Revoke the key on the server and delete it locally |
 | `lf sync` | Force push/pull sync |
 | `lf doctor` | Diagnostics |
 | `lf cost` | Token & cost usage |
@@ -130,7 +124,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf reject [id] --note "…"` | Reject a step (a note is required) |
 | `lf tell "<instruction>"` | Redirect a running job |
 | `lf mcp list/add/remove/health` | MCP server management |
-| `lf daemon start/stop/status` | Background daemon |
+| `lf remote` | Run commands sent from the dashboard, each confirmed here |
 | `lf content plan/draft/status/keywords/cron` | Content marketing automation |
 
 ### Agents (`lf jobs` / `lf approve`)
@@ -242,76 +236,53 @@ publish thin AI content. A small number of high-value, original, data-backed
 posts with an experienced voice compounds authority; publishing thin ones at
 volume gets a site deindexed.
 
-## Slash Commands
-
-| Command | Description |
-|---------|-------------|
-| `/help` | Show help |
-| `/model` | Switch model |
-| `/provider` | Switch provider |
-| `/status` | Show routing status |
-| `/new` | New session |
-| `/sessions` | List sessions |
-| `/compact` | Compact history |
-| `/memory on\|off\|list\|forget` | Memory management |
-| `/search` | Search files |
-| `/sync` | Sync with cloud |
-| `/cost` | Show cost |
-| `/undo` | Undo last edit |
-| `/git` | Git operations |
-| `/doctor` | Run diagnostics |
-
 ## Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
-| `Enter` | Send / submit (home → chat) |
-| `Shift+Enter` / `Ctrl+J` | Newline in input |
-| `Esc` | Back / close overlay |
-| `Ctrl+P` | Command palette |
-| `Ctrl+R` | Search files |
-| `Ctrl+K` | Sessions |
-| `Ctrl+M` | Switch model |
-| `Ctrl+T` | Activity |
+| `Enter` | Send the message (end a line with `\` for a newline) |
+| `Esc` | Cancel the running turn / close a dialog |
+| `a` / `s` / `d` | In an approval: allow once / allow for session / deny |
 | `Ctrl+N` | New session |
-| `?` | Help |
-| `↑` / `↓` | Navigate / recall input history |
-| `Ctrl+C` | Cancel stream → close overlay → quit |
+| `Ctrl+S` | Switch session |
+| `Ctrl+K` | Commands |
+| `Ctrl+O` | Switch model |
+| `Ctrl+T` | Switch theme |
+| `Ctrl+E` | Write the message in `$EDITOR` |
+| `PgUp` / `PgDn`, `End` | Scroll the conversation / jump to the bottom |
+| `Ctrl+?` | All key bindings |
+| `Ctrl+C` | Quit |
 
 ## Configuration
 
 - **Default**: built-in values
-- **User**: `~/.config/layerflow/config.yaml`
-- **Project**: `.layerflow/config.yaml`
+- **User**: `~/.config/layerflow/config.yaml` (API URL, key fallback, model,
+  tool permissions)
+- **Project**: `.layerflow/config.yaml` — may only choose the model and make
+  tool permissions stricter. It cannot set the API URL or key, or allow a
+  tool, because it comes with the repository you cloned.
+- **Link**: `.layerflow/project.json` — written by `lf link` / `lf init`
+  (project id, workspace id, name; never secrets).
 
 ## Architecture
 
 ```
 lf (Go binary)
-├── cmd/lf          Cobra root + commands
-├── internal/
-│   ├── app         Application composition
-│   ├── tui         Bubble Tea TUI
-│   ├── cmds        Slash commands
-│   ├── session     Session management
-│   ├── providers   LLM providers (OpenAI, Anthropic, Gemini, local)
-│   ├── tools       Permissioned tool framework
-│   ├── permission  Permission engine
-│   ├── memory      Memory engine
-│   ├── search      Hybrid search
-│   ├── sync        Bidirectional sync
-│   ├── git         Git integration
-│   ├── lsp         LSP client
-│   ├── mcp         MCP client
-│   ├── daemon      Background daemon
-│   ├── auth        OAuth + keyring
-│   ├── config      Layered config
-│   ├── storage     SQLite storage
-│   └── audit       Audit log
-└── pkg/
-    ├── oaitype     OpenAI-compatible types
-    ├── markdown    Terminal markdown
-    └── diff        Diff parser
+├── cmd/lf          Cobra commands (lf, chat, link, init, login, remote, sync…)
+└── internal/
+    ├── agent       The coding-agent loop shared by the TUI and lf chat
+    ├── tools       Tools, project-root confinement, approval policy
+    ├── ui          Bubble Tea TUI (ported from opencode, MIT — see NOTICE)
+    ├── cloud       LayerFlow API client (gateway, projects, keys)
+    ├── link        .layerflow/project.json
+    ├── session     Local sessions and messages (SQLite)
+    ├── sync        Journal + push/pull sync
+    ├── remote      Dashboard → device commands (confirmed locally)
+    ├── auth        Keyring + device-code login
+    ├── config      Layered config
+    ├── storage     SQLite storage
+    ├── mcp         MCP client
+    └── audit       Audit log
 ```
 
 ## License
