@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1
 #
-# Production image for the LayerFlow web app (apps/web) — Next.js.
+# Production image for the LayerFlow web app (apps/web) — Next.js. It also
+# serves the whole API: Next mounts the Hono app in-process under /api/* and
+# /v1/*, so this one container is what browsers and the `lf` CLI talk to.
 #
-#   docker build -f apps/web/Dockerfile -t layerflow/web:latest .   # from repo root
+#   docker build -f apps/web/Dockerfile -t layerflow/web:dev .   # from repo root
 #
 # ── WHY standalone ──
 #
@@ -13,8 +15,10 @@
 # editing next.config.mjs, so a plain `pnpm build` on a laptop still produces
 # the usual `.next` for local use.
 
+ARG NODE_IMAGE=node:22.23.5-bookworm-slim
+
 # ---------- 1. deps ----------
-FROM node:22-slim AS deps
+FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 
 RUN corepack enable
@@ -29,10 +33,13 @@ COPY packages/model-registry/package.json ./packages/model-registry/
 
 # web depends on @layerflow/api (it mounts the Hono app same-origin), so the
 # whole workspace has to be installed even though only some of it ships.
+# @playwright/browser-chromium would download a browser during install (it is
+# allowed to run scripts for the e2e suite); the image never needs it.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN pnpm install --frozen-lockfile
 
 # ---------- 2. build ----------
-FROM node:22-slim AS builder
+FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
 
 RUN corepack enable
@@ -61,7 +68,7 @@ ENV NEXT_OUTPUT=standalone
 RUN pnpm --filter @layerflow/web build
 
 # ---------- 3. runtime ----------
-FROM node:22-slim AS runtime
+FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
@@ -71,45 +78,36 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 WORKDIR /app
 
-# curl is here for the healthcheck below. The slim image does not ship it, and
-# adding it costs one layer — cheaper than a Node one-liner that reimplements
-# an HTTP client badly.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl \
- && rm -rf /var/lib/apt/lists/*
-
-RUN groupadd --system --gid 1001 nodejs \
- && useradd --system --uid 1001 --gid nodejs nextjs
-
-# Next writes its cache under .next; both must be owned by the runtime user or
-# the first request after a cold start fails on a permission error.
-COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
+# Runs as the image's built-in `node` user (uid 1000) — the same uid as the API
+# image, so both can share the uploads volume. Next writes its cache under
+# .next, so everything is owned by that user.
+COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 # Public assets (favicon, og image) are not part of `standalone`, and forgetting
 # them produces a site that loads but 404s on every icon and social card.
-COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
+COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
 
 # The CLI installer scripts, for /install, /install.sh and /install.ps1.
 #
 # These are NOT public assets and NOT in standalone either — they live in
 # terminal/scripts/ and are read at request time by lib/server/install-scripts.ts.
-# `outputFileTracingIncludes` covers Vercel, but the Docker runtime image gets
-# only the three COPY lines above, so the read found nothing and every install
-# route 500'd. Copy them to /app/terminal/scripts, which is the path that loader
-# resolves from WORKDIR /app.
-#
-# Taken from the build context, not the builder stage: the builder never has a
-# terminal/ directory (it COPYs only packages/, apps/web and apps/api), so
-# `--from=builder /app/terminal/scripts` failed the build outright with
-# "/app/terminal/scripts: not found". .dockerignore keeps terminal/bin and
+# Copy them to /app/terminal/scripts, which is the path that loader resolves
+# from WORKDIR /app. Taken from the build context, not the builder stage (the
+# builder has no terminal/ directory). .dockerignore keeps terminal/bin and
 # terminal/dist out of the context but lets terminal/scripts through.
-COPY --chown=nextjs:nodejs terminal/scripts ./terminal/scripts
+COPY --chown=node:node terminal/scripts ./terminal/scripts
 
-USER nextjs
+# Local-disk uploads. The standalone server chdirs to apps/web, and the API
+# code it runs stores files under $PWD/.data/uploads. Pre-create it owned by
+# `node` so a named volume mounted here starts writable.
+RUN mkdir -p /app/apps/web/.data/uploads && chown -R node:node /app/apps/web/.data
 
+USER node
 EXPOSE 3000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${PORT}/" >/dev/null || exit 1
+# Liveness only: the home page renders. Dependency health is /api/lf-health,
+# used by scripts/healthcheck.sh rather than by Docker restarts.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
 
 CMD ["node", "apps/web/server.js"]

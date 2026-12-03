@@ -1,110 +1,132 @@
 # syntax=docker/dockerfile:1
 #
-# Production image for the LayerFlow API (apps/api) — serves BOTH the Hono HTTP
-# API (`dist/index.js`) and the BullMQ worker (`dist/worker.js`) from one image.
+# Production image for the LayerFlow API (apps/api). One image, three uses:
 #
-# IMPORTANT: build with the repository ROOT as the build context. This is a pnpm
-# workspace monorepo and apps/api bundles @layerflow/contracts and
-# @layerflow/model-registry from packages/.
+#   node apps/api/dist/index.js     the Hono HTTP API (default CMD, port 8787)
+#   node apps/api/dist/worker.js    the BullMQ worker (health on 9091)
+#   node apps/api/migrate.mjs       apply pending DB migrations, then exit
 #
-#   docker build -f apps/api/Dockerfile -t layerflow/api:latest .   # from repo root
+# Build with the repository ROOT as the context (pnpm workspace):
+#
+#   docker build -f apps/api/Dockerfile -t layerflow/api:dev .
+#   docker build -f apps/api/Dockerfile --build-arg INSTALL_CHROMIUM=true -t layerflow/api:dev-pdf .
 #
 # ── WHY pnpm, AND WHY THESE CACHE LAYERS ──
 #
 # A pnpm install is only reproducible with BOTH pnpm-workspace.yaml and
 # pnpm-lock.yaml present. Copying just the lockfile produces a store with no
 # workspace definition, and every `@layerflow/*` import then resolves from the
-# registry instead of the local source — which fails at build time or, worse,
-# silently bundles a published version instead of the code in this commit.
+# registry instead of the local source.
+#
+# ── WHY NO CHROMIUM BY DEFAULT ──
+#
+# PDF export of agent results needs Chromium (~400 MB with its OS libraries).
+# The app treats PDF as optional and skips it when Chromium cannot start, so
+# the default image is lean. Build with INSTALL_CHROMIUM=true to get PDFs; that
+# also keeps dev dependencies, because `playwright` is a devDependency.
 
-# ---------- 1. builder: install ALL deps and compile ----------
-FROM node:22-slim AS builder
+ARG NODE_IMAGE=node:22.23.5-bookworm-slim
+
+# ---------- 1. builder: full install and compile ----------
+FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
 
-# Corepack provides the pnpm version declared in package.json's
-# `packageManager` field, so the image cannot drift from CI or from a
-# developer's machine.
+# Corepack provides the pnpm version pinned in package.json's packageManager.
 RUN corepack enable
 
-# Manifests first, so the (slow) install layer is reused until a dependency
-# actually changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/
 COPY packages/contracts/package.json ./packages/contracts/
 COPY packages/model-registry/package.json ./packages/model-registry/
 
-# Full install including dev deps (tsup, drizzle-kit, tsx) for the build and
-# the release-migration step.
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# @playwright/browser-chromium may run its install script (pnpm-workspace.yaml
+# allows it for the e2e suite) and would download Chromium here. Never needed
+# in this stage.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN pnpm install --frozen-lockfile
 
-# Chromium for server-side PDF export (agent results).
-#
-# The Playwright *package* lands in node_modules, but the browser binary does
-# not — it is downloaded to a cache directory outside it. An image that copies
-# node_modules therefore has the JavaScript and not the browser, and the first
-# PDF export fails with "Executable doesn't exist", which does not mention that.
-# Fixed path so the runtime stage can copy it in one line.
-RUN pnpm --filter @layerflow/api exec playwright install --with-deps chromium
-
-# Copy sources needed to build the API bundle. tsup resolves the API's own
-# apps/api/tsconfig.json; there is deliberately no repo-root tsconfig.
 COPY packages ./packages
 COPY apps/api ./apps/api
 
 # Produces apps/api/dist/index.js and apps/api/dist/worker.js (ESM, node22).
+# Workspace packages are bundled in (tsup noExternal), so the runtime only
+# needs third-party dependencies.
 RUN pnpm --filter @layerflow/api build
 
-# ---------- 2. runtime ----------
-FROM node:22-slim AS runtime
-ENV NODE_ENV=production
-ENV PORT=8787
-# Same path the builder installed to. Without this Playwright looks in its
-# default cache, finds nothing, and every export fails.
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# ---------- 2. prod-deps: the node_modules the runtime ships ----------
+# A second, production-only install from the same lockfile. Runs in parallel
+# with the builder. With INSTALL_CHROMIUM=true it keeps dev dependencies too,
+# because `playwright` is a devDependency, and downloads the browser.
+FROM ${NODE_IMAGE} AS prod-deps
+ARG INSTALL_CHROMIUM=false
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json ./apps/api/
+COPY packages/contracts/package.json ./packages/contracts/
+COPY packages/model-registry/package.json ./packages/model-registry/
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN mkdir -p /ms-playwright \
+ && if [ "$INSTALL_CHROMIUM" = "true" ]; then \
+      pnpm install --frozen-lockfile \
+      && cd apps/api \
+      && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD= ./node_modules/.bin/playwright install chromium; \
+    else \
+      pnpm install --frozen-lockfile --prod; \
+    fi
+
+# Even a --prod install carries ~470 MB of tooling: better-auth declares next,
+# vitest, react, drizzle-kit and others as optional PEER dependencies, and pnpm
+# resolves those peers from the rest of the workspace. The API bundle imports
+# none of them (dist/ only imports its own runtime deps; playwright is a lazy,
+# optional import), so drop them. The E2E stack boots and uses this image.
+RUN cd node_modules/.pnpm \
+ && rm -rf next@* @next+* react-dom@* vitest@* @vitest+* vite@* rollup@* @rollup+* \
+      happy-dom@* jsdom@* @electric-sql+pglite* @img+* lightningcss* \
+      esbuild@* @esbuild+* drizzle-kit@* @playwright+test@* \
+ && if [ "$INSTALL_CHROMIUM" != "true" ]; then rm -rf playwright@* playwright-core@*; fi
+
+# ---------- 3. runtime ----------
+FROM ${NODE_IMAGE} AS runtime
+ARG INSTALL_CHROMIUM=false
+ENV NODE_ENV=production \
+    PORT=8787 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
 
-RUN corepack enable
-
-# Dev deps are kept deliberately: the image must be able to run
-# `pnpm --filter @layerflow/api db:migrate` without a second image, so
-# migrations can be applied as an explicit deploy step.
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/pnpm-lock.yaml ./pnpm-lock.yaml
-COPY --from=builder /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=builder /app/packages ./packages
+# pnpm's layout: apps/api/node_modules holds symlinks into the root
+# node_modules/.pnpm store, so both directories are needed.
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=prod-deps /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=prod-deps /ms-playwright /ms-playwright
 COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/drizzle ./apps/api/drizzle
-COPY --from=builder /app/apps/api/drizzle.config.ts ./apps/api/drizzle.config.ts
-COPY --from=builder /app/apps/api/src ./apps/api/src
+COPY infra/docker/api-migrate.mjs ./apps/api/migrate.mjs
 
-# The chromium binary, from the fixed path set above.
-COPY --from=builder /ms-playwright /ms-playwright
+# Chromium's OS libraries must be in THIS stage, not the builder: a browser
+# binary without its shared libraries fails to launch.
+RUN if [ "$INSTALL_CHROMIUM" = "true" ]; then \
+      /app/apps/api/node_modules/.bin/playwright install-deps chromium \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
 
-# Drop root privileges (the `node` user ships with the base image).
+# Local-disk uploads land in $PWD/.data/uploads (services/files/storage.ts).
+# Create it owned by the runtime user so a named volume mounted here starts
+# writable. uid 1000 (`node`) is also what the web image runs as, so one
+# volume can be shared by both.
+RUN mkdir -p /app/.data/uploads && chown -R node:node /app/.data
+
 USER node
-
 EXPOSE 8787
 
-# Container-level liveness probe.
-#
-# Liveness, deliberately — /health/live, not /health.
-#
-# A container healthcheck answers "should this process be restarted?". Restarting
-# the API cannot fix a Neon outage, so probing the dependency-checking /health
-# would only mark the container unhealthy and hide the real cause. /health/live
-# reports whether the process itself is up; /health and /health/ready report
-# dependencies and are what deploy gating and `pnpm check:vps` should use.
-#
-# NOTE: this probes the API port. The worker process does not listen on 8787,
-# so when the image runs as the worker this reports unhealthy forever. The
-# compose file disables the healthcheck for that reason rather than leaving a
-# permanently-red status on a container that is working fine.
+# Liveness, deliberately /health/live and not /health: restarting the API
+# cannot fix a database outage, so a dependency-checking probe would only hide
+# the real cause behind restarts. /health and /health/ready are for deploy
+# gating (scripts/healthcheck.sh). The worker overrides this in compose
+# (it serves /health on 9091 instead).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
-# Default command runs the API; the worker overrides this in compose.vps.yml.
 CMD ["node", "apps/api/dist/index.js"]
