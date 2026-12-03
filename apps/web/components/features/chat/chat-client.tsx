@@ -838,7 +838,7 @@ export function ChatClient() {
                   onOpenRail={() => setRailOpen(true)}
                 />
               ) : (
-                <ol className="space-y-5" aria-label="Messages">
+                <ol className="space-y-5">
                   {messages.map((m, i) => (
                     <li key={m.id}>
                       <MessageBubble
@@ -885,10 +885,6 @@ export function ChatClient() {
             ) : !noKeysDismissed && health.length > 0 && !hasAnyUsableProvider(health) ? (
               <ChatAccessNotice
                 variant="no-keys"
-                onUsePlatformKeys={() => {
-                  void chooseModel("auto");
-                  setNoKeysDismissed(true);
-                }}
                 onDismiss={() => setNoKeysDismissed(true)}
                 className="mb-3"
               />
