@@ -118,7 +118,7 @@ export default function Testimonials() {
             Ready to stop rebuilding context?
           </p>
           <div className="mt-8">
-            <Link href="/sign-in">
+            <Link href="/sign-up">
               <Button size="lg" icon={<ArrowRight className="h-4 w-4" />}>
                 Start Free
               </Button>

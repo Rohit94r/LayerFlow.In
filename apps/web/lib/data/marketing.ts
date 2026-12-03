@@ -12,7 +12,7 @@ export const site = {
   tagline: "The AI Coding Platform",
   url: "https://layerflow.dev",
   workspaceHref: "/home",
-  signupHref: "/sign-in",
+  signupHref: "/sign-up",
 };
 
 // ── Pricing ──────────────────────────────────────────────────
@@ -24,10 +24,10 @@ const PRICING_META: Record<
   PlanId,
   { cta: string; href: string; highlighted: boolean; badge?: string }
 > = {
-  free: { cta: "Start free", href: "/sign-in", highlighted: false },
+  free: { cta: "Start free", href: "/sign-up", highlighted: false },
   pro: {
     cta: "Go Pro",
-    href: "/sign-in",
+    href: "/sign-up?next=%2Fbilling",
     highlighted: true,
     badge: "Most popular",
   },

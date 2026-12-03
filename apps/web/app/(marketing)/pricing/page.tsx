@@ -102,7 +102,7 @@ export default function PricingPage() {
           </div>
           <p className="mt-8 text-center text-sm text-faint">
             Need a team plan or a lifetime deal?{" "}
-            <Link href="/sign-in" className="text-brand hover:underline">
+            <Link href="/sign-up" className="text-brand hover:underline">
               Start free
             </Link>{" "}
             and we&apos;ll talk.

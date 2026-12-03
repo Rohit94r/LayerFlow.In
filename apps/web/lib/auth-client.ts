@@ -48,6 +48,17 @@ export const signUp = {
 export const signOut = (...args: Parameters<AuthClient["signOut"]>) =>
   getAuthClient().signOut(...args);
 
+/** Emails a reset link; Better Auth redirects it to `redirectTo?token=…` (or `?error=INVALID_TOKEN`). */
+export const requestPasswordReset = (...args: Parameters<AuthClient["requestPasswordReset"]>) =>
+  getAuthClient().requestPasswordReset(...args);
+
+export const resetPassword = (...args: Parameters<AuthClient["resetPassword"]>) =>
+  getAuthClient().resetPassword(...args);
+
+/** Re-sends the verification link; the link lands on `callbackURL` (with `&error=` on failure). */
+export const sendVerificationEmail = (...args: Parameters<AuthClient["sendVerificationEmail"]>) =>
+  getAuthClient().sendVerificationEmail(...args);
+
 /**
  * Subscribe to the Better Auth session atom with *this* bundle's React.
  * Do not call `better-auth/react`'s `useSession` — that package imports

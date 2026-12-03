@@ -12,7 +12,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isPending) return;
     if (!isAuthenticated) {
-      const next = encodeURIComponent(pathname || "/home");
+      // Keep the query string: a team invite is /team?invite=<token>, and
+      // dropping it here meant the invitation was lost on the way back.
+      const next = encodeURIComponent(`${pathname || "/home"}${window.location.search}`);
       router.replace(`/sign-in?next=${next}`);
     }
   }, [isAuthenticated, isPending, pathname, router]);

@@ -48,7 +48,7 @@ export default function BlogHero() {
           </nav>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-            <Link href="/sign-in" className="cta-pill">
+            <Link href="/sign-up" className="cta-pill">
               Start Free <span className="arrow">→</span>
             </Link>
             <Link
