@@ -1,23 +1,18 @@
-import { getCurrentSubscription } from "../services/billing/dodo";
-import { isBillingConfigured } from "../services/billing/dodo";
+import { getCurrentSubscription, isBillingConfigured } from "../services/billing/dodo";
+import { assertManagedAccess, effectivePlan } from "../services/platform/access";
+import { resolvePlatformKey } from "../services/platform/providers";
+import { AppError } from "./app-error";
 
 /**
- * Plan-based feature access for managed-mode AI calls.
+ * Plan-based access for managed-mode AI calls (D4).
  *
- * When LayerFlow uses its own platform keys (not BYOK), the user's plan
- * determines what they can access:
- *
- *   free    → only free-tier providers (groq, gemini)
- *   pro     → all providers including flagship (openai, anthropic)
- *
- * If billing is not configured yet, all managed calls are allowed (beta mode).
- * BYOK calls are never gated — the user pays the provider directly.
+ * When LayerFlow's own platform keys are used (not BYOK), a workspace needs a
+ * managed allowance: a plan cap above zero or remaining trial credit (admin
+ * panel → Settings). There is no "beta mode" where everyone is managed.
+ * Which models a plan may use is per model (`minPlan`), checked when the key
+ * is resolved for a specific model. BYOK calls are never gated — the user pays
+ * the provider directly.
  */
-
-const PLAN_PROVIDER_ACCESS: Record<string, Set<string>> = {
-  free: new Set(["groq", "google"]),
-  pro: new Set(["groq", "google", "deepseek", "kimi", "xai", "openai", "anthropic", "openrouter", "opencode"]),
-};
 
 export function getPlanForWorkspace(workspaceId: string): ReturnType<typeof getCurrentSubscription> {
   return getCurrentSubscription(workspaceId);
@@ -36,7 +31,7 @@ export async function canExportCostReports(
   }
   const sub = await getCurrentSubscription(workspaceId);
   const plan = sub.active ? sub.plan : "free";
-  if (plan === "pro") {
+  if (plan !== "free") {
     return { allowed: true, plan };
   }
   return {
@@ -47,11 +42,10 @@ export async function canExportCostReports(
 }
 
 /**
- * Check if a managed-mode call to a provider is allowed by the user's plan.
- * Returns true if:
- * - billing is not configured (beta mode — everything allowed)
- * - the user has BYOK for this provider (BYOK is never gated)
- * - the user's plan includes this provider
+ * Whether a managed-mode call to a provider is allowed. True when:
+ * - the user has BYOK for this provider (BYOK is never gated), or
+ * - the provider has an enabled platform key, managed AI is not paused, the
+ *   workspace owner is not suspended and the workspace has a managed allowance.
  */
 export async function canUseManagedProvider(
   workspaceId: string,
@@ -63,22 +57,18 @@ export async function canUseManagedProvider(
     return { allowed: true, plan: "byok" };
   }
 
-  // Beta mode: billing not configured → everything allowed.
-  if (!isBillingConfigured()) {
-    return { allowed: true, plan: "beta" };
+  if (!(await resolvePlatformKey(provider))) {
+    return {
+      allowed: false,
+      plan: await effectivePlan(workspaceId),
+      reason: `No managed ${provider} key is configured. Add your own ${provider} key (BYOK).`,
+    };
   }
-
-  const sub = await getCurrentSubscription(workspaceId);
-  const plan = sub.active ? sub.plan : "free";
-  const allowedProviders = PLAN_PROVIDER_ACCESS[plan] ?? PLAN_PROVIDER_ACCESS.free;
-
-  if (allowedProviders.has(provider)) {
-    return { allowed: true, plan };
+  try {
+    const allowance = await assertManagedAccess({ workspaceId, provider });
+    return { allowed: true, plan: allowance.plan };
+  } catch (err) {
+    if (!(err instanceof AppError)) throw err;
+    return { allowed: false, reason: err.message, plan: await effectivePlan(workspaceId) };
   }
-
-  return {
-    allowed: false,
-    reason: `Your ${plan} plan doesn't include ${provider} managed access. Add your own ${provider} API key (BYOK) ${plan === "free" ? "or upgrade to Pro" : ""} to unlock it.`,
-    plan,
-  };
 }

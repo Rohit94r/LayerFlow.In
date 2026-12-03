@@ -23,6 +23,9 @@ export function createOpenAICompatibleAdapter(opts: {
   const baseUrlFor = (req: ChatCompletionRequest) => req.baseUrl ?? opts.baseUrl;
   return {
     provider: opts.provider,
+    get baseUrl() {
+      return opts.baseUrl;
+    },
     async chatCompletion(req: ChatCompletionRequest): Promise<ChatCompletionResult> {
       const started = Date.now();
       const headers: Record<string, string> = {
