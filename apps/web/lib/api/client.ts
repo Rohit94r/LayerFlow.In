@@ -75,12 +75,20 @@ export async function apiFetch<T>(
   schema?: z.ZodType<T>,
 ): Promise<T> {
   const { method = "GET", body, query, signal, parseJson = true, headers: extra } = options;
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     Accept: "application/json",
     ...(extra as Record<string, string>),
   };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
+  }
+  // On the server (RSC, route handlers) there is no browser cookie jar, so a
+  // bare fetch reaches the API anonymously and every list comes back empty.
+  // That is how /home always looked empty: half its calls used a service
+  // method that forgot to forward the cookie. Forward it here, once, for all
+  // of them. An explicit Cookie header from the caller still wins.
+  if (typeof window === "undefined" && !Object.keys(headers).some((k) => k.toLowerCase() === "cookie")) {
+    Object.assign(headers, await getServerCookieHeader());
   }
 
   const res = await fetch(buildUrl(path, query), {
