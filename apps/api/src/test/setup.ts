@@ -1,7 +1,31 @@
 // Vitest setup: default env vars so unit tests run with zero configuration.
-// Real values from apps/api/.env (loaded by dotenv) take precedence.
 // (cast because Next.js's ambient types mark NODE_ENV read-only at the repo root)
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parse } from "dotenv";
+
 (process.env as Record<string, string | undefined>).NODE_ENV = "test";
+
+// HERMETIC: a developer's apps/api/.env holds real provider/email/payment/
+// analytics keys and behaviour switches (RATE_LIMIT_ENABLED, ...). Tests must
+// not see them: they would change what is under test and could call paid or
+// third-party services. Only the local DATABASE_URL / REDIS_URL are taken from
+// .env; then dotenv (imported by config/env.ts) is pointed at a file that does
+// not exist, so it loads nothing else.
+const dotenvPath = resolve(__dirname, "../../.env");
+if (existsSync(dotenvPath)) {
+  const fromFile = parse(readFileSync(dotenvPath));
+  for (const key of ["DATABASE_URL", "REDIS_URL"] as const) {
+    if (!process.env[key] && fromFile[key]) process.env[key] = fromFile[key];
+  }
+}
+process.env.DOTENV_CONFIG_PATH = resolve(__dirname, "__no_dotenv_in_tests__");
+
+// The same goes for keys exported by the developer's shell profile.
+const EXTERNAL = /^(POSTHOG_|SENTRY_|RESEND_|SMTP_|DODO_|GMAIL_|ELEVENLABS_|OPENROUTER_|OPENCODE_)|_API_KEY$|^RATE_LIMIT_ENABLED$/;
+for (const key of Object.keys(process.env)) {
+  if (EXTERNAL.test(key)) delete process.env[key];
+}
 
 // SAFETY: tests must never touch remote infrastructure. If apps/api/.env
 // points DATABASE_URL/REDIS_URL at a non-local host (Neon, Upstash, ...),
