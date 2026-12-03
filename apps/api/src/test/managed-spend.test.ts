@@ -133,6 +133,8 @@ describe.runIf(redisUp)("managed spend (D4)", () => {
       const res = await complete(s.secret, { model: "deepseek-flash" });
       expect(res.status).toBe(200);
       expect(res.headers.get("x-lf-key-mode")).toBe("platform");
+      // The CLI's status bar shows spend from this LayerFlow usage extension.
+      expect(((await res.clone().json()) as { usage: { cost_micro: number } }).usage.cost_micro).toBe(900);
       expect(captured).toEqual([{ model: "deepseek-flash", apiKey: DEEPSEEK_KEY, tools: undefined }]);
       const rows = await ledger(s.workspaceId);
       expect(rows).toHaveLength(1);
@@ -399,6 +401,8 @@ describe.runIf(redisUp)("managed spend (D4)", () => {
       ]);
       const finish = events.map((e) => e.choices?.[0]?.finish_reason).filter(Boolean);
       expect(finish).toEqual(["tool_calls"]);
+      // 10 in × $0.30/M + 10 out × $1.20/M = 3 + 12 micro-dollars, reported in the final chunk.
+      expect(events.at(-1)?.usage?.cost_micro).toBe(15);
       expect(captured[0]?.tools).toEqual(tools);
     });
 

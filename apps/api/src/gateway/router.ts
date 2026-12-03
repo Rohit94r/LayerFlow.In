@@ -566,6 +566,8 @@ gatewayRouter.post("/chat/completions", async (c) => {
                   prompt_tokens: result.inputTokens,
                   completion_tokens: result.outputTokens,
                   total_tokens: result.inputTokens + result.outputTokens,
+                  /** LayerFlow extension: what this call was charged, in micro-dollars. */
+                  cost_micro: actualMicro,
                 },
                 layerflow_savings: buildRunSavings({
                   prepared,
@@ -732,6 +734,8 @@ gatewayRouter.post("/chat/completions", async (c) => {
         prompt_tokens: result.inputTokens,
         completion_tokens: result.outputTokens,
         total_tokens: result.inputTokens + result.outputTokens,
+        /** LayerFlow extension: what this call was charged, in micro-dollars. */
+        cost_micro: actualMicro,
       },
       layerflow_savings: savings,
     };
