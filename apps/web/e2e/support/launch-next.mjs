@@ -42,6 +42,8 @@ env.CORS_ORIGINS = `http://localhost:${PORT}`;
 env.BETTER_AUTH_SECRET = env.BETTER_AUTH_SECRET ?? "e2e-dev-secret-not-for-prod---0123456789abcdef";
 env.NODE_ENV = "development";
 env.NEXT_TELEMETRY_DISABLED = "1";
+// virtual-terminal.spec.ts covers the remote terminal, which is off unless flagged on.
+env.NEXT_PUBLIC_REMOTE_TERMINAL_ENABLED = env.NEXT_PUBLIC_REMOTE_TERMINAL_ENABLED ?? "true";
 
 // The dev/local Postgres may predate the latest schema (e.g. provider_keys.base_url),
 // so apply pending migrations before booting Next.
