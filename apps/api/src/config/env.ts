@@ -167,6 +167,14 @@ export const envSchema = z.object({
   RUNAWAY_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
   /** How long a paused key stays kill-switched before it resumes. */
   RUNAWAY_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(300),
+
+  // V1 AGENTS
+  /** "true" pauses every cloud agent run and schedule (jobs/platform-flags.ts). */
+  AGENTS_PAUSED: z.string().optional(),
+  /** Agent runs one workspace may have running at once; the rest wait their turn. */
+  AGENT_WORKSPACE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+  /** A running agent run with no heartbeat for this long is failed by the reaper. */
+  AGENT_RUN_STALE_MINUTES: z.coerce.number().int().min(1).default(15),
 });
 
 export type Env = z.infer<typeof envSchema>;

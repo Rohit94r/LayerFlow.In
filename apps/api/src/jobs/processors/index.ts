@@ -2,6 +2,7 @@ import type { Job } from "bullmq";
 import type { JobName } from "../queues";
 import { processAgent } from "./agent";
 import { processAgentMaintenance } from "./agent-maintenance";
+import { processAgentReaper } from "./agent-reaper";
 import { processAgentScheduled } from "./agent-scheduled";
 import { processBudgetAlerts } from "./budget-alerts";
 import { processCompare } from "./compare";
@@ -29,6 +30,7 @@ export const processors: Partial<Record<JobName, JobProcessor>> = {
   agent: processAgent,
   "agent-maintenance": processAgentMaintenance,
   "agent-scheduled": processAgentScheduled,
+  "agent-reaper": processAgentReaper,
   "embeddings-backfill": processEmbeddingsBackfill,
   orchestrate: processOrchestrate,
 };

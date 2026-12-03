@@ -3,6 +3,8 @@ import { Worker } from "bullmq";
 import { Hono } from "hono";
 import { logger } from "./config/logger";
 import { processors } from "./jobs/processors";
+import { rebuildAgentSchedules } from "./jobs/agent-schedules";
+import { reapStaleRuns } from "./jobs/processors/agent-reaper";
 import { closeQueues, DEFAULT_QUEUE, getQueue, registerScheduledJobs, type JobName } from "./jobs/queues";
 import {
   captureException,
@@ -75,12 +77,24 @@ worker.on("failed", (job, err) => {
   captureException(err, { jobId: job?.id, jobName: job?.name });
 });
 
-registerScheduledJobs()
-  .then(() => logger.info("repeatable jobs registered (usage-rollup, budget-alerts, weekly-digest)"))
-  .catch((err) => {
-    logger.error({ err }, "failed to register repeatable jobs");
-    captureException(err);
-  });
+/**
+ * Startup: platform schedulers, then every agent's scheduler rebuilt from
+ * Postgres (Redis may have lost them, or kept ones for deleted agents), then
+ * one reaper pass for runs a previous worker left `running`.
+ */
+async function startup(): Promise<void> {
+  await registerScheduledJobs();
+  logger.info("repeatable jobs registered (usage-rollup, budget-alerts, weekly-digest, agent-reaper)");
+  const schedules = await rebuildAgentSchedules();
+  logger.info(schedules, "agent schedules rebuilt from Postgres");
+  const reaped = await reapStaleRuns();
+  if (reaped.runs || reaped.participants) logger.warn(reaped, "stale agent runs reaped at startup");
+}
+
+startup().catch((err) => {
+  logger.error({ err }, "worker startup tasks failed");
+  captureException(err);
+});
 
 logger.info({ queue: DEFAULT_QUEUE }, "worker started");
 
