@@ -19,8 +19,8 @@
 # is one more reason nothing else publishes.
 #
 # Postgres: Neon (DATABASE_URL in .env) OR the local `postgres` service:
-#   LF_PROFILES=localdb   in /opt/layerflow/release.env   (see docs/DEPLOYMENT.md, D7)
-# Staging mail catcher:   LF_PROFILES=staging   (or "localdb,staging")
+#   COMPOSE_PROFILES=localdb   in /opt/layerflow/release.env   (docs/DEPLOYMENT.md, D7)
+# Staging mail catcher:   COMPOSE_PROFILES=staging   (or "localdb,staging")
 #
 # Limits follow overall.md §8.3. Total ~18 GB of limits on a 32 GB box, with
 # ~6 GB left to the OS and page cache.
@@ -202,7 +202,7 @@ services:
     mem_limit: 1536m
     logging: *logging
 
-  # Optional local Postgres (D7). Enable with LF_PROFILES=localdb and point
+  # Optional local Postgres (D7). Enable with COMPOSE_PROFILES=localdb and point
   # DATABASE_URL at postgres://layerflow:<POSTGRES_PASSWORD>@postgres:5432/layerflow
   postgres:
     image: pgvector/pgvector:0.8.7-pg16
