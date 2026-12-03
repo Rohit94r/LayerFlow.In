@@ -16,6 +16,7 @@ import {
 import {
   PLAN_DESCRIPTIONS,
   PLAN_FEATURES,
+  type PlanId,
 } from "@layerflow/contracts";
 
 /** The unexported types above come straight off the SDK client instance so
@@ -36,7 +37,7 @@ export interface CheckoutResult {
 }
 
 export interface SubscriptionStatusResult {
-  plan: "free" | BillingPlanId;
+  plan: PlanId;
   status: string;
   currentPeriodEnd: string | null;
   provider: "dodo" | null;
@@ -44,6 +45,10 @@ export interface SubscriptionStatusResult {
   active: boolean;
   /** Whether Dodo Payments is wired up (product IDs set in env). */
   configured: boolean;
+  /** "dodo" = paid, "admin" = granted in the admin panel, "default" = free. */
+  planSource: "dodo" | "admin" | "default";
+  /** Admin grant expiry (ISO); null = none or no expiry. */
+  planExpiresAt: string | null;
 }
 
 /** A payment.succeeded event rendered as an invoice row. */
@@ -124,7 +129,44 @@ export async function createCheckoutSession(
   return { checkoutUrl: session.checkout_url, sessionId: session.session_id };
 }
 
-/** Current subscription for a workspace (free plan unless a paid one exists). */
+/**
+ * A paid subscription stays usable this long past `current_period_end` while
+ * still "active": covers a renewal webhook that is late or lost.
+ */
+export const RENEWAL_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
+
+type SubscriptionRow = typeof subscriptions.$inferSelect;
+
+/** An admin grant applies until its expiry (null = no expiry). */
+export function isGrantActive(sub: SubscriptionRow, now = Date.now()): boolean {
+  return (
+    sub.planSource === "admin" &&
+    sub.plan !== "free" &&
+    (!sub.planExpiresAt || sub.planExpiresAt.getTime() > now)
+  );
+}
+
+/**
+ * Dodo access rules: "active" lasts to the period end plus a grace window;
+ * "cancelled" keeps access until the period it was paid for ends; on_hold,
+ * failed and expired have no access.
+ */
+function dodoAccess(sub: SubscriptionRow, now: number): boolean {
+  const end = sub.currentPeriodEnd?.getTime() ?? null;
+  if (sub.status === "active") return end == null || now <= end + RENEWAL_GRACE_MS;
+  if (sub.status === "cancelled") return end != null && now <= end;
+  return false;
+}
+
+/** A paying customer: a Dodo subscription that currently grants access. */
+export function isPayingSubscription(sub: SubscriptionRow, now = Date.now()): boolean {
+  return Boolean(sub.dodoSubscriptionId) && dodoAccess(sub, now);
+}
+
+/**
+ * Current plan for a workspace: an active admin grant, else a Dodo
+ * subscription within its period, else free.
+ */
 export async function getCurrentSubscription(
   workspaceId: string,
 ): Promise<SubscriptionStatusResult> {
@@ -133,28 +175,45 @@ export async function getCurrentSubscription(
   });
 
   const configured = isBillingConfigured();
+  const now = Date.now();
+  const base = {
+    currentPeriodEnd: sub?.currentPeriodEnd?.toISOString() ?? null,
+    provider: sub?.dodoSubscriptionId ? ("dodo" as const) : null,
+    providerSubscriptionId: sub?.dodoSubscriptionId ?? null,
+    configured,
+    planExpiresAt: sub?.planExpiresAt?.toISOString() ?? null,
+  };
 
-  if (!sub || sub.plan === "free") {
+  if (sub && isGrantActive(sub, now)) {
+    return { ...base, plan: sub.plan, status: "active", active: true, planSource: "admin" };
+  }
+
+  // Dodo sells one plan (pro). An expired admin grant falls back to it when
+  // the workspace also pays through Dodo.
+  // A non-free row without a recorded source predates plan_source and is
+  // Dodo-driven (the 0038 backfill marks those "dodo").
+  const paidPlan: PlanId | null =
+    sub && sub.planSource !== "admin" && sub.plan !== "free"
+      ? sub.plan
+      : sub?.planSource === "admin" && sub.dodoSubscriptionId
+        ? "pro"
+        : null;
+  if (!sub || !paidPlan) {
     return {
+      ...base,
       plan: "free",
       status: "active",
-      currentPeriodEnd: null,
-      provider: null,
-      providerSubscriptionId: null,
       active: false,
-      configured,
+      planSource: sub?.planSource === "admin" ? "admin" : "default",
     };
   }
 
-  const active = sub.status === "active";
   return {
-    plan: sub.plan,
+    ...base,
+    plan: paidPlan,
     status: sub.status,
-    currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
-    provider: sub.dodoSubscriptionId ? "dodo" : null,
-    providerSubscriptionId: sub.dodoSubscriptionId,
-    active,
-    configured,
+    active: dodoAccess(sub, now),
+    planSource: "dodo",
   };
 }
 
@@ -275,7 +334,7 @@ export async function handleWebhook(
   if (claimed.length === 0) return { eventId, type, deduplicated: true };
 
   try {
-    await applyWebhookEvent(event); // throws → 500 → Dodo retries
+    await applyWebhookEvent(event, eventTime(event, headers["webhook-timestamp"])); // throws → 500 → Dodo retries
   } catch (err) {
     // Release the claim so a retry can re-apply the event.
     await db.delete(billingEvents).where(eq(billingEvents.eventId, eventId)).catch(() => {});
@@ -283,6 +342,21 @@ export async function handleWebhook(
   }
 
   return { eventId, type, deduplicated: false };
+}
+
+/**
+ * When the event happened: Dodo's payload `timestamp`, else the signed
+ * webhook-timestamp header (seconds), else now. Used to drop stale events.
+ */
+function eventTime(event: DodoWebhookEvent, headerSeconds: string | undefined): Date {
+  const ts = (event as { timestamp?: unknown }).timestamp;
+  if (typeof ts === "string" || ts instanceof Date) {
+    const d = new Date(ts);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  const secs = Number(headerSeconds);
+  if (Number.isFinite(secs) && secs > 0) return new Date(secs * 1000);
+  return new Date();
 }
 
 /** Pull our workspace id out of the checkout metadata (best-effort). */
@@ -297,7 +371,7 @@ function resolveWorkspaceId(event: DodoWebhookEvent): string | null {
  * Apply a verified event to our data. Subscription life-cycle events drive the
  * `subscriptions` row; payment events fulfill/refresh an account once paid.
  */
-async function applyWebhookEvent(event: DodoWebhookEvent): Promise<void> {
+async function applyWebhookEvent(event: DodoWebhookEvent, eventAt: Date): Promise<void> {
   const type = (event as { type?: string }).type ?? "";
   const data = (event as unknown as { data?: Record<string, unknown> }).data ?? {};
   const metadata = (data.metadata as Record<string, unknown> | undefined) ?? {};
@@ -326,6 +400,7 @@ async function applyWebhookEvent(event: DodoWebhookEvent): Promise<void> {
         dodoCustomerId: customerId,
         dodoSubscriptionId: subscriptionId,
         currentPeriodEnd: nextBillingDate ? new Date(nextBillingDate) : undefined,
+        eventAt,
       });
     }
     return;
@@ -362,6 +437,7 @@ async function applyWebhookEvent(event: DodoWebhookEvent): Promise<void> {
     dodoCustomerId: customerId,
     dodoSubscriptionId: subscriptionId,
     currentPeriodEnd: nextBillingDate ? new Date(nextBillingDate) : undefined,
+    eventAt,
   });
 }
 
@@ -373,36 +449,80 @@ interface UpsertParams {
   dodoCustomerId: string | null;
   dodoSubscriptionId?: string | null;
   currentPeriodEnd?: Date;
+  /** When the event happened; older than the last applied event → ignored. */
+  eventAt: Date;
 }
 
-/** Idempotent upsert of the single subscription row per workspace. */
+/**
+ * Idempotent upsert of the single subscription row per workspace.
+ *
+ * Out-of-order delivery: an event older than the newest one already applied
+ * is ignored, so a late `payment.succeeded` cannot re-activate a cancelled
+ * plan. An active admin grant keeps its plan; Dodo events then only update
+ * the Dodo bookkeeping (status, ids, period end).
+ */
 async function upsertSubscription(p: UpsertParams): Promise<void> {
   const existing = await db.query.subscriptions.findFirst({
     where: (s, { eq }) => eq(s.workspaceId, p.workspaceId),
   });
+  if (existing?.lastEventAt && p.eventAt.getTime() < existing.lastEventAt.getTime()) {
+    logger.info(
+      { workspaceId: p.workspaceId, status: p.status, eventAt: p.eventAt, lastEventAt: existing.lastEventAt },
+      "ignored out-of-order Dodo event",
+    );
+    return;
+  }
+  const keepGrant = existing ? isGrantActive(existing) : false;
   // Never downgrade an existing plan because an event lacked plan metadata —
   // preserve the current plan (or derive from the purchased product).
-  const plan = p.plan ?? derivePlanFromProduct(p.productId ?? null) ?? existing?.plan ?? "pro";
+  const dodoPlan =
+    p.plan ??
+    derivePlanFromProduct(p.productId ?? null) ??
+    (existing?.planSource === "dodo" && existing.plan !== "free" ? existing.plan : "pro");
+  const planFields = keepGrant
+    ? {}
+    : { plan: dodoPlan, planSource: "dodo" as const, planExpiresAt: null };
+  const dodoFields = {
+    status: p.status,
+    dodoCustomerId: p.dodoCustomerId ?? existing?.dodoCustomerId ?? null,
+    dodoSubscriptionId: p.dodoSubscriptionId ?? existing?.dodoSubscriptionId ?? null,
+    // A cancel event may omit the billing date: keep the paid-through date.
+    currentPeriodEnd: p.currentPeriodEnd ?? existing?.currentPeriodEnd ?? null,
+    lastEventAt: p.eventAt,
+  };
   await db
     .insert(subscriptions)
-    .values({
-      workspaceId: p.workspaceId,
-      plan,
-      status: p.status,
-      dodoCustomerId: p.dodoCustomerId,
-      dodoSubscriptionId: p.dodoSubscriptionId ?? null,
-      currentPeriodEnd: p.currentPeriodEnd ?? null,
-    })
+    .values({ workspaceId: p.workspaceId, plan: dodoPlan, planSource: "dodo", ...dodoFields })
     .onConflictDoUpdate({
       target: subscriptions.workspaceId,
-      set: {
-        plan,
-        status: p.status,
-        dodoCustomerId: p.dodoCustomerId,
-        dodoSubscriptionId: p.dodoSubscriptionId ?? null,
-        currentPeriodEnd: p.currentPeriodEnd ?? null,
-        updatedAt: new Date(),
-      },
+      set: { ...planFields, ...dodoFields, updatedAt: new Date() },
+    });
+}
+
+/**
+ * Admin plan grant (admin panel → Users). `plan: "free"` removes a grant; the
+ * workspace then falls back to its Dodo subscription, if any.
+ */
+export async function grantPlan(
+  workspaceId: string,
+  plan: PlanId,
+  expiresAt: Date | null,
+): Promise<void> {
+  const existing = await db.query.subscriptions.findFirst({
+    where: (s, { eq }) => eq(s.workspaceId, workspaceId),
+  });
+  const fields =
+    plan === "free"
+      ? existing?.dodoSubscriptionId
+        ? { plan: "pro" as const, planSource: "dodo" as const, planExpiresAt: null }
+        : { plan: "free" as const, planSource: "default" as const, planExpiresAt: null }
+      : { plan, planSource: "admin" as const, planExpiresAt: expiresAt };
+  await db
+    .insert(subscriptions)
+    .values({ workspaceId, ...fields })
+    .onConflictDoUpdate({
+      target: subscriptions.workspaceId,
+      set: { ...fields, updatedAt: new Date() },
     });
 }
 
