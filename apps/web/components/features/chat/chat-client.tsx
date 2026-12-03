@@ -1,7 +1,8 @@
 "use client";
 
 import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import type {
   ChatEvent,
   ChatKeyHealth,
@@ -120,6 +121,9 @@ export function ChatClient() {
 
   // Onboarding + limit surfaces.
   const [noKeysDismissed, setNoKeysDismissed] = useState(false);
+  /** `?welcome=1` from onboarding step 2: point at step 3 (connect the CLI). */
+  const searchParams = useSearchParams();
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
   /** A refused request the user can act on: spend cap, suspension, paused AI. */
   const [block, setBlock] = useState<ChatBlock | null>(null);
   /** The project new chats are created in (POST /api/chat/sessions). */
@@ -840,6 +844,31 @@ export function ChatClient() {
                 ]}
               />
             </div>
+
+            {searchParams?.get("welcome") === "1" && active.projectId && !welcomeDismissed ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-brand/20 bg-brand/[0.06] px-4 py-2 text-[12.5px] text-ink md:px-5"
+              >
+                <span className="min-w-0 flex-1">
+                  Your project is ready and this chat uses its brief. Last step: connect the lf CLI to the same project.
+                </span>
+                <Link
+                  href={`/onboarding?step=cli&project=${encodeURIComponent(active.projectId)}`}
+                  className="shrink-0 font-semibold text-brand underline-offset-2 hover:underline"
+                >
+                  Connect the CLI →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setWelcomeDismissed(true)}
+                  aria-label="Dismiss setup hint"
+                  className="shrink-0 rounded text-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
 
             {/* Messages */}
             <div

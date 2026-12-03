@@ -14,6 +14,7 @@ import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { workspaceService } from "@/lib/services/workspace";
 import { agentsService } from "@/lib/services/agents";
 import { chatService } from "@/lib/services/chat";
+import { projectsService } from "@/lib/services/projects";
 import { memoryService } from "@/lib/services/memory";
 import { syncService } from "@/lib/services/sync";
 import { notificationsService } from "@/lib/services/notifications";
@@ -120,7 +121,7 @@ async function pendingApprovals(jobs: JobDto[]): Promise<PendingApproval[]> {
 }
 
 export default async function HomePage() {
-  const [costs, agents, sessions, memories, notifications, runs, syncOps, jobList] =
+  const [costs, agents, sessions, memories, notifications, runs, syncOps, jobList, projects] =
     await Promise.all([
       workspaceService.getCostAnalytics().catch(() => null),
       agentsService.list().catch(() => null),
@@ -130,6 +131,7 @@ export default async function HomePage() {
       listRecentRuns(5),
       syncService.operationsServer({ limit: 6 }).catch(() => null),
       jobsService.list({ limit: 20 }).catch(() => null),
+      projectsService.list().catch(() => null),
     ]);
 
   const ops = syncOps?.operations ?? null;
@@ -167,6 +169,22 @@ export default async function HomePage() {
         </div>
         <QuickSearch />
       </header>
+
+      {/* ── 0. First run: no project yet ─────────────────────────────── */}
+      {projects !== null && projects.length === 0 ? (
+        <Link
+          href="/onboarding"
+          className="flex items-center justify-between gap-4 rounded-2xl border border-brand/30 bg-brand/[0.06] px-5 py-4 transition hover:border-brand/60 focus-visible:outline-2 focus-visible:outline-brand"
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-ink">Finish setting up</p>
+            <p className="mt-0.5 text-xs text-muted">
+              Create a project, start your first chat in it and connect the lf CLI. About two minutes.
+            </p>
+          </div>
+          <span className="shrink-0 text-xs font-semibold text-brand">Continue setup →</span>
+        </Link>
+      ) : null}
 
       {/* ── 1. What needs you ─────────────────────────────────────────── */}
       {waiting.length > 0 ? (
