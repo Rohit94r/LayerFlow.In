@@ -30,16 +30,11 @@ frontend, backend, data, infrastructure.
 
 ## Product and strategy
 
-Not engineering reference — the thinking behind the product. Read these when
-you want to know *why*, not *how*.
-
 | Doc | What it is |
 |---|---|
-| [research.md](research.md) | The market reality check. Blunt, written 24 Sep |
-| [tech stack.md](tech%20stack.md) | Product and technical overview for partners |
-| [USER-CONVERSATIONS.md](USER-CONVERSATIONS.md) | Verbatim customer words. Still filling up |
-| [9octincubation.md](9octincubation.md) | Incubator working notes and build order |
-| [LayerFlow_Incubation_Proposal_4page.md](LayerFlow_Incubation_Proposal_4page.md) | The 4-page proposal |
+| [PRODUCT-V1.md](PRODUCT-V1.md) | The V1 master spec: what LayerFlow is and must do |
+| [V1-PLAN.md](V1-PLAN.md) | How V1 was split into work streams, and the tracker |
+| [business/](business/README.md) | Market research, incubation proposal and notes, user conversations |
 
 ## Deeper detail, per package
 

@@ -13,7 +13,7 @@
 | 2 | | | | | | |
 | 3 | | | | | | |
 
-## Good conversation openers (from research.md Appendix A)
+## Good conversation openers (from [market-research.md](market-research.md) Appendix A)
 
 - "Have you ever been surprised by an AI bill?"
 - "How do you currently keep track of what AI costs your clients?"
