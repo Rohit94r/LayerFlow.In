@@ -58,7 +58,7 @@ export default function TerminalPage() {
               ← Back to chat
             </Link>
             <Link
-              href="/keys"
+              href="/settings/keys"
               className="rounded-lg border border-border px-3 py-1.5 text-muted transition hover:border-brand/50 hover:text-brand"
             >
               API keys

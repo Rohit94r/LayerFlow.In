@@ -1,5 +1,5 @@
 import { CreditCard, Check, Zap, Shield } from "@/components/ui/icons";
-import { PageHeader } from "@/components/shared/page-header";
+import { SectionIntro } from "@/components/shared/page-header";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,8 +27,8 @@ export default async function BillingPage({
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Billing"
+      <SectionIntro
+        title="Plan & billing"
         description={
           isFree
             ? "Choose Pro to unlock unlimited gateway requests, cost exports, and full spend control."

@@ -1,14 +1,28 @@
 import { PageHeader } from "@/components/shared/page-header";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
-import { History } from "@/components/ui/icons";
+import { History, Layers } from "@/components/ui/icons";
 import { Timeline } from "@/components/features/history/timeline";
 import { SavedPromptsPanel } from "@/components/features/history/saved-prompts";
+import { JobsTable } from "@/components/features/jobs/jobs-table";
 import { workspaceService } from "@/lib/services/workspace";
 import { promptService } from "@/lib/services/prompts";
+import { jobsService } from "@/lib/services/jobs";
 
-export default async function HistoryPage() {
-  const [events, learnings, prompts] = await Promise.all([
+export const metadata = { title: "Activity" };
+
+/**
+ * Activity: what happened, in one place. Jobs (every unit of work from chat,
+ * terminal or an agent), the session timeline, what LayerFlow learned, and
+ * saved prompts. Jobs used to have their own page at /jobs, which now
+ * redirects here; a single job still opens at /jobs/[id].
+ */
+export default async function ActivityPage() {
+  const [jobs, events, learnings, prompts] = await Promise.all([
+    jobsService
+      .list({ limit: 50 })
+      .then((r) => r.jobs)
+      .catch(() => null),
     workspaceService.listTimeline(),
     workspaceService.listLearnings(),
     promptService.listPrompts().catch(() => []),
@@ -17,9 +31,28 @@ export default async function HistoryPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Work Ledger"
-        description="Every session, saved prompt, learning, decision and cost — one time-ordered record of your AI work."
+        title="Activity"
+        description="Every job, session, learning and saved prompt — one time-ordered record of your AI work."
       />
+
+      <Panel>
+        <PanelHeader title="Jobs" description="Each chat, terminal task and agent run, with its budget" />
+        {jobs === null ? (
+          <PanelBody>
+            <p className="text-sm text-muted">Jobs could not be loaded right now. Reload the page to try again.</p>
+          </PanelBody>
+        ) : jobs.length === 0 ? (
+          <PanelBody>
+            <EmptyState
+              icon={<Layers className="h-5 w-5" />}
+              title="No jobs yet"
+              description="A job is created when you chat, run a task from the CLI, or an agent runs."
+            />
+          </PanelBody>
+        ) : (
+          <JobsTable jobs={jobs} />
+        )}
+      </Panel>
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel className="lg:col-span-2">
@@ -38,7 +71,7 @@ export default async function HistoryPage() {
         </Panel>
 
         <Panel>
-          <PanelHeader title="Learning Memory" description="What LayerFlow remembered" />
+          <PanelHeader title="Learnings" description="What LayerFlow remembered" />
           <PanelBody className="space-y-3">
             {learnings.length ? (
               learnings.map((l) => (
@@ -57,7 +90,7 @@ export default async function HistoryPage() {
       </div>
 
       <Panel>
-        <PanelHeader title="Saved Prompts" description="Your reusable prompt library" />
+        <PanelHeader title="Saved prompts" description="Prompts you kept for reuse" />
         <PanelBody>
           <SavedPromptsPanel initial={prompts} />
         </PanelBody>

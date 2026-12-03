@@ -87,7 +87,7 @@ export function ChatAccessNotice({
                 <p className="mt-1 text-[11px] leading-relaxed text-muted">
                   Add an OpenAI, Claude, Gemini, DeepSeek or Groq key. Zero markup, your prices.
                 </p>
-                <Link href="/keys" className="mt-2.5 inline-block">
+                <Link href="/settings/keys" className="mt-2.5 inline-block">
                   <Button size="sm" variant="outline" icon={<ArrowRight className="h-3.5 w-3.5" />}>
                     Add a key
                   </Button>
@@ -186,7 +186,7 @@ export function ChatAccessNotice({
             </Link>
 
             <Link
-              href="/keys"
+              href="/settings/keys"
               className="rounded-xl border border-border bg-surface p-3 transition-colors hover:border-brand/40 focus-visible:outline-2 focus-visible:outline-brand"
             >
               <div className="flex items-center gap-2">
