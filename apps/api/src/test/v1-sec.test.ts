@@ -479,3 +479,22 @@ describe("D3 — remote terminal when enabled", () => {
     expect(((await res.json()) as Json).error.code).toBe("key_has_no_owner");
   });
 });
+
+// ── D9: AutoSubmit and the personal-Gmail path are gone ──────────
+
+describe("D9 — AutoSubmit removed", () => {
+  it("has no AutoSubmit route, schema export or Gmail sender", async () => {
+    const { app, createTestSession } = await setup();
+    const s = await createTestSession();
+    for (const path of ["/api/autosubmit/profile", "/api/autosubmit/history"]) {
+      expect((await app.request(path, { headers: { cookie: s.cookie } })).status).toBe(404);
+    }
+
+    const schema = await import("../db/schema");
+    expect(schema).not.toHaveProperty("formSubmissions");
+    expect(schema).not.toHaveProperty("userProfiles");
+
+    const email = await import("../services/email/gmail");
+    expect(Object.keys(email)).toEqual(["sendAgentRunSummaryEmail"]);
+  });
+});
