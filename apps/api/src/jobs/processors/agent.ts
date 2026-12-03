@@ -49,7 +49,7 @@ import { RUN_CANCELLED_MESSAGE } from "../../services/agents/agents";
 import { getProjectContextText } from "../../services/agents/project-context-hook";
 import { isServerAgentTool } from "../../services/agents/spec";
 import { settleAgentRunJob, startAgentRunJob } from "../../services/jobs/jobs";
-import { AGENTS_PAUSED_MESSAGE, isAgentsPaused } from "../platform-flags";
+import { agentWorkBlockedReason } from "../platform-flags";
 import { enqueue } from "../queues";
 
 export interface AgentJobPayload {
@@ -895,16 +895,17 @@ export async function processAgent(job: Job<AgentJobPayload>): Promise<void> {
 export async function runAgent(payload: AgentJobPayload): Promise<void> {
   const { agentRunId, agentId, workspaceId, userId } = payload;
 
-  if (await isAgentsPaused()) {
-    // Fail the run, don't retry it: retrying against a paused platform is a
-    // storm, and the person should see why nothing happened.
-    const [paused] = await db
+  const blocked = await agentWorkBlockedReason(workspaceId);
+  if (blocked) {
+    // Fail the run, don't retry it: retrying against a paused platform (or a
+    // suspended account) is a storm, and the person should see why nothing happened.
+    const [skipped] = await db
       .update(agentRuns)
-      .set({ status: "failed", errorMessage: AGENTS_PAUSED_MESSAGE, completedAt: new Date() })
+      .set({ status: "failed", errorMessage: blocked, completedAt: new Date() })
       .where(and(eq(agentRuns.id, agentRunId), eq(agentRuns.workspaceId, workspaceId), eq(agentRuns.status, "queued")))
       .returning();
-    if (paused) await settleAgentRunJob(paused, "failed", "agents paused");
-    logger.info({ agentRunId }, "agent run skipped: agents are paused by the operator");
+    if (skipped) await settleAgentRunJob(skipped, "failed", blocked);
+    logger.info({ agentRunId, reason: blocked }, "agent run skipped");
     return;
   }
 

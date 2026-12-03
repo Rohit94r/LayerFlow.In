@@ -4,7 +4,7 @@ import { logger } from "../../config/logger";
 import { db } from "../../db/client";
 import { agentRuns, agents } from "../../db/schema/agents";
 import { queueAgentRun } from "../../services/agents/agents";
-import { isAgentsPaused } from "../platform-flags";
+import { agentWorkBlockedReason } from "../platform-flags";
 
 /**
  * `agent-scheduled` processor (W3): fired by the per-agent BullMQ scheduler.
@@ -21,8 +21,9 @@ export interface AgentScheduledPayload {
 export async function processAgentScheduled(job: Job<AgentScheduledPayload>): Promise<void> {
   const { agentId, workspaceId } = job.data;
 
-  if (await isAgentsPaused()) {
-    logger.info({ agentId }, "scheduled run skipped: agents are paused by the operator");
+  const blocked = await agentWorkBlockedReason(workspaceId);
+  if (blocked) {
+    logger.info({ agentId, reason: blocked }, "scheduled run skipped");
     return;
   }
 

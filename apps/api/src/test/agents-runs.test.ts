@@ -233,6 +233,43 @@ describe("V1 agent runs", () => {
     expect((await listAgentRuns(s.workspaceId, agent.id)).length).toBe(before);
   });
 
+  it("admin agentsPaused setting pauses the worker; a suspended owner's runs are skipped", async () => {
+    const { runAgent } = await import("../jobs/processors/agent");
+    const { AGENTS_PAUSED_MESSAGE, OWNER_SUSPENDED_MESSAGE } = await import("../jobs/platform-flags");
+    const { updatePlatformSettings } = await import("../services/platform/settings");
+    const { invalidateSuspendedUsersCache } = await import("../services/platform/suspension");
+    const { users } = await import("../db/schema/auth");
+    const { db } = await import("../db/client");
+    const { eq } = await import("drizzle-orm");
+
+    const paused = await setup("AdminPaused");
+    const p = await queue(paused.s, paused.agent.id);
+    await updatePlatformSettings({ agentsPaused: true }, null);
+    try {
+      await runAgent(p.payload);
+      const row = await loadRun(p.run.id);
+      expect(row.status).toBe("failed");
+      expect(row.errorMessage).toBe(AGENTS_PAUSED_MESSAGE);
+    } finally {
+      await updatePlatformSettings({ agentsPaused: false }, null);
+    }
+
+    const susp = await setup("OwnerSuspended");
+    const q = await queue(susp.s, susp.agent.id);
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, susp.s.userId));
+    invalidateSuspendedUsersCache();
+    try {
+      await runAgent(q.payload);
+      const row = await loadRun(q.run.id);
+      expect(row.status).toBe("failed");
+      expect(row.errorMessage).toBe(OWNER_SUSPENDED_MESSAGE);
+      expect(M.executeRun).not.toHaveBeenCalled();
+    } finally {
+      await db.update(users).set({ suspendedAt: null }).where(eq(users.id, susp.s.userId));
+      invalidateSuspendedUsersCache();
+    }
+  });
+
   it("a scheduled fire queues one run with no user (storm guard on repeat)", async () => {
     const { processAgentScheduled } = await import("../jobs/processors/agent-scheduled");
     const { listAgentRuns } = await import("../services/agents/agents");
