@@ -1,26 +1,24 @@
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import ScrollReveal from "@/components/ScrollReveal";
 
 /**
- * Shared shell for every public page.
- *
- * These routes used to mount a second, unrelated chrome (marketing/Navbar +
- * landing/footer) that rendered in the dark dashboard theme, so they looked
- * nothing like the homepage. They now mount the exact navbar and footer the
- * landing page uses, wrapped in `.landing` — the class that carries the cream
- * marketing palette and the Satoshi/Fraunces type stack.
+ * Chrome for every public page: navbar, main, footer, wrapped in
+ * `.marketing` (see app/(marketing)/marketing.css), which pins the light
+ * marketing palette regardless of the dashboard theme.
  */
-export default function MarketingShell({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function MarketingShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="landing flex min-h-full flex-col">
-      <ScrollReveal />
+    <div className="marketing flex min-h-screen flex-col">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-white"
+      >
+        Skip to content
+      </a>
       <Navbar />
-      <main className="flex flex-1 flex-col">{children}</main>
+      <main id="main" className="flex flex-1 flex-col">
+        {children}
+      </main>
       <Footer />
     </div>
   );

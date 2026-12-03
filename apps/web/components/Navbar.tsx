@@ -1,71 +1,60 @@
 import Link from "next/link";
 import Logo from "./Logo";
+import { Menu } from "@/components/ui/icons";
+import { ButtonLink } from "@/components/marketing/Button";
+import { Container } from "@/components/marketing/Section";
+
+const LINKS = [
+  { href: "/docs", label: "Docs" },
+  { href: "/pricing", label: "Pricing" },
+  { href: "/blog", label: "Blog" },
+];
+
+const linkClass =
+  "rounded-md px-3 py-2 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-ink";
 
 export default function Navbar() {
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-3.5 z-50 flex justify-center px-4">
-      <nav className="pointer-events-auto flex items-center gap-1 rounded-[var(--radius-pill)] border border-hairline py-1.5 pl-3 pr-2 backdrop-blur-xl backdrop-saturate-150 transition-[box-shadow,background-color] duration-300 motion-reduce:transition-none bg-white/75 shadow-[0_2px_14px_rgba(249,115,22,0.08),0_1px_3px_rgba(0,0,0,0.04)]">
-        <Link className="mr-2 flex items-center no-underline" href="/">
-          <Logo size={26} />
-        </Link>
-        <div className="nav-links">
-          <Link
-            href="/#how"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            How it works
+    <header className="sticky top-0 z-50 border-b border-border bg-bg/85 backdrop-blur-md">
+      <Container>
+        <nav aria-label="Main" className="flex h-16 items-center gap-2">
+          <Link href="/" aria-label="LayerFlow home" className="mr-4 flex items-center">
+            <Logo />
           </Link>
-          <Link
-            href="/#terminal"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            Terminal
-          </Link>
-          <Link
-            href="/#features"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            Features
-          </Link>
-          <Link
-            href="/#pricing"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            Pricing
-          </Link>
-          <Link
-            href="/docs"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            Docs
-          </Link>
-          <Link
-            href="/blog"
-            className="rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            Blog
-          </Link>
-          <Link
-            href="/pricing/models"
-            className="nav-link-extra rounded-[var(--radius-pill)] px-3 py-1.5 text-[13px] text-text-secondary no-underline transition-colors hover:bg-orange-500/10 hover:text-orange-600 motion-reduce:transition-none"
-          >
-            Model prices
-          </Link>
-        </div>
-        <Link
-          className="group ml-2 flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[var(--radius-pill)] bg-accent py-2 pl-4 pr-2.5 text-[13px] text-white no-underline shadow-[0_2px_10px_rgba(249,115,22,0.4),inset_0_1px_0_rgba(255,255,255,0.3)] transition-all hover:-translate-y-px hover:bg-accent-deep hover:shadow-[0_6px_22px_rgba(249,115,22,0.5),inset_0_1px_0_rgba(255,255,255,0.3)] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-          style={{ fontWeight: "var(--font-weight-medium)" }}
-          href="/sign-up"
-        >
-          Start Coding
-          <span
-            aria-hidden="true"
-            className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-[11px] transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
-          >
-            →
-          </span>
-        </Link>
-      </nav>
-    </div>
+
+          <div className="hidden items-center gap-1 sm:flex">
+            {LINKS.map((l) => (
+              <Link key={l.href} href={l.href} className={linkClass}>
+                {l.label}
+              </Link>
+            ))}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
+            <Link href="/sign-in" className={`${linkClass} hidden sm:inline-flex`}>
+              Sign in
+            </Link>
+            <ButtonLink href="/sign-up">Get started</ButtonLink>
+
+            {/* Mobile menu: native <details>, so it works without client JS. */}
+            <details className="relative sm:hidden">
+              <summary
+                aria-label="Open menu"
+                className="flex h-9 w-9 items-center justify-center rounded-md text-ink hover:bg-surface-2"
+              >
+                <Menu size={20} />
+              </summary>
+              <div className="absolute right-0 top-11 flex w-48 flex-col rounded-xl border border-border bg-surface p-1.5 shadow-[var(--card-shadow)]">
+                {[...LINKS, { href: "/sign-in", label: "Sign in" }].map((l) => (
+                  <Link key={l.href} href={l.href} className={linkClass}>
+                    {l.label}
+                  </Link>
+                ))}
+              </div>
+            </details>
+          </div>
+        </nav>
+      </Container>
+    </header>
   );
 }
