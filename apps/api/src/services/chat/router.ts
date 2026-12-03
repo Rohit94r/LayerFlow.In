@@ -21,7 +21,8 @@ import { ownerUserId } from "../ai/providers/keys";
 import { generateTraceId } from "../ai/trace";
 import { enforceDemoLimit } from "../demo/demo-limits";
 import { estimateTokens } from "../intelligence/analyze";
-import { assertManagedAccess } from "../platform/access";
+import { aiPausedError, assertManagedAccess } from "../platform/access";
+import { getPlatformSettings } from "../platform/settings";
 import {
   computeModelCostMicro,
   getDefaultModelId,
@@ -370,20 +371,15 @@ export async function runChatMessage(input: {
     defaultModel: session.defaultModel,
   });
   if (!chosenModel) {
-    const failed = await insertChatMessage({
-      sessionId,
-      role: "assistant",
-      content: "",
-      errorCode: "no_provider",
-      errorMessage:
-        "No AI provider key is configured. Add your own under API Keys → Private own keys, then send again.",
-    });
-    await input.onEvent({
-      type: "error",
-      code: "no_provider",
-      message: "No AI provider key is configured. Add one under API Keys → Private own keys.",
-    });
-    void failed;
+    // No usable model. When the operator paused managed AI, say so: "add a
+    // key" would send people hunting for a setting that isn't the problem.
+    const paused = (await getPlatformSettings()).aiPaused;
+    const code = paused ? "ai_paused" : "no_provider";
+    const message = paused
+      ? aiPausedError().message
+      : "No AI provider key is configured. Add one under API Keys → Private own keys.";
+    await insertChatMessage({ sessionId, role: "assistant", content: "", errorCode: code, errorMessage: message });
+    await input.onEvent({ type: "error", code, message });
     return;
   }
 

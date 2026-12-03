@@ -202,6 +202,24 @@ describe.runIf(redisUp)("managed spend (D4)", () => {
       expect(refused.status).toBe(503);
       expect(await errorCode(refused)).toBe("ai_paused");
 
+      // Web chat says the AI is paused (not "add a provider key").
+      const { createApp } = await import("../app");
+      const app = createApp();
+      const chat = await app.request("/api/chat/sessions", {
+        method: "POST",
+        headers: { cookie: managed.cookie, "content-type": "application/json" },
+        body: "{}",
+      });
+      const chatId = ((await chat.json()) as { session: { id: string } }).session.id;
+      const sent = await app.request(`/api/chat/${chatId}/messages`, {
+        method: "POST",
+        headers: { cookie: managed.cookie, "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ content: "hello" }),
+      });
+      const stream = await sent.text();
+      expect(stream).toContain('"code":"ai_paused"');
+      expect(stream).not.toContain("no_provider");
+
       const byok = await newSession();
       await addByok(byok, "deepseek", "sk-own-deepseek-key-1234");
       const ok = await complete(byok.secret, { model: "deepseek-flash" });
