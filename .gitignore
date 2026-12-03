@@ -1,104 +1,63 @@
-# dependencies — pnpm (npm/yarn are not used in this repo)
+# Dependencies (pnpm only; npm and yarn are not used in this repo)
 node_modules/
 .pnpm-store/
 
-# Next.js standalone build output carries a copy of node_modules
-.next/standalone/node_modules/
-
-# next.js
+# Build output
 .next/
 out/
 dist/
-
-# playwright
-**/test-results/
-**/playwright-report/
-**/playwright/.cache/
-
-# production
 build/
-
-# misc
-*.log
-.DS_Store
-**/.DS_Store
-*.pem
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# env / secrets
-.env
-.env.*
-!.env.production.example
-!.env.example
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.production
-.vercel.env
-*.env
-!*.env.example
-
-# typescript / tooling
+coverage/
 *.tsbuildinfo
 next-env.d.ts
 .turbo/
+
+# Go CLI build output (terminal/Makefile, goreleaser)
+terminal/bin/
+terminal/dist/
+terminal/lf
+
+# Tests
+**/test-results/
+**/playwright-report/
+**/playwright/.cache/
+.playwright-cli/
+
+# Env files and secrets. Only the *.example templates are committed: they
+# document what each service needs, with names and no values.
+.env*
+*.env
+!.env.example
+!.env.production.example
+*.pem
 .vercel/
 
-# IDE / OS
+# Local runtime data. Redis writes dump.rdb / appendonlydir/ into whatever
+# directory it was started from; start it with --dir /tmp instead.
+dump.rdb
+appendonlydir/
+apps/api/.data/
+
+# Logs
+*.log
+
+# OS and editors
+.DS_Store
+Thumbs.db
 .idea/
 *.swp
 *.swo
-Thumbs.db
 
-# deployment secrets. `.env.example` files ARE committed — they are the
-# documentation of what each service needs.
-*.env
-!.env.example
-.vercel.env
-fly.env
-
-# local reference only (do not commit)
-images/
-
-# local API uploads
-apps/api/.data/
-
-# local runtime artifacts. Redis writes dump.rdb into whatever directory it
-# was started from, which is the repo root when run by hand. Start it elsewhere
-# (redis-server --dir /tmp) rather than relying on this line to hide it.
-dump.rdb
-# Redis 7 with appendonly yes writes the AOF here, same story as dump.rdb.
-appendonlydir/
-terminal/bin/
-terminal/dist/
-
-# built terminal binary (local build output)
-terminal/lf
-
-# scratch / status notes
-COMPLETE
-
-# opencode reference checkout (used for TUI port, not part of the product)
-opencode/
-
-# local scratch (never commit)
-.tmp-*
-.tmp-state.txt
-.tmp-dbg-*.txt
-.tmp-batch-*.sh
-.clean-check.txt
-batch-14.log
-.mv1.log
-mv1.log
+# Claude Code: per-user settings and agent worktrees
+.claude/settings.local.json
+.claude/worktrees/
 
 # Python bytecode (infra/apply-caddy-route.py)
 __pycache__/
 *.pyc
 
-# macOS
-.DS_Store
+# Local scratch (never commit)
+images/
+opencode/
+COMPLETE
+.tmp-*
