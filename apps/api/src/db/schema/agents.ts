@@ -13,6 +13,7 @@ import { sql } from "drizzle-orm";
 import { createdAtOnly, idColumn, microDollars, timestamps } from "./_helpers";
 import { users } from "./auth";
 import { files } from "./files";
+import { jobAgents, jobs } from "./jobs";
 import { workspaces } from "./tenancy";
 import { projects } from "./workspace";
 
@@ -146,9 +147,9 @@ export const agentRuns = pgTable(
      * is attributable and budgeted even when nobody is watching — which is
      * precisely the case the kill switch exists for.
      */
-    jobId: text("job_id"),
+    jobId: text("job_id").references(() => jobs.id, { onDelete: "set null" }),
     /** Job participant row, for per-agent cost attribution. */
-    jobAgentId: text("job_agent_id"),
+    jobAgentId: text("job_agent_id").references(() => jobAgents.id, { onDelete: "set null" }),
     /** Chat session this run continues, when it was started from a thread. */
     sessionId: text("session_id"),
     input: text("input").notNull(),
@@ -168,10 +169,17 @@ export const agentRuns = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
     /** Copied from the agent when the run is created, so project context survives agent edits. */
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /** Touched by the worker between steps; the stale-run reaper fails a run whose heartbeat stopped. */
+    heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
+    /** Set by the cancel endpoint; the worker checks it between steps. */
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+    /** Claimed before the summary email is sent, so a run emails once. */
+    emailSentAt: timestamp("email_sent_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
     index("ai_agent_runs_agent_id_idx").on(t.agentId),
+    index("ai_agent_runs_workspace_status_idx").on(t.workspaceId, t.status),
     index("ai_agent_runs_project_id_idx").on(t.projectId),
     index("ai_agent_runs_workspace_id_idx").on(t.workspaceId),
     index("ai_agent_runs_status_idx").on(t.status),
