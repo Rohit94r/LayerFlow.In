@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/layerflow/terminal/internal/audit"
-	"github.com/layerflow/terminal/internal/auth"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/session"
@@ -312,8 +311,9 @@ func runDoctor(checkAudit bool) error {
 		}
 	}
 
-	// Keychain has a stored refresh token OR a platform API key.
-	if auth.New().IsAuthenticated() || (func() bool { k, err := auth.GetAPIKey(); return err == nil && strings.TrimSpace(k) != "" })() {
+	// A platform key is available (LF_API_KEY, keyring or config file).
+	authCfg, _ := config.Load("")
+	if _, err := cloud.ResolveAPIKey(authCfg); err == nil {
 		reports = append(reports, report{"authentication", "signed in", nil, lvlPass})
 	} else {
 		reports = append(reports, report{"authentication", "not signed in", errors.New("run `lf login`"), lvlWarn})

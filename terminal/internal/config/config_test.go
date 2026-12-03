@@ -106,3 +106,25 @@ func TestUserConfigStillSetsAPIURL(t *testing.T) {
 		t.Errorf("api_url = %q", cfg.APIURL)
 	}
 }
+
+func TestClearAPIKeyKeepsOtherSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, ".config", "layerflow", "config.yaml")
+	writeYAML(t, path, "api_key: lf_live_secret\nmodel: m1\n")
+
+	if err := ClearAPIKey(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIKey != "" || cfg.Model != "m1" {
+		t.Errorf("after ClearAPIKey: api_key=%q model=%q", cfg.APIKey, cfg.Model)
+	}
+	if err := ClearAPIKey(); err != nil {
+		t.Errorf("second ClearAPIKey: %v", err)
+	}
+}

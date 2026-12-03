@@ -11,6 +11,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -359,4 +360,33 @@ func (c *Config) Save() error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+// ClearAPIKey removes api_key from the user config file (lf logout). Other
+// settings are kept; a missing file or key is not an error.
+func ClearAPIKey() error {
+	path, err := userConfigPath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["api_key"]; !ok {
+		return nil
+	}
+	delete(raw, "api_key")
+	out, err := yaml.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0o600)
 }

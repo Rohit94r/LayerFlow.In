@@ -1,81 +1,34 @@
-// Package auth provides device-code OAuth authentication and OS keyring
-// integration for LayerFlow.
+// Package auth stores the workspace API key in the OS keyring and runs the
+// browser device-code login against the LayerFlow API.
 package auth
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/zalando/go-keyring"
 )
 
 const (
-	keyringService  = "layerflow-lf"
-	keyringUser     = "default"
-	keyringAPIKey   = "api-key"
-	tokenTTLBuffer  = 30 * seconds
-	defaultPollWait = 5
+	keyringService = "layerflow-lf"
+	keyringAPIKey  = "api-key"
+	// keyringLegacy held the refresh token of an older login flow; logout
+	// still clears it.
+	keyringLegacy = "default"
+
+	// ClientID identifies the CLI to the device flow.
+	ClientID = "layerflow-lf-cli"
+
+	defaultInterval = 5 * time.Second
+	slowDownStep    = 5 * time.Second
 )
-
-const seconds = time.Second
-
-// DeviceAuthURL is the base URL for the device authorization endpoint.
-var DeviceAuthURL = "https://layerflow.dev/api/v1/auth/device"
-
-// TokenURL is the base URL for the token endpoint.
-var TokenURL = "https://layerflow.dev/api/v1/auth/token"
-
-// ClientID is the public OAuth client ID.
-var ClientID = "layerflow-lf-cli"
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Auth manages device-code OAuth lifecycle.
-type Auth struct {
-	mu      sync.Mutex
-	token   *tokenPair
-	refresh string
-	client  *http.Client
-}
-
-// tokenPair holds access and refresh tokens.
-type tokenPair struct {
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	TokenType    string    `json:"token_type"`
-}
-
-// DeviceCodeResponse represents the device authorization response.
-type DeviceCodeResponse struct {
-	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	ExpiresIn       int    `json:"expires_in"`
-	Interval        int    `json:"interval"`
-}
-
-// TokenResponse represents the token response.
-type TokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int    `json:"expires_in"`
-	TokenType    string `json:"token_type"`
-}
-
-// New creates a new Auth instance. It attempts to load a stored refresh token.
-func New() *Auth {
-	a := &Auth{client: &http.Client{Timeout: 30 * seconds}}
-	a.refresh, _ = keyring.Get(keyringService, keyringUser)
-	return a
-}
 
 // GetAPIKey returns the stored workspace API key (lf_live_...), if any.
 func GetAPIKey() (string, error) {
@@ -87,201 +40,161 @@ func SetAPIKey(key string) error {
 	return keyring.Set(keyringService, keyringAPIKey, key)
 }
 
-// ClearAPIKey removes the stored workspace API key from the keyring.
+// ClearAPIKey removes the stored API key (and any legacy refresh token).
+// A key that was never stored is not an error.
 func ClearAPIKey() error {
-	return keyring.Delete(keyringService, keyringAPIKey)
+	_ = keyring.Delete(keyringService, keyringLegacy)
+	if err := keyring.Delete(keyringService, keyringAPIKey); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
-// AccessToken returns the workspace API key (lf_live_...) obtained from a
-// successful device-code login, or "" when no session is held. The server
-// mints this key on device approval and returns it as the OAuth access_token,
-// so the rest of the CLI can read it as a normal platform key.
-func (a *Auth) AccessToken() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.token == nil {
-		return ""
-	}
-	return a.token.AccessToken
+// Device-flow outcomes the caller may want to tell apart.
+var (
+	ErrDenied  = errors.New("the login request was denied in the browser")
+	ErrExpired = errors.New("the login code expired before it was approved")
+)
+
+// DeviceCode is the server's answer to POST /api/v1/auth/device.
+type DeviceCode struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int    `json:"expires_in"`
+	Interval                int    `json:"interval"`
 }
 
-// IsAuthenticated returns true if a valid or refreshable session exists.
-func (a *Auth) IsAuthenticated() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if a.token != nil && time.Now().Before(a.token.ExpiresAt) {
-		return true
-	}
-	return a.refresh != ""
+// DeviceFlow runs the device-code login of apps/api/src/routes/auth/device.ts:
+// request a code, show the approval link, poll /token until the user approves
+// in the browser, and return the workspace API key the server mints.
+type DeviceFlow struct {
+	BaseURL string       // LayerFlow API base, e.g. https://layerflow.dev
+	HTTP    *http.Client // nil: a client with a 30s timeout
+	// Sleep waits between polls; nil uses a timer. Tests make it instant.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-// Token returns a valid access token, refreshing or re-authenticating as needed.
-func (a *Auth) Token() (string, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	// Return cached valid token.
-	if a.token != nil && time.Now().Before(a.token.ExpiresAt.Add(-tokenTTLBuffer)) {
-		return a.token.AccessToken, nil
-	}
-
-	// Try refresh.
-	if a.refresh != "" {
-		if err := a.refreshToken(); err != nil {
-			slog.Warn("refresh failed, falling back to device code", "err", err)
-		} else {
-			return a.token.AccessToken, nil
-		}
-	}
-
-	return "", fmt.Errorf("not authenticated — run `lf auth login`")
-}
-
-// Login initiates the device-code OAuth flow and blocks until the user
-// authorises or the device code expires.
-func (a *Auth) Login() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	resp, err := a.startDeviceFlow()
-	if err != nil {
-		return fmt.Errorf("start device flow: %w", err)
-	}
-
-	fmt.Fprintf(os.Stderr, "\nTo authenticate, open:\n  %s\n", resp.VerificationURI)
-	fmt.Fprintf(os.Stderr, "Enter code: %s\n\n", resp.UserCode)
-
-	interval := resp.Interval
-	if interval <= 0 {
-		interval = defaultPollWait
-	}
-
-	expires := time.Now().Add(time.Duration(resp.ExpiresIn) * seconds)
-	for time.Now().Before(expires) {
-		time.Sleep(time.Duration(interval) * seconds)
-
-		tok, err := a.pollToken(resp.DeviceCode)
-		if err != nil {
-			return fmt.Errorf("poll token: %w", err)
-		}
-		if tok != nil {
-			a.token = &tokenPair{
-				AccessToken:  tok.AccessToken,
-				RefreshToken: tok.RefreshToken,
-				ExpiresAt:    time.Now().Add(time.Duration(tok.ExpiresIn) * seconds),
-				TokenType:    tok.TokenType,
-			}
-			a.refresh = tok.RefreshToken
-			return a.storeRefreshToken(tok.RefreshToken)
-		}
-	}
-
-	return fmt.Errorf("device code expired")
-}
-
-// Logout clears the stored refresh token and in-memory token.
-func (a *Auth) Logout() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	a.token = nil
-	a.refresh = ""
-	return keyring.Delete(keyringService, keyringUser)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-func (a *Auth) startDeviceFlow() (*DeviceCodeResponse, error) {
-	data := url.Values{
-		"client_id": {ClientID},
-		"scope":     {"openid profile"},
-	}
-	resp, err := a.client.PostForm(DeviceAuthURL, data)
+// Start requests a device code. Relative verification links (the server
+// builds them from the request's Origin, which the CLI does not send) are
+// resolved against BaseURL.
+func (f *DeviceFlow) Start(ctx context.Context) (*DeviceCode, error) {
+	var dc DeviceCode
+	status, body, err := f.post(ctx, "/api/v1/auth/device", url.Values{"client_id": {ClientID}})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("device auth returned %d: %s", resp.StatusCode, body)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("device login returned %d: %s", status, body)
 	}
-
-	var dc DeviceCodeResponse
-	if err := json.NewDecoder(resp.Body).Decode(&dc); err != nil {
-		return nil, fmt.Errorf("decode device code response: %w", err)
+	if err := json.Unmarshal(body, &dc); err != nil || dc.DeviceCode == "" {
+		return nil, fmt.Errorf("unexpected device login response: %s", body)
 	}
+	dc.VerificationURI = f.absolute(dc.VerificationURI)
+	dc.VerificationURIComplete = f.absolute(dc.VerificationURIComplete)
 	return &dc, nil
 }
 
-func (a *Auth) pollToken(deviceCode string) (*TokenResponse, error) {
-	data := url.Values{
+// Wait polls until the code is approved, denied or expired, and returns the
+// API key.
+func (f *DeviceFlow) Wait(ctx context.Context, dc *DeviceCode) (string, error) {
+	interval := time.Duration(dc.Interval) * time.Second
+	if interval <= 0 {
+		interval = defaultInterval
+	}
+	expiresIn := time.Duration(dc.ExpiresIn) * time.Second
+	if expiresIn <= 0 {
+		expiresIn = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, expiresIn)
+	defer cancel()
+
+	form := url.Values{
 		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
-		"device_code": {deviceCode},
+		"device_code": {dc.DeviceCode},
 		"client_id":   {ClientID},
 	}
-	resp, err := a.client.PostForm(TokenURL, data)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-		var tok TokenResponse
-		if err := json.Unmarshal(body, &tok); err != nil {
-			return nil, fmt.Errorf("decode token: %w", err)
+	for {
+		if err := f.sleep(ctx, interval); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return "", ErrExpired
+			}
+			return "", err
 		}
-		return &tok, nil
+		status, body, err := f.post(ctx, "/api/v1/auth/token", form)
+		if err != nil {
+			if ctx.Err() != nil {
+				continue // the next sleep reports expiry/cancel
+			}
+			return "", err
+		}
+		var tok struct {
+			AccessToken string `json:"access_token"`
+			Error       string `json:"error"`
+		}
+		_ = json.Unmarshal(body, &tok)
 
-	case http.StatusConflict, http.StatusRequestTimeout:
-		// authorization_pending or slow_down — caller should retry.
-		return nil, nil
-
-	default:
-		return nil, fmt.Errorf("token poll returned %d: %s", resp.StatusCode, body)
+		switch {
+		case status == http.StatusOK && tok.AccessToken != "":
+			return tok.AccessToken, nil
+		case tok.Error == "authorization_pending":
+		case tok.Error == "slow_down":
+			interval += slowDownStep
+		case tok.Error == "access_denied" || status == http.StatusForbidden:
+			return "", ErrDenied
+		case tok.Error == "expired" || tok.Error == "expired_token":
+			return "", ErrExpired
+		default:
+			return "", fmt.Errorf("device login poll returned %d: %s", status, body)
+		}
 	}
 }
 
-func (a *Auth) refreshToken() error {
-	data := url.Values{
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {a.refresh},
-		"client_id":     {ClientID},
-	}
-	resp, err := a.client.PostForm(TokenURL, data)
+func (f *DeviceFlow) post(ctx context.Context, path string, form url.Values) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(f.BaseURL, "/")+path, strings.NewReader(form.Encode()))
 	if err != nil {
-		return err
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	client := f.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("refresh returned %d: %s", resp.StatusCode, body)
-	}
-
-	var tok TokenResponse
-	if err := json.Unmarshal(body, &tok); err != nil {
-		return fmt.Errorf("decode refresh response: %w", err)
-	}
-
-	a.token = &tokenPair{
-		AccessToken:  tok.AccessToken,
-		RefreshToken: tok.RefreshToken,
-		ExpiresAt:    time.Now().Add(time.Duration(tok.ExpiresIn) * seconds),
-		TokenType:    tok.TokenType,
-	}
-	a.refresh = tok.RefreshToken
-	return a.storeRefreshToken(tok.RefreshToken)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, body, err
 }
 
-func (a *Auth) storeRefreshToken(refresh string) error {
-	if err := keyring.Set(keyringService, keyringUser, refresh); err != nil {
-		slog.Warn("failed to store refresh token in keyring", "err", err)
+func (f *DeviceFlow) absolute(link string) string {
+	if link == "" {
+		return ""
 	}
-	return nil
+	u, err := url.Parse(link)
+	if err != nil || u.IsAbs() {
+		return link
+	}
+	base, err := url.Parse(strings.TrimRight(f.BaseURL, "/") + "/")
+	if err != nil {
+		return link
+	}
+	return base.ResolveReference(u).String()
+}
+
+func (f *DeviceFlow) sleep(ctx context.Context, d time.Duration) error {
+	if f.Sleep != nil {
+		return f.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
