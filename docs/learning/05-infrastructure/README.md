@@ -8,6 +8,13 @@ Everything in this chapter is about **one shared VPS**. There is no orchestrator
 no cluster, no managed runtime. Four containers, one reverse proxy, one DNS
 record you still have to change yourself.
 
+> **Historical.** This chapter describes the old shared 2-vCPU box
+> (`compose.vps.yml`, ports 3200/3100, a Caddy owned by someone else). The
+> KVM 8 setup is different: Caddy runs in the stack, only it publishes ports,
+> and there is an optional local Postgres. The current runbook is
+> [`../../DEPLOYMENT.md`](../../DEPLOYMENT.md). The Docker, Compose, Caddy and
+> Linux concepts here still apply.
+
 ---
 
 ## Files in this chapter

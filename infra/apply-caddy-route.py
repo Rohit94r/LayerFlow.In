@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# LEGACY: old shared-box deploy only. The KVM 8 uses infra/compose.kvm8.yml
+# and scripts/deploy.sh (docs/DEPLOYMENT.md). Delete once the move is done.
+
 """
 Add the LayerFlow route to the running Caddy, without sudo.
 

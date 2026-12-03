@@ -7,6 +7,13 @@ Every claim here was read out of this repository. Every file path exists, every
 version matches `package.json`, every command was run. If a statement disagrees
 with the code, the code is right and this file has a bug.
 
+> **Written in October 2026, before V1.** The chapters describe the code and
+> hosting of that time: the old shared 2-vCPU box (ports 3200/3100, a borrowed
+> Caddy) and some leftover Vercel code paths. Production now runs on one
+> Hostinger KVM 8 with `infra/compose.kvm8.yml`. For how it runs today, read
+> [`../DEPLOYMENT.md`](../DEPLOYMENT.md) and
+> [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md); the concepts here still apply.
+
 ---
 
 ## How to use this

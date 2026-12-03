@@ -1,12 +1,13 @@
 # LayerFlow API Reference
 
-The API is a Hono app in `apps/api`. In production it runs either **same-origin**
-behind the Next.js app (Mode A, current setup on Vercel) or as a **standalone API
-host** (Mode B, Fly.io / Render / Railway). See `docs/DEPLOYMENT.md` §2 for the two
-modes. All paths below are relative to the API host:
+The API is a Hono app in `apps/api`. In production the same app is served two
+ways on the one VPS (see [`DEPLOYMENT.md`](DEPLOYMENT.md) §2.2–2.3). All paths
+below are relative to either host:
 
-- **Mode A:** `https://layerflow.dev`
-- **Mode B:** `https://api.layerflow.dev` (or your host)
+- **`https://layerflow.dev`**: in-process inside the Next.js app (`lf-web`).
+  This is what the browser and the `lf` CLI use.
+- **`https://api.layerflow.dev`**: the standalone `lf-api` container. Optional,
+  for direct API access and debugging.
 
 ## Conventions
 

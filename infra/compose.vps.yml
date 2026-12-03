@@ -1,8 +1,7 @@
-# Deploy topology — ONE box, everything.
-#
-# This file is the map. Read it before changing anything about deployment,
-# because the previous split (Fly + Vercel + Neon + Upstash) made it unclear
-# which box owned what.
+# LEGACY: the old shared 2-vCPU box, used with scripts/deploy-vps.sh.
+# Production on the Hostinger KVM 8 uses infra/compose.kvm8.yml instead
+# (runbook: docs/DEPLOYMENT.md). Delete this file once the KVM 8 serves
+# layerflow.dev.
 #
 # ┌──────────────────────────── VPS ────────────────────────────┐
 # │                                                                │

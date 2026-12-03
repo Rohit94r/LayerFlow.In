@@ -1,3 +1,6 @@
+# LEGACY: old shared-box deploy only. The KVM 8 uses infra/compose.kvm8.yml
+# and scripts/deploy.sh (docs/DEPLOYMENT.md). Delete once the move is done.
+#
 # Caddy routing for LayerFlow.
 #
 # THIS FILE IS A SNIPPET. It must be merged into /etc/caddy/Caddyfile, which is

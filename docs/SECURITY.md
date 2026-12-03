@@ -25,7 +25,7 @@ checklist. Operational setup (which host to use, SSL, backup policy) is in
 | API keys | HMAC-SHA256 hash of the key, constant-time comparison (`timingSafeEqual`). |
 | Dodo webhook | Verified with `webhook-id` + `webhook-signature` + `webhook-timestamp` headers using `DODO_PAYMENTS_WEBHOOK_KEY`. |
 
-**Never commit `.env`, `.vercel.env`, or any secret.** A leaked key is a
+**Never commit a `.env` file or any secret.** A leaked key is a
 security incident — rotate it, then follow the checklist below.
 
 ## Transport & headers

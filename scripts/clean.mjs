@@ -20,7 +20,6 @@ const ROOT = resolve(import.meta.dirname, "..");
 const BUILD_DIRS = [
   ".next",
   ".turbo",
-  ".vercel",
   "dist",
   "out",
   "build",
@@ -96,8 +95,10 @@ for (const group of WORKSPACE_GLOBS) {
   }
 }
 
-// The Go CLI build output.
-await remove("terminal/lf", join(ROOT, "terminal", "lf"));
+// The Go CLI build output (make build, goreleaser, a plain `go build`).
+for (const out of ["bin", "dist", "lf"]) {
+  await remove(`terminal/${out}`, join(ROOT, "terminal", out));
+}
 
 if (all) {
   // --all is the only destructive path, so it says so.

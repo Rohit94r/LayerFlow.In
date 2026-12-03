@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# LEGACY: old shared-box deploy only. The KVM 8 uses infra/compose.kvm8.yml
+# and scripts/deploy.sh (docs/DEPLOYMENT.md). Delete once the move is done.
+
 # Is LayerFlow actually up?
 #
 # Checks the things a `docker ps` cannot. A container can be "Up" for a week

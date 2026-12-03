@@ -37,5 +37,5 @@ docker compose -f infra/compose.local-e2e.yml down -v
 `install-caddy-cron.sh` (with `scripts/deploy-vps.sh` and
 `scripts/check-vps.sh`) ran LayerFlow on a shared 2-vCPU box whose Caddy
 belonged to someone else, by patching routes through Caddy's admin API. None of
-it is used on the KVM 8. Kept only until the move is done; then delete them,
-and the `deploy:vps` / `check:vps` scripts in the root `package.json`.
+it is used on the KVM 8. Kept only until the KVM 8 serves `layerflow.dev`;
+then delete them and the `check:prod` script in the root `package.json`.
