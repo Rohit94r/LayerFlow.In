@@ -16,7 +16,8 @@
 #
 # Knobs (environment variables when you run `up`):
 #   E2E_RATE_LIMIT_ENABLED=false        turn the per-IP/per-user limiters off (load tests)
-#   E2E_DEMO_DAILY_MSGS_PER_USER=0      lift the free daily message cap (load tests)
+#   E2E_DEMO_DAILY_MSGS_PER_USER=0 E2E_DEMO_DAILY_MSGS_GLOBAL=0
+#                                       lift the free daily message caps (load tests)
 #   E2E_REQUIRE_EMAIL_VERIFICATION=false
 
 name: layerflow-e2e
@@ -57,6 +58,7 @@ x-app-env: &app-env
   KIMI_MODEL: kimi-k2
   RATE_LIMIT_ENABLED: ${E2E_RATE_LIMIT_ENABLED:-true}
   DEMO_DAILY_MSGS_PER_USER: ${E2E_DEMO_DAILY_MSGS_PER_USER:-20}
+  DEMO_DAILY_MSGS_GLOBAL: ${E2E_DEMO_DAILY_MSGS_GLOBAL:-1000}
 
 x-logging: &logging
   driver: json-file
