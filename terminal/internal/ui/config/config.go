@@ -62,6 +62,8 @@ type Config struct {
 	// JobID pins this app session to one unified job (Phase 2). Empty means
 	// the session is not attributed to a job.
 	JobID string `json:"jobId,omitempty"`
+	// ProjectName is the linked LayerFlow project shown in the status bar.
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 var current *Config

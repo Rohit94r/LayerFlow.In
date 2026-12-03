@@ -1,23 +1,19 @@
 package chat
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/layerflow/terminal/internal/ui/agent"
-	"github.com/layerflow/terminal/internal/ui/config"
 	"github.com/layerflow/terminal/internal/ui/diff"
 	"github.com/layerflow/terminal/internal/ui/message"
 	"github.com/layerflow/terminal/internal/ui/models"
 	"github.com/layerflow/terminal/internal/ui/styles"
 	"github.com/layerflow/terminal/internal/ui/theme"
-	"github.com/layerflow/terminal/internal/ui/tools"
 )
 
 type uiMessageType int
@@ -28,6 +24,7 @@ const (
 	toolMessageType
 
 	maxResultHeight = 10
+	maxDiffHeight   = 20
 )
 
 type uiMessage struct {
@@ -201,16 +198,8 @@ func renderAssistantMessage(
 		position++
 	}
 
-	for i, toolCall := range msg.ToolCalls() {
-		toolCallContent := renderToolMessage(
-			toolCall,
-			allMessages,
-			messagesService,
-			focusedUIMessageId,
-			false,
-			width,
-			i+1,
-		)
+	for _, toolCall := range msg.ToolCalls() {
+		toolCallContent := renderToolMessage(toolCall, allMessages, width, position)
 		messages = append(messages, toolCallContent)
 		position += toolCallContent.height
 		position++ // for the space
@@ -265,58 +254,61 @@ func findToolResponse(toolCallID string, futureMessages []message.Message) *mess
 	return nil
 }
 
+// toolMeta is what the backend stores in ToolResult.Metadata.
+type toolMeta struct {
+	Diff   string `json:"diff"`
+	Path   string `json:"path"`
+	Denied bool   `json:"denied"`
+}
+
+func parseToolMeta(s string) toolMeta {
+	var m toolMeta
+	_ = json.Unmarshal([]byte(s), &m)
+	return m
+}
+
 func toolName(name string) string {
 	switch name {
-	case agent.AgentToolName:
-		return "Task"
-	case tools.BashToolName:
-		return "Bash"
-	case tools.EditToolName:
-		return "Edit"
-	case tools.FetchToolName:
-		return "Fetch"
-	case tools.GlobToolName:
-		return "Glob"
-	case tools.GrepToolName:
-		return "Grep"
-	case tools.LSToolName:
+	case "read_file":
+		return "Read"
+	case "list_dir":
 		return "List"
-	case tools.SourcegraphToolName:
-		return "Sourcegraph"
-	case tools.ViewToolName:
-		return "View"
-	case tools.WriteToolName:
+	case "search_files":
+		return "Find"
+	case "grep":
+		return "Grep"
+	case "write_file":
 		return "Write"
-	case tools.PatchToolName:
-		return "Patch"
+	case "edit_file":
+		return "Edit"
+	case "run_command":
+		return "Run"
+	case "git_status":
+		return "Git status"
+	case "git_pull":
+		return "Git pull"
+	case "git_push":
+		return "Git push"
 	}
 	return name
 }
 
 func getToolAction(name string) string {
 	switch name {
-	case agent.AgentToolName:
-		return "Preparing prompt..."
-	case tools.BashToolName:
-		return "Building command..."
-	case tools.EditToolName:
-		return "Preparing edit..."
-	case tools.FetchToolName:
-		return "Writing fetch..."
-	case tools.GlobToolName:
-		return "Finding files..."
-	case tools.GrepToolName:
-		return "Searching content..."
-	case tools.LSToolName:
-		return "Listing directory..."
-	case tools.SourcegraphToolName:
-		return "Searching code..."
-	case tools.ViewToolName:
+	case "read_file":
 		return "Reading file..."
-	case tools.WriteToolName:
+	case "list_dir":
+		return "Listing directory..."
+	case "search_files":
+		return "Finding files..."
+	case "grep":
+		return "Searching content..."
+	case "write_file":
 		return "Preparing write..."
-	case tools.PatchToolName:
-		return "Preparing patch..."
+	case "edit_file":
+		return "Preparing edit..."
+	case "run_command":
+		return "Preparing command..."
 	}
 	return "Working..."
 }
@@ -326,10 +318,8 @@ func renderParams(paramsWidth int, params ...string) string {
 	if len(params) == 0 {
 		return ""
 	}
-	mainParam := params[0]
-	if len(mainParam) > paramsWidth {
-		mainParam = mainParam[:paramsWidth-3] + "..."
-	}
+	// Rune- and width-safe: a long path or command never splits a character.
+	mainParam := ansi.Truncate(params[0], max(0, paramsWidth), "...")
 
 	if len(params) == 1 {
 		return mainParam
@@ -364,119 +354,52 @@ func renderParams(paramsWidth int, params ...string) string {
 	return ansi.Truncate(mainParam, paramsWidth, "...")
 }
 
-func removeWorkingDirPrefix(path string) string {
-	wd := config.WorkingDirectory()
-	if strings.HasPrefix(path, wd) {
-		path = strings.TrimPrefix(path, wd)
-	}
-	if strings.HasPrefix(path, "/") {
-		path = strings.TrimPrefix(path, "/")
-	}
-	if strings.HasPrefix(path, "./") {
-		path = strings.TrimPrefix(path, "./")
-	}
-	if strings.HasPrefix(path, "../") {
-		path = strings.TrimPrefix(path, "../")
-	}
-	return path
-}
-
+// renderToolParams summarizes a call's arguments: the main one (path,
+// command or pattern) first, then key=value extras.
 func renderToolParams(paramWidth int, toolCall message.ToolCall) string {
-	params := ""
-	switch toolCall.Name {
-	case agent.AgentToolName:
-		var params agent.AgentParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		prompt := strings.ReplaceAll(params.Prompt, "\n", " ")
-		return renderParams(paramWidth, prompt)
-	case tools.BashToolName:
-		var params tools.BashParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		command := strings.ReplaceAll(params.Command, "\n", " ")
-		return renderParams(paramWidth, command)
-	case tools.EditToolName:
-		var params tools.EditParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		filePath := removeWorkingDirPrefix(params.FilePath)
-		return renderParams(paramWidth, filePath)
-	case tools.FetchToolName:
-		var params tools.FetchParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		url := params.URL
-		toolParams := []string{
-			url,
+	var args map[string]any
+	_ = json.Unmarshal([]byte(toolCall.Input), &args)
+	arg := func(k string) string {
+		switch v := args[k].(type) {
+		case string:
+			return strings.ReplaceAll(v, "\n", " ")
+		case float64:
+			return strconv.FormatFloat(v, 'f', -1, 64)
+		case bool:
+			if v {
+				return "true"
+			}
 		}
-		if params.Format != "" {
-			toolParams = append(toolParams, "format", params.Format)
-		}
-		if params.Timeout != 0 {
-			toolParams = append(toolParams, "timeout", (time.Duration(params.Timeout) * time.Second).String())
-		}
-		return renderParams(paramWidth, toolParams...)
-	case tools.GlobToolName:
-		var params tools.GlobParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		pattern := params.Pattern
-		toolParams := []string{
-			pattern,
-		}
-		if params.Path != "" {
-			toolParams = append(toolParams, "path", params.Path)
-		}
-		return renderParams(paramWidth, toolParams...)
-	case tools.GrepToolName:
-		var params tools.GrepParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		pattern := params.Pattern
-		toolParams := []string{
-			pattern,
-		}
-		if params.Path != "" {
-			toolParams = append(toolParams, "path", params.Path)
-		}
-		if params.Include != "" {
-			toolParams = append(toolParams, "include", params.Include)
-		}
-		if params.LiteralText {
-			toolParams = append(toolParams, "literal", "true")
-		}
-		return renderParams(paramWidth, toolParams...)
-	case tools.LSToolName:
-		var params tools.LSParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		path := params.Path
-		if path == "" {
-			path = "."
-		}
-		return renderParams(paramWidth, path)
-	case tools.SourcegraphToolName:
-		var params tools.SourcegraphParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		return renderParams(paramWidth, params.Query)
-	case tools.ViewToolName:
-		var params tools.ViewParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		filePath := removeWorkingDirPrefix(params.FilePath)
-		toolParams := []string{
-			filePath,
-		}
-		if params.Limit != 0 {
-			toolParams = append(toolParams, "limit", fmt.Sprintf("%d", params.Limit))
-		}
-		if params.Offset != 0 {
-			toolParams = append(toolParams, "offset", fmt.Sprintf("%d", params.Offset))
-		}
-		return renderParams(paramWidth, toolParams...)
-	case tools.WriteToolName:
-		var params tools.WriteParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		filePath := removeWorkingDirPrefix(params.FilePath)
-		return renderParams(paramWidth, filePath)
-	default:
-		input := strings.ReplaceAll(toolCall.Input, "\n", " ")
-		params = renderParams(paramWidth, input)
+		return ""
 	}
-	return params
+	orDot := func(s string) string {
+		if s == "" {
+			return "."
+		}
+		return s
+	}
+	switch toolCall.Name {
+	case "read_file", "write_file":
+		return renderParams(paramWidth, arg("path"))
+	case "list_dir", "git_status":
+		return renderParams(paramWidth, orDot(arg("path")))
+	case "search_files", "grep":
+		return renderParams(paramWidth, arg("pattern"), "path", arg("path"), "include", arg("include"))
+	case "edit_file":
+		edits, _ := args["edits"].([]any)
+		return renderParams(paramWidth, arg("path"), "edits", strconv.Itoa(len(edits)))
+	case "run_command":
+		return renderParams(paramWidth, arg("command"), "cwd", arg("cwd"))
+	case "git_pull":
+		return renderParams(paramWidth, orDot(arg("path")), "rebase", arg("rebase"))
+	case "git_push":
+		remote := arg("remote")
+		if remote == "" {
+			remote = "origin"
+		}
+		return renderParams(paramWidth, remote, "branch", arg("branch"), "force", arg("force"))
+	}
+	return renderParams(paramWidth, strings.ReplaceAll(toolCall.Input, "\n", " "))
 }
 
 func truncateHeight(content string, height int) string {
@@ -487,113 +410,69 @@ func truncateHeight(content string, height int) string {
 	return content
 }
 
+// renderToolResponse renders a finished call's result: the applied diff for
+// writes, output for commands, a short summary for reads.
 func renderToolResponse(toolCall message.ToolCall, response message.ToolResult, width int) string {
 	t := theme.CurrentTheme()
 	baseStyle := styles.BaseStyle()
+	meta := parseToolMeta(response.Metadata)
 
 	if response.IsError {
-		errContent := fmt.Sprintf("Error: %s", strings.ReplaceAll(response.Content, "\n", " "))
-		errContent = ansi.Truncate(errContent, width-1, "...")
-		return baseStyle.
-			Width(width).
-			Foreground(t.Error()).
-			Render(errContent)
+		color, label := t.Error(), "Error: "
+		if meta.Denied {
+			color, label = t.Warning(), "Denied: "
+		}
+		text := label + strings.ReplaceAll(strings.TrimPrefix(response.Content, "error: "), "\n", " ")
+		return baseStyle.Width(width).Foreground(color).Render(ansi.Truncate(text, width-1, "..."))
+	}
+	if meta.Diff != "" {
+		formatted, err := diff.FormatDiff(truncateHeight(meta.Diff, maxDiffHeight), diff.WithTotalWidth(width))
+		if err == nil {
+			return formatted
+		}
 	}
 
-	resultContent := truncateHeight(response.Content, maxResultHeight)
+	resultContent := strings.TrimRight(response.Content, "\n")
 	switch toolCall.Name {
-	case agent.AgentToolName:
-		return styles.ForceReplaceBackgroundWithLipgloss(
-			toMarkdown(resultContent, false, width),
-			t.Background(),
-		)
-	case tools.BashToolName:
-		resultContent = fmt.Sprintf("```bash\n%s\n```", resultContent)
-		return styles.ForceReplaceBackgroundWithLipgloss(
-			toMarkdown(resultContent, true, width),
-			t.Background(),
-		)
-	case tools.EditToolName:
-		metadata := tools.EditResponseMetadata{}
-		json.Unmarshal([]byte(response.Metadata), &metadata)
-		truncDiff := truncateHeight(metadata.Diff, maxResultHeight)
-		formattedDiff, _ := diff.FormatDiff(truncDiff, diff.WithTotalWidth(width))
-		return formattedDiff
-	case tools.FetchToolName:
-		var params tools.FetchParams
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		mdFormat := "markdown"
-		switch params.Format {
-		case "text":
-			mdFormat = "text"
-		case "html":
-			mdFormat = "html"
+	case "read_file":
+		n := strings.Count(resultContent, "\n") + 1
+		return baseStyle.Width(width).Foreground(t.TextMuted()).Render(fmt.Sprintf("%d lines", n))
+	case "run_command":
+		if resultContent == "" {
+			return baseStyle.Width(width).Foreground(t.TextMuted()).Render("(no output)")
 		}
-		resultContent = fmt.Sprintf("```%s\n%s\n```", mdFormat, resultContent)
-		return styles.ForceReplaceBackgroundWithLipgloss(
-			toMarkdown(resultContent, true, width),
-			t.Background(),
-		)
-	case tools.GlobToolName:
-		return baseStyle.Width(width).Foreground(t.TextMuted()).Render(resultContent)
-	case tools.GrepToolName:
-		return baseStyle.Width(width).Foreground(t.TextMuted()).Render(resultContent)
-	case tools.LSToolName:
-		return baseStyle.Width(width).Foreground(t.TextMuted()).Render(resultContent)
-	case tools.SourcegraphToolName:
-		return baseStyle.Width(width).Foreground(t.TextMuted()).Render(resultContent)
-	case tools.ViewToolName:
-		metadata := tools.ViewResponseMetadata{}
-		json.Unmarshal([]byte(response.Metadata), &metadata)
-		ext := filepath.Ext(metadata.FilePath)
-		if ext == "" {
-			ext = ""
-		} else {
-			ext = strings.ToLower(ext[1:])
-		}
-		resultContent = fmt.Sprintf("```%s\n%s\n```", ext, truncateHeight(metadata.Content, maxResultHeight))
-		return styles.ForceReplaceBackgroundWithLipgloss(
-			toMarkdown(resultContent, true, width),
-			t.Background(),
-		)
-	case tools.WriteToolName:
-		params := tools.WriteParams{}
-		json.Unmarshal([]byte(toolCall.Input), &params)
-		metadata := tools.WriteResponseMetadata{}
-		json.Unmarshal([]byte(response.Metadata), &metadata)
-		ext := filepath.Ext(params.FilePath)
-		if ext == "" {
-			ext = ""
-		} else {
-			ext = strings.ToLower(ext[1:])
-		}
-		resultContent = fmt.Sprintf("```%s\n%s\n```", ext, truncateHeight(params.Content, maxResultHeight))
-		return styles.ForceReplaceBackgroundWithLipgloss(
-			toMarkdown(resultContent, true, width),
-			t.Background(),
-		)
-	default:
-		resultContent = fmt.Sprintf("```text\n%s\n```", resultContent)
+		resultContent = fmt.Sprintf("```\n%s\n```", truncateHeight(resultContent, maxResultHeight))
 		return styles.ForceReplaceBackgroundWithLipgloss(
 			toMarkdown(resultContent, true, width),
 			t.Background(),
 		)
 	}
+	return baseStyle.Width(width).Foreground(t.TextMuted()).Render(truncateHeight(resultContent, maxResultHeight))
 }
 
+// toolStatus is the card's status marker: running, done, error or denied.
+func toolStatus(toolCall message.ToolCall, response *message.ToolResult) string {
+	t := theme.CurrentTheme()
+	st := styles.BaseStyle().Bold(true)
+	switch {
+	case response == nil:
+		return st.Foreground(t.Primary()).Render("● ")
+	case parseToolMeta(response.Metadata).Denied:
+		return st.Foreground(t.Warning()).Render("⊘ ")
+	case response.IsError:
+		return st.Foreground(t.Error()).Render("✗ ")
+	}
+	return st.Foreground(t.Success()).Render("✓ ")
+}
+
+// renderToolMessage renders one tool call as a card: status, tool name and an
+// argument summary, then the result once it arrives.
 func renderToolMessage(
 	toolCall message.ToolCall,
 	allMessages []message.Message,
-	messagesService message.Service,
-	focusedUIMessageId string,
-	nested bool,
 	width int,
 	position int,
 ) uiMessage {
-	if nested {
-		width = width - 3
-	}
-
 	t := theme.CurrentTheme()
 	baseStyle := styles.BaseStyle()
 
@@ -605,94 +484,38 @@ func renderToolMessage(
 		BorderForeground(t.TextMuted())
 
 	response := findToolResponse(toolCall.ID, allMessages)
-	toolNameText := baseStyle.Foreground(t.TextMuted()).
-		Render(fmt.Sprintf("%s: ", toolName(toolCall.Name)))
-
-	if !toolCall.Finished {
-		// Get a brief description of what the tool is doing
-		toolAction := getToolAction(toolCall.Name)
-
-		progressText := baseStyle.
-			Width(width - 2 - lipgloss.Width(toolNameText)).
-			Foreground(t.TextMuted()).
-			Render(fmt.Sprintf("%s", toolAction))
-
-		content := style.Render(lipgloss.JoinHorizontal(lipgloss.Left, toolNameText, progressText))
-		toolMsg := uiMessage{
-			messageType: toolMessageType,
-			position:    position,
-			height:      lipgloss.Height(content),
-			content:     content,
-		}
-		return toolMsg
-	}
-
-	params := renderToolParams(width-2-lipgloss.Width(toolNameText), toolCall)
-	responseContent := ""
-	if response != nil {
-		responseContent = renderToolResponse(toolCall, *response, width-2)
-		responseContent = strings.TrimSuffix(responseContent, "\n")
-	} else {
-		responseContent = baseStyle.
-			Italic(true).
-			Width(width - 2).
-			Foreground(t.TextMuted()).
-			Render("Waiting for response...")
-	}
-
-	parts := []string{}
-	if !nested {
-		formattedParams := baseStyle.
-			Width(width - 2 - lipgloss.Width(toolNameText)).
-			Foreground(t.TextMuted()).
-			Render(params)
-
-		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Left, toolNameText, formattedParams))
-	} else {
-		prefix := baseStyle.
-			Foreground(t.TextMuted()).
-			Render(" └ ")
-		formattedParams := baseStyle.
-			Width(width - 2 - lipgloss.Width(toolNameText)).
-			Foreground(t.TextMuted()).
-			Render(params)
-		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Left, prefix, toolNameText, formattedParams))
-	}
-
-	if toolCall.Name == agent.AgentToolName {
-		taskMessages, _ := messagesService.List(context.Background(), toolCall.ID)
-		toolCalls := []message.ToolCall{}
-		for _, v := range taskMessages {
-			toolCalls = append(toolCalls, v.ToolCalls()...)
-		}
-		for _, call := range toolCalls {
-			rendered := renderToolMessage(call, []message.Message{}, messagesService, focusedUIMessageId, true, width, 0)
-			parts = append(parts, rendered.content)
-		}
-	}
-	if responseContent != "" && !nested {
-		parts = append(parts, responseContent)
-	}
-
-	content := style.Render(
-		lipgloss.JoinVertical(
-			lipgloss.Left,
-			parts...,
-		),
+	head := lipgloss.JoinHorizontal(lipgloss.Left,
+		toolStatus(toolCall, response),
+		baseStyle.Bold(true).Foreground(t.Text()).Render(toolName(toolCall.Name)+" "),
 	)
-	if nested {
-		content = lipgloss.JoinVertical(
-			lipgloss.Left,
-			parts...,
-		)
+	paramWidth := max(0, width-3-lipgloss.Width(head))
+
+	var detail string
+	if !toolCall.Finished {
+		detail = getToolAction(toolCall.Name)
+	} else {
+		detail = renderToolParams(paramWidth, toolCall)
 	}
-	toolMsg := uiMessage{
+	parts := []string{lipgloss.JoinHorizontal(lipgloss.Left,
+		head,
+		baseStyle.Width(paramWidth).Foreground(t.TextMuted()).Render(detail),
+	)}
+
+	if toolCall.Finished {
+		if response != nil {
+			parts = append(parts, strings.TrimSuffix(renderToolResponse(toolCall, *response, width-3), "\n"))
+		} else {
+			parts = append(parts, baseStyle.Italic(true).Width(width-3).Foreground(t.TextMuted()).Render("Running..."))
+		}
+	}
+
+	content := style.Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
+	return uiMessage{
 		messageType: toolMessageType,
 		position:    position,
 		height:      lipgloss.Height(content),
 		content:     content,
 	}
-	return toolMsg
 }
 
 // Helper function to format the time difference between two Unix timestamps

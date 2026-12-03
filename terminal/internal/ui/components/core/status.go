@@ -7,10 +7,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/layerflow/terminal/internal/ui/components/chat"
 	"github.com/layerflow/terminal/internal/ui/config"
-	"github.com/layerflow/terminal/internal/ui/lsp"
-	"github.com/layerflow/terminal/internal/ui/lsp/protocol"
 	"github.com/layerflow/terminal/internal/ui/models"
 	"github.com/layerflow/terminal/internal/ui/pubsub"
 	"github.com/layerflow/terminal/internal/ui/session"
@@ -23,11 +22,12 @@ type StatusCmp interface {
 	tea.Model
 }
 
+// statusCmp is the bottom bar: help hint, session tokens and spend, status
+// messages, the linked project and the model.
 type statusCmp struct {
 	info       util.InfoMsg
 	width      int
 	messageTTL time.Duration
-	lspClients map[string]*lsp.Client
 	session    session.Session
 }
 
@@ -70,18 +70,14 @@ func (m statusCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-var helpWidget = ""
-
 // getHelpWidget returns the help widget with current theme colors
 func getHelpWidget() string {
 	t := theme.CurrentTheme()
-	helpText := "ctrl+? help"
-
 	return styles.Padded().
 		Background(t.TextMuted()).
 		Foreground(t.BackgroundDarker()).
 		Bold(true).
-		Render(helpText)
+		Render("ctrl+? help")
 }
 
 func formatTokensAndCost(tokens, contextWindow int64, cost float64) string {
@@ -95,34 +91,30 @@ func formatTokensAndCost(tokens, contextWindow int64, cost float64) string {
 	default:
 		formattedTokens = fmt.Sprintf("%d", tokens)
 	}
+	formattedTokens = strings.Replace(formattedTokens, ".0K", "K", 1)
+	formattedTokens = strings.Replace(formattedTokens, ".0M", "M", 1)
 
-	// Remove .0 suffix if present
-	if strings.HasSuffix(formattedTokens, ".0K") {
-		formattedTokens = strings.Replace(formattedTokens, ".0K", "K", 1)
-	}
-	if strings.HasSuffix(formattedTokens, ".0M") {
-		formattedTokens = strings.Replace(formattedTokens, ".0M", "M", 1)
+	if contextWindow > 0 {
+		if percentage := float64(tokens) / float64(contextWindow) * 100; percentage > 80 {
+			formattedTokens = fmt.Sprintf("%s(%d%%)", styles.WarningIcon, int(percentage))
+		}
 	}
 
-	// Format cost with $ symbol and 2 decimal places
+	// Small sessions cost fractions of a cent; show enough digits to see it.
 	formattedCost := fmt.Sprintf("$%.2f", cost)
-
-	percentage := (float64(tokens) / float64(contextWindow)) * 100
-	if percentage > 80 {
-		// add the warning icon and percentage
-		formattedTokens = fmt.Sprintf("%s(%d%%)", styles.WarningIcon, int(percentage))
+	if cost > 0 && cost < 0.01 {
+		formattedCost = fmt.Sprintf("$%.4f", cost)
 	}
-
-	return fmt.Sprintf("Context: %s, Cost: %s", formattedTokens, formattedCost)
+	return fmt.Sprintf("Tokens: %s · Spend: %s", formattedTokens, formattedCost)
 }
 
 func (m statusCmp) View() string {
 	t := theme.CurrentTheme()
+	help := getHelpWidget()
+	status := help
+
 	modelID := config.Get().Agents[config.AgentCoder].Model
 	model := models.SupportedModels[modelID]
-
-	// Initialize the help widget
-	status := getHelpWidget()
 
 	tokenInfoWidth := 0
 	if m.session.ID != "" {
@@ -131,25 +123,22 @@ func (m statusCmp) View() string {
 		tokensStyle := styles.Padded().
 			Background(t.Text()).
 			Foreground(t.BackgroundSecondary())
-		percentage := (float64(totalTokens) / float64(model.ContextWindow)) * 100
-		if percentage > 80 {
+		if model.ContextWindow > 0 && float64(totalTokens)/float64(model.ContextWindow) > 0.8 {
 			tokensStyle = tokensStyle.Background(t.Warning())
 		}
-		tokenInfoWidth = lipgloss.Width(tokens) + 2
-		status += tokensStyle.Render(tokens)
+		rendered := tokensStyle.Render(tokens)
+		tokenInfoWidth = lipgloss.Width(rendered)
+		status += rendered
 	}
 
-	diagnostics := styles.Padded().
-		Background(t.BackgroundDarker()).
-		Render(m.projectDiagnostics())
-
-	availableWidht := max(0, m.width-lipgloss.Width(helpWidget)-lipgloss.Width(m.model())-lipgloss.Width(diagnostics)-tokenInfoWidth)
+	project := m.project()
+	modelWidget := m.model()
+	available := max(0, m.width-lipgloss.Width(help)-lipgloss.Width(modelWidget)-lipgloss.Width(project)-tokenInfoWidth)
 
 	if m.info.Msg != "" {
 		infoStyle := styles.Padded().
 			Foreground(t.Background()).
-			Width(availableWidht)
-
+			Width(available)
 		switch m.info.Type {
 		case util.InfoTypeInfo:
 			infoStyle = infoStyle.Background(t.Info())
@@ -158,136 +147,55 @@ func (m statusCmp) View() string {
 		case util.InfoTypeError:
 			infoStyle = infoStyle.Background(t.Error())
 		}
-
-		infoWidth := availableWidht - 10
-		// Truncate message if it's longer than available width
-		msg := m.info.Msg
-		if len(msg) > infoWidth && infoWidth > 0 {
-			msg = msg[:infoWidth] + "..."
-		}
+		// Keep the bar on one line: never let a long message wrap.
+		msg := ansi.Truncate(strings.ReplaceAll(m.info.Msg, "\n", " "), max(0, available-2), "...")
 		status += infoStyle.Render(msg)
 	} else {
 		status += styles.Padded().
 			Foreground(t.Text()).
 			Background(t.BackgroundSecondary()).
-			Width(availableWidht).
+			Width(available).
 			Render("")
 	}
 
-	status += diagnostics
-	status += m.model()
+	status += project
+	status += modelWidget
 	return status
 }
 
-func (m *statusCmp) projectDiagnostics() string {
+// project shows the linked LayerFlow project, or how to link one.
+func (m statusCmp) project() string {
 	t := theme.CurrentTheme()
-
-	// Check if any LSP server is still initializing
-	initializing := false
-	for _, client := range m.lspClients {
-		if client.GetServerState() == lsp.StateStarting {
-			initializing = true
-			break
-		}
-	}
-
-	// If any server is initializing, show that status
-	if initializing {
-		return lipgloss.NewStyle().
+	name := config.Get().ProjectName
+	if name == "" {
+		return styles.Padded().
 			Background(t.BackgroundDarker()).
-			Foreground(t.Warning()).
-			Render(fmt.Sprintf("%s Initializing LSP...", styles.SpinnerIcon))
+			Foreground(t.TextMuted()).
+			Render("no project · lf link")
 	}
-
-	errorDiagnostics := []protocol.Diagnostic{}
-	warnDiagnostics := []protocol.Diagnostic{}
-	hintDiagnostics := []protocol.Diagnostic{}
-	infoDiagnostics := []protocol.Diagnostic{}
-	for _, client := range m.lspClients {
-		for _, d := range client.GetDiagnostics() {
-			for _, diag := range d {
-				switch diag.Severity {
-				case protocol.SeverityError:
-					errorDiagnostics = append(errorDiagnostics, diag)
-				case protocol.SeverityWarning:
-					warnDiagnostics = append(warnDiagnostics, diag)
-				case protocol.SeverityHint:
-					hintDiagnostics = append(hintDiagnostics, diag)
-				case protocol.SeverityInformation:
-					infoDiagnostics = append(infoDiagnostics, diag)
-				}
-			}
-		}
-	}
-
-	if len(errorDiagnostics) == 0 && len(warnDiagnostics) == 0 && len(hintDiagnostics) == 0 && len(infoDiagnostics) == 0 {
-		return "No diagnostics"
-	}
-
-	diagnostics := []string{}
-
-	if len(errorDiagnostics) > 0 {
-		errStr := lipgloss.NewStyle().
-			Background(t.BackgroundDarker()).
-			Foreground(t.Error()).
-			Render(fmt.Sprintf("%s %d", styles.ErrorIcon, len(errorDiagnostics)))
-		diagnostics = append(diagnostics, errStr)
-	}
-	if len(warnDiagnostics) > 0 {
-		warnStr := lipgloss.NewStyle().
-			Background(t.BackgroundDarker()).
-			Foreground(t.Warning()).
-			Render(fmt.Sprintf("%s %d", styles.WarningIcon, len(warnDiagnostics)))
-		diagnostics = append(diagnostics, warnStr)
-	}
-	if len(hintDiagnostics) > 0 {
-		hintStr := lipgloss.NewStyle().
-			Background(t.BackgroundDarker()).
-			Foreground(t.Text()).
-			Render(fmt.Sprintf("%s %d", styles.HintIcon, len(hintDiagnostics)))
-		diagnostics = append(diagnostics, hintStr)
-	}
-	if len(infoDiagnostics) > 0 {
-		infoStr := lipgloss.NewStyle().
-			Background(t.BackgroundDarker()).
-			Foreground(t.Info()).
-			Render(fmt.Sprintf("%s %d", styles.InfoIcon, len(infoDiagnostics)))
-		diagnostics = append(diagnostics, infoStr)
-	}
-
-	return strings.Join(diagnostics, " ")
-}
-
-func (m statusCmp) availableFooterMsgWidth(diagnostics, tokenInfo string) int {
-	tokensWidth := 0
-	if m.session.ID != "" {
-		tokensWidth = lipgloss.Width(tokenInfo) + 2
-	}
-	return max(0, m.width-lipgloss.Width(helpWidget)-lipgloss.Width(m.model())-lipgloss.Width(diagnostics)-tokensWidth)
+	return styles.Padded().
+		Background(t.BackgroundDarker()).
+		Foreground(t.Text()).
+		Render("◆ " + ansi.Truncate(name, 24, "…"))
 }
 
 func (m statusCmp) model() string {
 	t := theme.CurrentTheme()
 
-	cfg := config.Get()
-
-	coder, ok := cfg.Agents[config.AgentCoder]
+	coder, ok := config.Get().Agents[config.AgentCoder]
 	if !ok {
 		return "Unknown"
 	}
-	model := models.SupportedModels[coder.Model]
-
+	name := models.SupportedModels[coder.Model].Name
+	if name == "" {
+		name = string(coder.Model)
+	}
 	return styles.Padded().
 		Background(t.Secondary()).
 		Foreground(t.Background()).
-		Render(model.Name)
+		Render(name)
 }
 
-func NewStatusCmp(lspClients map[string]*lsp.Client) StatusCmp {
-	helpWidget = getHelpWidget()
-
-	return &statusCmp{
-		messageTTL: 10 * time.Second,
-		lspClients: lspClients,
-	}
+func NewStatusCmp() StatusCmp {
+	return &statusCmp{messageTTL: 10 * time.Second}
 }

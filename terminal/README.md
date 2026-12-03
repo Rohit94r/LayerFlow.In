@@ -63,38 +63,40 @@ self-update (it currently checks GitHub and prints the installer).
 ## Quick Start
 
 ```bash
-# Launch the full-screen TUI (home → chat, palette, sessions, models)
-lf
-
 # Login — paste a LayerFlow platform key (lf_live_...)
 # from the dashboard: API Keys → Platform keys.
-# Alternative: `lf login --browser` for the browser device-code flow
-# (approve the device on layerflow.dev and the CLI receives the key).
+# Alternative: `lf login --browser` for the browser device-code flow.
 lf login
 
-# Start chatting (interactive streaming session)
-lf chat
+# Link this folder to a LayerFlow project (pick from a list) …
+lf link
+# … or create a project for it and link it in one step
+lf init --brief "What we are building and the constraints"
 
-# Or run a task
-lf run "Fix the auth bug in src/auth.ts"
+# Start the coding agent in the project folder
+lf
 
-# Sync with cloud
-lf sync
+# One request, headless (writes and commands are confirmed on the terminal)
+lf chat "add a --verbose flag to the CLI"
 
-# List persisted sessions for the current project
-lf sessions
+# Scripts/CI: never prompts; writes and commands are refused unless --yes
+lf chat -n "summarize the failing tests"
+lf chat -n --yes "fix the lint errors"
 ```
 
-Inside the TUI: press `Enter` on the home screen to start chatting, `Ctrl+P`
-for the command palette, `Ctrl+K` for sessions, `Ctrl+M` to switch models,
-`Ctrl+T` for activity, and `?` for help. `Esc` goes back, `Ctrl+C` cancels a
-stream and quits.
+`lf` is a coding agent: it reads files, proposes edits and runs commands in
+the project folder (the linked folder, else the current one). Reads inside the
+folder run without asking; every write shows its diff and every command its
+exact command line, and runs only after you choose **Allow (a)**, **Allow for
+session (s)** or **Deny (d)**. No tool can reach outside the project folder.
 
-On first launch the TUI asks the gateway which models your workspace can use.
-If the configured default (`deepseek-chat`) isn't available — e.g. no DeepSeek
-key set under **Settings → Provider keys** — it auto-selects the first
-available model (you'll see a `Model → …` toast), so chat works immediately.
-`Ctrl+M` lists only usable models.
+When the folder is linked, each session starts with the project's shared
+context (brief, memories, recent results from the web app and cloud agents),
+the status bar shows the project, and conversations sync to that project.
+
+Inside the TUI: `Enter` sends, `Esc` cancels a running turn, `Ctrl+K` opens
+commands, `Ctrl+S` switches sessions, `Ctrl+O` switches models, `Ctrl+?`
+shows every key binding.
 
 ## Keys
 
@@ -113,9 +115,10 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 
 | Command | Description |
 |---------|-------------|
-| `lf` | Launch interactive TUI |
-| `lf chat [query]` | Start or continue a session |
-| `lf run "<task>"` | Non-interactive task agent |
+| `lf` | Coding agent TUI in the current project |
+| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands) |
+| `lf link [projectId]` | Link this folder to a LayerFlow project (`.layerflow/project.json`) |
+| `lf init [name]` | Create a project for this folder and link it |
 | `lf sessions` | List/restore/branch/delete sessions |
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
 | `lf logout` | Revoke + purge tokens |

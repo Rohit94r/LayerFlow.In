@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +14,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	zone "github.com/lrstanley/bubblezone"
 
-	"github.com/layerflow/terminal/internal/tui" // reused to initialise LF storage + config
 	"github.com/layerflow/terminal/internal/ui/app"
 	"github.com/layerflow/terminal/internal/ui/backend"
 	"github.com/layerflow/terminal/internal/ui/logging"
@@ -21,28 +22,10 @@ import (
 	"github.com/layerflow/terminal/internal/ui/version"
 )
 
-// Run is the entry point called by cmd/lf. It initialises the LayerFlow
-// backend (SQLite sessions, cloud client, config) and then launches the
-// ported opencode UI on top.
-func Run(version_ string) error {
+// Run launches the TUI on a backend prepared by the CLI (storage, gateway
+// client, linked project, approval policy). It blocks until the user quits.
+func Run(version_ string, st *backend.State) error {
 	version.Version = version_
-	// Reuse the existing LF bootstrap — opens storage, loads config,
-	// creates cloud client, detects git state, etc.
-	lfState, err := tui.NewState(version_)
-	if err != nil {
-		return fmt.Errorf("init layerflow state: %w", err)
-	}
-	defer lfState.Close()
-
-	// Map into the backend's adapter state
-	b := &backend.State{
-		Client:   lfState.Client,
-		Sessions: lfState.Sessions,
-		Project:  lfState.Project,
-		Model:    lfState.Model,
-		Router:   &backend.Router{},
-	}
-	b.Router.SetOverride("model", lfState.Model)
 
 	// Theme persistence — write selected theme name to a tiny file in the
 	// LF config directory so it survives restarts.
@@ -74,7 +57,20 @@ func Run(version_ string) error {
 		}
 	}
 
-	a := backend.NewApp(b)
+	// Logs must not write over the alt screen: send them to a file while the
+	// TUI runs.
+	prevLogger := slog.Default()
+	defer slog.SetDefault(prevLogger)
+	logOut := io.Discard
+	if themeDir != "" {
+		if f, err := os.OpenFile(filepath.Join(themeDir, "tui.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			defer f.Close()
+			logOut = f
+		}
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+	a := backend.NewApp(st)
 
 	zone.NewGlobal()
 	program := tea.NewProgram(
@@ -104,7 +100,7 @@ func Run(version_ string) error {
 		}
 	}()
 
-	_, err = program.Run()
+	_, err := program.Run()
 	cancelSubs()
 	cancel()
 	tuiWg.Wait()

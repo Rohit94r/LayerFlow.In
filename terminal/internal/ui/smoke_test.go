@@ -36,11 +36,9 @@ func TestRenderSmoke(t *testing.T) {
 	}
 
 	b := &backend.State{
-		Client:   cloud.NewClient("", ""),
 		Sessions: store,
 		Project:  ".",
 		Model:    cloud.DefaultModel,
-		Router:   &backend.Router{},
 	}
 	a := backend.NewApp(b)
 
@@ -78,11 +76,9 @@ func TestRunHeadlessQuit(t *testing.T) {
 	}
 
 	b := &backend.State{
-		Client:   cloud.NewClient("", ""),
 		Sessions: store,
 		Project:  ".",
 		Model:    cloud.DefaultModel,
-		Router:   &backend.Router{},
 	}
 	a := backend.NewApp(b)
 

@@ -34,11 +34,9 @@ func newAuditApp(t *testing.T) (tea.Model, session.MessageStore, string) {
 	}
 
 	b := &backend.State{
-		Client:   cloud.NewClient("", ""),
 		Sessions: store,
 		Project:  ".",
 		Model:    cloud.DefaultModel,
-		Router:   &backend.Router{},
 	}
 	a := backend.NewApp(b)
 

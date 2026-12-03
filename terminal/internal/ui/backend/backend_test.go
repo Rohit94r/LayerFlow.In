@@ -2,120 +2,316 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/session"
 	"github.com/layerflow/terminal/internal/storage"
+	uiagent "github.com/layerflow/terminal/internal/ui/agent"
 	uiapp "github.com/layerflow/terminal/internal/ui/app"
+	uimsg "github.com/layerflow/terminal/internal/ui/message"
+	"github.com/layerflow/terminal/internal/ui/permission"
+	uitools "github.com/layerflow/terminal/internal/ui/tools"
 )
 
-func newTestApp(t *testing.T) (*uiapp.App, string) {
+// gateway is a scripted OpenAI-compatible streaming endpoint: each request
+// gets the next turn's SSE chunks.
+type gateway struct {
+	t        *testing.T
+	mu       sync.Mutex
+	turns    [][]string
+	requests []map[string]any
+}
+
+func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	g.mu.Lock()
+	n := len(g.requests)
+	g.requests = append(g.requests, body)
+	g.mu.Unlock()
+	if n >= len(g.turns) {
+		g.t.Errorf("unexpected request #%d", n+1)
+		http.Error(w, "no more turns", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, c := range g.turns[n] {
+		fmt.Fprintf(w, "data: %s\n\n", c)
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+func toolCall(id, name, args string) string {
+	b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{
+		"tool_calls": []any{map[string]any{"index": 0, "id": id, "type": "function",
+			"function": map[string]any{"name": name, "arguments": args}}},
+	}}}})
+	return string(b)
+}
+
+func text(s string) string {
+	b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": s}}}})
+	return string(b)
+}
+
+const usage = `{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost_micro":2500}}`
+
+type testEnv struct {
+	app     *uiapp.App
+	store   *session.SQLStore
+	root    string
+	session string
+	gw      *gateway
+}
+
+func newTestEnv(t *testing.T, turns ...[]string) *testEnv {
 	t.Helper()
 	db, err := storage.Open(&storage.Options{DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("open storage: %v", err)
 	}
 	t.Cleanup(func() { storage.Close() })
-
 	store := session.NewSQLStore(db)
-	ctx := context.Background()
-	sess := &session.Session{Title: "Test", ProjectPath: "."}
-	if err := store.Create(ctx, sess); err != nil {
-		t.Fatalf("create: %v", err)
+	sess := &session.Session{Title: newSessionTitle, ProjectPath: "."}
+	if err := store.Create(context.Background(), sess); err != nil {
+		t.Fatal(err)
 	}
 
-	st := &State{
-		Client:   cloud.NewClient("", ""),
-		Sessions: store,
-		Project:  ".",
-		Model:    cloud.DefaultModel,
-		Router:   &Router{},
-	}
-	a := NewApp(st)
-	return a, sess.ID
+	gw := &gateway{t: t, turns: turns}
+	srv := httptest.NewServer(gw)
+	t.Cleanup(srv.Close)
+
+	root := t.TempDir()
+	app := NewApp(&State{
+		Client:       cloud.NewClient(srv.URL, "lf_live_test"),
+		Sessions:     store,
+		Project:      root,
+		Model:        "test-model",
+		ProjectID:    "proj_1",
+		ProjectName:  "Demo",
+		SystemPrompt: "SYSTEM PROMPT",
+	})
+	return &testEnv{app: app, store: store, root: root, session: sess.ID, gw: gw}
 }
 
-func writeTemp(t *testing.T, content string) string {
+// answer replies to every approval request with action, recording them.
+func (e *testEnv) answer(t *testing.T, action string) *[]permission.PermissionRequest {
 	t.Helper()
-	dir := t.TempDir()
-	p := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var mu sync.Mutex
+	asked := &[]permission.PermissionRequest{}
+	ch := e.app.Permissions.Subscribe(ctx)
+	go func() {
+		for ev := range ch {
+			if ev.Type != "created" {
+				continue
+			}
+			mu.Lock()
+			*asked = append(*asked, ev.Payload)
+			mu.Unlock()
+			switch action {
+			case permission.ActionAllow:
+				e.app.Permissions.Grant(ev.Payload)
+			case permission.ActionAllowSession:
+				e.app.Permissions.GrantPersistant(ev.Payload)
+			default:
+				e.app.Permissions.Deny(ev.Payload)
+			}
+		}
+	}()
+	return asked
 }
 
-func TestExecuteToolWrite(t *testing.T) {
-	dir := t.TempDir()
-	res := writeTool(dir, `{"file_path": "out.txt", "content": "hello world"}`)
-	if !strings.Contains(res, "out.txt") {
-		t.Fatalf("unexpected result: %s", res)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "out.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "hello world" {
-		t.Fatalf("unexpected content: %q", data)
-	}
-}
-
-func TestExecuteToolEditStrReplace(t *testing.T) {
-	dir := writeTemp(t, "one\ntwo\nthree")
-	res := editTool(dir, `{"command": "str_replace", "file_path": "notes.txt", "old_string": "two", "new_string": "TWO"}`)
-	if !strings.Contains(res, "updated") {
-		t.Fatalf("unexpected result: %s", res)
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, "notes.txt"))
-	if string(data) != "one\nTWO\nthree" {
-		t.Fatalf("unexpected content: %q", data)
-	}
-}
-
-func TestExecuteToolEditAmbiguous(t *testing.T) {
-	dir := writeTemp(t, "x\ny\nx")
-	res := editTool(dir, `{"command": "str_replace", "file_path": "notes.txt", "old_string": "x", "new_string": "z"}`)
-	if !strings.Contains(res, "matches 2 times") {
-		t.Fatalf("expected ambiguity error, got: %s", res)
-	}
-}
-
-func TestExecuteToolEditInsert(t *testing.T) {
-	dir := writeTemp(t, "a\nc")
-	res := editTool(dir, `{"command": "insert", "file_path": "notes.txt", "insert_line": 1, "new_string": "b"}`)
-	if !strings.Contains(res, "updated") {
-		t.Fatalf("unexpected result: %s", res)
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, "notes.txt"))
-	if string(data) != "a\nb\nc" {
-		t.Fatalf("unexpected content: %q", data)
-	}
-}
-
-func TestAgentRunNoPanic(t *testing.T) {
-	a, sessionID := newTestApp(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	ch, err := a.CoderAgent.Run(ctx, sessionID, "hello")
+func (e *testEnv) run(t *testing.T, prompt string) uiagent.AgentEvent {
+	t.Helper()
+	ch, err := e.app.CoderAgent.Run(context.Background(), e.session, prompt)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// The agent loop must start cleanly (no nil cfg dereference) and produce
-	// events without panicking. Events are drained without failing unless the
-	// channel closes before the first event is delivered.
 	select {
-	case ev, ok := <-ch:
-		if !ok {
-			t.Skip("agent loop finished without streaming (offline test env)")
+	case ev := <-ch:
+		return ev
+	case <-time.After(10 * time.Second):
+		t.Fatal("agent run did not finish")
+	}
+	return uiagent.AgentEvent{}
+}
+
+// The TUI path is the real agent: tools are sent, the write asks for approval
+// with its diff, the result goes back to the model, and the conversation
+// (including tool cards and results) is persisted.
+func TestRunWritesFileAfterApproval(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{text("Creating it."), toolCall("c1", "write_file", `{"path":"out.txt","content":"hi\n"}`), usage},
+		[]string{text("Done."), usage},
+	)
+	asked := e.answer(t, permission.ActionAllow)
+
+	ev := e.run(t, "create out.txt")
+	if !ev.Done || ev.Message.Content().String() != "Done." {
+		t.Fatalf("final event = %+v", ev)
+	}
+	if data, err := os.ReadFile(filepath.Join(e.root, "out.txt")); err != nil || string(data) != "hi\n" {
+		t.Fatalf("out.txt = %q, %v", data, err)
+	}
+
+	if len(*asked) != 1 {
+		t.Fatalf("asked %d times, want 1", len(*asked))
+	}
+	params, ok := (*asked)[0].Params.(uitools.EditPermissionsParams)
+	if !ok || !strings.Contains(params.Diff, "+hi") || (*asked)[0].Path != "out.txt" {
+		t.Errorf("approval request = %+v, want a diff for out.txt", (*asked)[0])
+	}
+
+	// Request 1 carries the system prompt, the prompt and the tools; request 2
+	// carries the tool result.
+	req1 := e.gw.requests[0]
+	msgs := req1["messages"].([]any)
+	if first := msgs[0].(map[string]any); first["role"] != "system" || first["content"] != "SYSTEM PROMPT" {
+		t.Errorf("first message = %v", first)
+	}
+	if tools, _ := req1["tools"].([]any); len(tools) == 0 {
+		t.Error("no tools sent to the model")
+	}
+	msgs2 := e.gw.requests[1]["messages"].([]any)
+	last := msgs2[len(msgs2)-1].(map[string]any)
+	if last["role"] != "tool" || last["tool_call_id"] != "c1" {
+		t.Errorf("second request did not end with the tool result: %v", last)
+	}
+
+	// Stored conversation: user, assistant (finished tool card), tool result
+	// with diff metadata, final answer.
+	list, err := e.app.Messages.List(context.Background(), e.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roles []string
+	for _, m := range list {
+		roles = append(roles, string(m.Role))
+	}
+	if strings.Join(roles, ",") != "user,assistant,tool,assistant" {
+		t.Fatalf("roles = %v", roles)
+	}
+	calls := list[1].ToolCalls()
+	if len(calls) != 1 || !calls[0].Finished || calls[0].Name != "write_file" {
+		t.Errorf("tool card = %+v", calls)
+	}
+	results := list[2].ToolResults()
+	if len(results) != 1 || results[0].IsError || !strings.Contains(results[0].Metadata, "+hi") {
+		t.Errorf("tool result = %+v", results)
+	}
+
+	// Session spend and title come from the run.
+	sess, _ := e.app.Sessions.Get(context.Background(), e.session)
+	if sess.Cost != 0.005 || sess.PromptTokens != 20 || sess.Title != "create out.txt" {
+		t.Errorf("session = %+v", sess)
+	}
+
+	// The stored session rebuilds into a valid transcript for the next run.
+	hist, err := History(context.Background(), e.store, e.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 4 || hist[1].ToolCalls[0].ID != "c1" || hist[2].ToolCallID != "c1" {
+		t.Errorf("history = %+v", hist)
+	}
+}
+
+func TestRunDeniedCommandDoesNotRun(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "run_command", `{"command":"echo hi > marker.txt"}`), usage},
+		[]string{text("OK, I will not."), usage},
+	)
+	asked := e.answer(t, permission.ActionDeny)
+
+	e.run(t, "run it")
+	if _, err := os.Stat(filepath.Join(e.root, "marker.txt")); err == nil {
+		t.Fatal("denied command ran")
+	}
+	if len(*asked) != 1 {
+		t.Fatalf("asked %d times, want 1", len(*asked))
+	}
+	if p, ok := (*asked)[0].Params.(uitools.BashPermissionsParams); !ok || p.Command != "echo hi > marker.txt" {
+		t.Errorf("approval request = %+v, want the exact command", (*asked)[0])
+	}
+	list, _ := e.app.Messages.List(context.Background(), e.session)
+	res := list[2].ToolResults()
+	if len(res) != 1 || !res[0].IsError || !strings.Contains(res[0].Metadata, `"denied":true`) {
+		t.Errorf("tool result = %+v", res)
+	}
+}
+
+func TestReadsInsideRootDoNotAsk(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "read_file", `{"path":"a.txt"}`), usage},
+		[]string{text("It says alpha."), usage},
+	)
+	if err := os.WriteFile(filepath.Join(e.root, "a.txt"), []byte("alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := e.answer(t, permission.ActionDeny)
+	e.run(t, "read a.txt")
+	if len(*asked) != 0 {
+		t.Errorf("a read inside the root asked for approval: %+v", *asked)
+	}
+	last := e.gw.requests[1]["messages"].([]any)
+	if c := last[len(last)-1].(map[string]any)["content"]; !strings.Contains(fmt.Sprint(c), "alpha") {
+		t.Errorf("tool result = %v", c)
+	}
+}
+
+func TestRunWithoutClientExplainsLogin(t *testing.T) {
+	e := newTestEnv(t)
+	e.app.CoderAgent.(*agentService).st.Client = nil
+	ev := e.run(t, "hello")
+	errs := ev.Message.Errors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Message, "lf login") {
+		t.Errorf("errors = %+v", errs)
+	}
+}
+
+func TestHistoryDropsUnansweredToolCalls(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	call := cloud.ToolCall{ID: "orphan", Type: "function"}
+	call.Function.Name = "read_file"
+	// Rows as `lf chat` writes them, ending in an interrupted tool call.
+	for i, m := range []*session.Message{
+		{Role: "user", Content: "hi"},
+		{Role: "assistant", Content: "", ToolCalls: []cloud.ToolCall{call}},
+		{Role: "tool", Content: "stray", ToolCallID: "other"},
+	} {
+		m.SessionID, m.CreatedAt = e.session, int64(1000+i)
+		if err := e.store.AddMessage(ctx, m); err != nil {
+			t.Fatal(err)
 		}
-		_ = ev
-	case <-ctx.Done():
-		t.Fatalf("no event received before timeout: %v", ctx.Err())
+	}
+	hist, err := History(ctx, e.store, e.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 1 || hist[0].Role != "user" {
+		t.Errorf("history = %+v, want only the user message", hist)
+	}
+}
+
+func TestToUIMessageDoesNotDuplicateToolCalls(t *testing.T) {
+	parts := []uimsg.ContentPart{uimsg.ToolCall{ID: "c1", Name: "read_file", Finished: true}}
+	raw, _ := uimsg.MarshallParts(parts)
+	call := cloud.ToolCall{ID: "c1", Type: "function"}
+	m := toUIMessage(&session.Message{Role: "assistant", Content: string(raw), ToolCalls: []cloud.ToolCall{call}})
+	if n := len(m.ToolCalls()); n != 1 {
+		t.Errorf("tool calls = %d, want 1", n)
 	}
 }
