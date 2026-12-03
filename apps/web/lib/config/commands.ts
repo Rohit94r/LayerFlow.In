@@ -2,6 +2,8 @@
 // Command palette registry — pages and actions for Cmd+K.
 // ─────────────────────────────────────────────────────────────
 
+import { REMOTE_TERMINAL_ENABLED } from "./flags";
+
 export interface CommandItem {
   id: string;
   label: string;
@@ -23,7 +25,13 @@ export const COMMANDS: CommandItem[] = [
   { id: "projects", label: "Projects", hint: "P", keywords: ["workspace", "folders"], href: "/workspace" },
   { id: "prompts", label: "Prompt Library", hint: "L", keywords: ["prompt"], href: "/history" },
   { id: "chat", label: "Chat", hint: "T", keywords: ["code", "cli", "thread"], href: "/chat" },
-  { id: "terminal", label: "Terminal", hint: "Y", keywords: ["cli", "remote", "device", "command"], href: "/terminal" },
+  {
+    id: "terminal",
+    label: REMOTE_TERMINAL_ENABLED ? "Terminal" : "CLI setup",
+    hint: "Y",
+    keywords: ["cli", "lf", "remote", "device", "command"],
+    href: "/terminal",
+  },
   { id: "agents", label: "Agents", hint: "A", keywords: ["runs", "worker", "automation"], href: "/agents" },
   { id: "models", label: "Model Hub", hint: "M", keywords: ["llm", "provider", "byok"], href: "/models" },
   { id: "history", label: "History", hint: "H", keywords: ["timeline", "ledger"], href: "/history" },

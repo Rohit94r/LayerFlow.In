@@ -3,6 +3,9 @@ import { Suspense } from "react";
 import { WebTerminal } from "@/components/features/terminal/web-terminal";
 import { RemoteControlPanel } from "@/components/features/terminal/remote-control-panel";
 import { AlertTriangle } from "@/components/ui/icons";
+import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
+import { CliConnect } from "@/components/features/projects/cli-connect";
+import { REMOTE_TERMINAL_ENABLED } from "@/lib/config/flags";
 
 /**
  * The terminal page.
@@ -28,6 +31,7 @@ import { AlertTriangle } from "@/components/ui/icons";
  * the terminal is wrapped rather than the page being forced dynamic.
  */
 export default function TerminalPage() {
+  if (!REMOTE_TERMINAL_ENABLED) return <CliPage />;
   return (
     <div className="space-y-5">
       <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
@@ -116,4 +120,39 @@ async function TerminalActivity() {
     "@/components/features/terminal/terminal-run-log"
   );
   return <TerminalRunLog />;
+}
+
+/**
+ * With the remote terminal off (NEXT_PUBLIC_REMOTE_TERMINAL_ENABLED is not
+ * "true"), this route is where the lf CLI is set up instead.
+ */
+function CliPage() {
+  return (
+    <div className="mx-auto max-w-2xl space-y-5">
+      <header>
+        <h1 className="text-xl font-semibold tracking-tight text-ink">The lf CLI</h1>
+        <p className="mt-1 text-sm text-muted">
+          Code from your own terminal with LayerFlow models and your project&apos;s brief. CLI sessions show up
+          on the project page next to your chats.
+        </p>
+      </header>
+      <Panel>
+        <PanelHeader
+          title="Connect the CLI"
+          description={
+            <>
+              To link a repo to a project, open it from{" "}
+              <Link href="/workspace" className="text-brand underline-offset-2 hover:underline">
+                Projects
+              </Link>{" "}
+              and use its project id.
+            </>
+          }
+        />
+        <PanelBody>
+          <CliConnect />
+        </PanelBody>
+      </Panel>
+    </div>
+  );
 }

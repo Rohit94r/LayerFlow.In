@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { REMOTE_TERMINAL_ENABLED } from "@/lib/config/flags";
 import type { Run } from "@layerflow/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
@@ -56,7 +57,7 @@ export async function TerminalActivity({
             href="/terminal"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-brand hover:underline"
           >
-            Open terminal
+            {REMOTE_TERMINAL_ENABLED ? "Open terminal" : "Set up the CLI"}
             <ArrowRight className="h-3 w-3" />
           </Link>
         }
