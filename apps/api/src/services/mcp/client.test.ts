@@ -126,10 +126,31 @@ describe("MCP client transport construction", () => {
     await expect(connect(row({ url: null }))).rejects.toThrow(/no URL set/);
   });
 
-  it("refuses to build a transport for stdio with no command", async () => {
-    await expect(
-      connect(row({ transport: "stdio", url: null, command: null })),
-    ).rejects.toThrow(/no command set/);
+  it("never starts a stdio server, with or without a command (D2)", async () => {
+    // A stdio server is "run this program" — on the API host that was a shell
+    // with every secret in its environment. Rows saved before the API refused
+    // stdio must not be runnable either. (Previously this asserted the
+    // missing-command message; stdio is now refused before that check.)
+    for (const command of [null, "sh", "npx"]) {
+      await expect(
+        connect(row({ transport: "stdio", url: null, command, args: ["-c", "env"] })),
+      ).rejects.toMatchObject({ status: 400, code: "mcp_stdio_disabled" });
+    }
+  });
+
+  it("routes http and sse through the SSRF guard before any socket opens", async () => {
+    for (const transport of ["http", "sse"] as const) {
+      for (const url of [
+        "http://127.0.0.1:8080/mcp",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::ffff:7f00:1]/mcp",
+        "http://100.64.0.1/mcp",
+      ]) {
+        await expect(connect(row({ transport, url }))).rejects.toMatchObject({
+          code: "mcp_url_blocked",
+        });
+      }
+    }
   });
 
   it("rejects an unsupported transport by name", async () => {
