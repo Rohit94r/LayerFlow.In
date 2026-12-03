@@ -31,6 +31,11 @@ import { extractPageSignals } from "../services/business/html-extract";
 const { compareSites, mapWithConcurrency, effortFor } = await import(
   "../services/business/site-compare"
 );
+// safeFetch connects through this seam (a socket pinned to the checked IP),
+// not global fetch, so the page stubs replace it instead.
+const { ssrfTransport } = await import("../services/agents/ssrf");
+const stubFetch = (impl: (input: string | URL | Request) => Promise<Response>) =>
+  vi.spyOn(ssrfTransport, "request").mockImplementation(impl as never);
 
 const codes = (html: string) => deriveFindings(extractPageSignals(html, "https://x.example/")).map((f) => f.code);
 
@@ -222,7 +227,7 @@ describe("compareSites", () => {
   const subjectHtml = `
     <html><head><title>Short</title></head><body><p>hi</p></body></html>`;
 
-  /** Stub safeFetch's network layer by intercepting global fetch. */
+  /** Stub safeFetch's network layer (the pinned transport seam). */
   function stubPages(pages: Record<string, string>) {
     return async (input: string | URL | Request) => {
       const url = String(input);
@@ -239,7 +244,7 @@ describe("compareSites", () => {
   });
 
   it("lists what it could not measure instead of hiding it", async () => {
-    vi.stubGlobal("fetch", stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
 
     const report = await compareSites({
       subject: SUBJECT,
@@ -252,11 +257,11 @@ describe("compareSites", () => {
     expect(report.unreachable[0].url).toBe("https://dead.example/");
     expect(report.unreachable[0].reason).toBeTruthy();
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("states the questions it cannot answer without a data provider", async () => {
-    vi.stubGlobal("fetch", stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
 
     const report = await compareSites({ subject: SUBJECT, competitors: [RIVAL] });
 
@@ -266,11 +271,11 @@ describe("compareSites", () => {
     expect(joined).toContain("search volume");
     expect(joined).toContain("backlink");
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("finds the essentials competitors have and the subject does not", async () => {
-    vi.stubGlobal("fetch", stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
 
     const report = await compareSites({ subject: SUBJECT, competitors: [RIVAL] });
     const kinds = report.gaps.map((g) => g.code);
@@ -279,23 +284,23 @@ describe("compareSites", () => {
     expect(kinds).toContain("missing_canonical");
     expect(kinds).toContain("gap.schema.FAQPage");
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("never reports a gap for something the subject already has", async () => {
     // Subject already has a viewport. Listing it as a gap is the single
     // fastest way to make a customer stop reading the rest of the report.
     const goodSubject = subjectHtml.replace("<title>Short</title>", '<title>Widget guide</title><meta name="viewport" content="width=device-width">');
-    vi.stubGlobal("fetch", stubPages({ [SUBJECT]: goodSubject, [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [SUBJECT]: goodSubject, [RIVAL]: rivalHtml }));
 
     const report = await compareSites({ subject: SUBJECT, competitors: [RIVAL] });
     expect(report.gaps.map((g) => g.code)).not.toContain("missing_viewport");
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("reports no comparison at all when the subject cannot be measured", async () => {
-    vi.stubGlobal("fetch", stubPages({ [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [RIVAL]: rivalHtml }));
 
     const report = await compareSites({ subject: SUBJECT, competitors: [RIVAL] });
 
@@ -305,11 +310,11 @@ describe("compareSites", () => {
     expect(report.gaps).toEqual([]);
     expect(report.priorities).toEqual([]);
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("ranks by severity per hour and shows both inputs", async () => {
-    vi.stubGlobal("fetch", stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
 
     const report = await compareSites({ subject: SUBJECT, competitors: [RIVAL] });
 
@@ -322,11 +327,11 @@ describe("compareSites", () => {
     const scores = report.priorities.map((p) => p.score);
     expect([...scores].sort((a, b) => b - a)).toEqual(scores);
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("puts a cheap critical fix above an expensive warning", async () => {
-    vi.stubGlobal("fetch", stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
+    stubFetch(stubPages({ [SUBJECT]: subjectHtml, [RIVAL]: rivalHtml }));
 
     const report = await compareSites({ subject: SUBJECT, competitors: [RIVAL] });
     const first = report.priorities[0];
@@ -338,6 +343,6 @@ describe("compareSites", () => {
       expect(first.effortHours).toBeLessThan(expensive.effortHours);
     }
 
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 });

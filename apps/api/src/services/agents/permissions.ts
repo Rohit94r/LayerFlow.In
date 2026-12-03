@@ -2,15 +2,16 @@
  * Agent Permission Policy
  *
  * Defines a hierarchical permission model for agent tool access:
- * - read/search: allowed by default
- * - write/run_command: requires approval
- * - delete/deploy/send_email: requires explicit approval
+ * - network reads (fetch_url): allowed by default
+ * - deploy/send_email/publish: blocked unless explicitly allowed
+ * - shell and file tools: blocked always — they do not exist on the server (D1)
  */
 
 import { and, eq } from "drizzle-orm";
 import { db } from "../../db/client";
 import { agentPermissions } from "../../db/schema/agents";
 import { logger } from "../../config/logger";
+import { REMOVED_SERVER_TOOLS } from "./tools";
 
 // -- Types ------------------------------------------------------------------
 
@@ -36,35 +37,13 @@ export interface AgentPermission {
  * These are the canonical tool permission mappings.
  */
 const PERMISSION_CATALOG: Record<string, { label: string; category: string; defaultLevel: PermissionLevel }> = {
-  // Read operations -- always allowed
-  read_file:     { label: "Read files",       category: "Read",        defaultLevel: "allow_always" },
-  search:        { label: "Search codebase",   category: "Read",        defaultLevel: "allow_always" },
-  list_files:    { label: "List files",        category: "Read",        defaultLevel: "allow_always" },
+  // Network reads -- always allowed
   fetch_url:     { label: "Fetch URLs",        category: "Read",        defaultLevel: "allow_always" },
 
-  // Write operations -- require approval
-  write_file:    { label: "Write files",       category: "Write",       defaultLevel: "deny" },
-  edit_file:     { label: "Edit files",        category: "Write",       defaultLevel: "deny" },
-  patch_file:    { label: "Apply patches",     category: "Write",       defaultLevel: "deny" },
-
-  // Execution -- requires approval
-  shell:         { label: "Run shell commands", category: "Execution",   defaultLevel: "deny" },
-  run_code:      { label: "Execute code",      category: "Execution",   defaultLevel: "deny" },
-  test:          { label: "Run tests",         category: "Execution",   defaultLevel: "deny" },
-
-  // Destructive -- explicit approval required
-  delete_file:   { label: "Delete files",      category: "Destructive", defaultLevel: "blocked" },
-  delete_branch: { label: "Delete branches",   category: "Destructive", defaultLevel: "blocked" },
-
-  // Network operations -- explicit approval required
+  // Network side effects -- explicit approval required
   deploy:        { label: "Deploy code",       category: "Network",     defaultLevel: "blocked" },
   send_email:    { label: "Send email",        category: "Network",     defaultLevel: "blocked" },
   publish:       { label: "Publish content",   category: "Network",     defaultLevel: "blocked" },
-
-  // Git operations
-  git_commit:    { label: "Git commit",        category: "Git",         defaultLevel: "deny" },
-  git_push:      { label: "Git push",          category: "Git",         defaultLevel: "blocked" },
-  git_pr:        { label: "Create PR",         category: "Git",         defaultLevel: "deny" },
 
   // Agent management
   modify_config: { label: "Modify agent config",category: "Agent",      defaultLevel: "deny" },
@@ -89,6 +68,17 @@ export async function checkToolPermission(
   workspaceId: string,
   toolName: string,
 ): Promise<PermissionCheckResult> {
+  // Shell and file tools were removed from the server (D1). Whatever a stored
+  // override or a client-sent `allow_always` says, they are blocked.
+  if (REMOVED_SERVER_TOOLS.has(toolName)) {
+    return {
+      allowed: false,
+      level: "blocked",
+      requiresApproval: false,
+      reason: `"${toolName}" is not available to cloud agents (it runs only in the lf CLI)`,
+    };
+  }
+
   // Look up the catalog entry.
   const catalogEntry = PERMISSION_CATALOG[toolName];
   if (!catalogEntry) {
@@ -172,28 +162,12 @@ export function defaultPermissionsForRole(role: string): AgentPermission[] {
   switch (role) {
     case "implement":
     case "custom":
-      return [
-        { key: "read_file",     label: "Read files",       description: "Read workspace files",              category: "Read",        level: "allow_always" },
-        { key: "search",        label: "Search codebase",   description: "Search code for patterns",          category: "Read",        level: "allow_always" },
-        { key: "write_file",    label: "Write files",       description: "Create or overwrite files",          category: "Write",       level: "deny" },
-        { key: "edit_file",     label: "Edit files",        description: "Edit existing files by text replacement", category: "Write",    level: "deny" },
-        { key: "shell",         label: "Run shell commands", description: "Execute shell commands in the workspace", category: "Execution", level: "deny" },
-        { key: "fetch_url",     label: "Fetch URLs",        description: "Fetch content from URLs",             category: "Read",        level: "allow_always" },
-        { key: "git_commit",    label: "Git commit",        description: "Commit changes to the repository",   category: "Git",         level: "deny" },
-      ];
-
     case "review":
-      return [
-        { key: "read_file",     label: "Read files",       description: "Read workspace files",              category: "Read",        level: "allow_always" },
-        { key: "search",        label: "Search codebase",   description: "Search code for patterns",          category: "Read",        level: "allow_always" },
-        { key: "fetch_url",     label: "Fetch URLs",        description: "Fetch content from URLs",             category: "Read",        level: "allow_always" },
-      ];
-
     case "test":
+      // Cloud agents read the network, nothing else (D1). Coding roles do
+      // their file and shell work in the lf CLI.
       return [
-        { key: "read_file",     label: "Read files",       description: "Read workspace files",              category: "Read",        level: "allow_always" },
-        { key: "search",        label: "Search codebase",   description: "Search code for patterns",          category: "Read",        level: "allow_always" },
-        { key: "shell",         label: "Run tests",         description: "Execute test commands",              category: "Execution",   level: "deny" },
+        { key: "fetch_url",     label: "Fetch URLs",        description: "Fetch content from URLs",             category: "Read",        level: "allow_always" },
       ];
 
     default:

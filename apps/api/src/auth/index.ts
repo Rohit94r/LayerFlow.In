@@ -6,6 +6,8 @@ import { db } from "../db/client";
 import * as schema from "../db/schema";
 import { onboardNewUser } from "../services/onboarding";
 import { trackEvent } from "../services/analytics/posthog";
+import { assertAuthEmailDeliverable, sendEmail } from "../services/email/resend";
+import { resetPasswordEmail, verifyEmailEmail } from "../services/email/templates";
 import {
   buildTrustedOrigins,
   deriveCookieDomain,
@@ -17,6 +19,20 @@ import {
 const env = getEnv();
 const isProduction = env.NODE_ENV === "production";
 const cookieDomain = deriveCookieDomain(env);
+const requireVerification = env.REQUIRE_EMAIL_VERIFICATION;
+
+// Production with verification on and no way to send the email: refuse to boot.
+assertAuthEmailDeliverable(env);
+
+async function sendAccountEmail(
+  to: string,
+  message: { subject: string; html: string; text: string },
+): Promise<void> {
+  const result = await sendEmail({ to, ...message });
+  if (!result.sent && !result.skipped) {
+    logger.error({ to, subject: message.subject, err: result.error }, "account email failed");
+  }
+}
 
 /**
  * Better Auth instance — email/password + optional Google OAuth, sessions in Postgres.
@@ -61,8 +77,25 @@ export const auth = betterAuth({
     enabled: true,
     minPasswordLength: 8,
     maxPasswordLength: 128,
-    requireEmailVerification: false,
-    autoSignIn: true,
+    // REQUIRE_EMAIL_VERIFICATION (default true): no session until the address
+    // is confirmed, so nobody can sign up as someone else's email.
+    requireEmailVerification: requireVerification,
+    autoSignIn: !requireVerification,
+    resetPasswordTokenExpiresIn: 60 * 60,
+    revokeSessionsOnPasswordReset: true,
+    sendResetPassword: async ({ user, url }) => {
+      await sendAccountEmail(user.email, resetPasswordEmail({ url }));
+    },
+  },
+  emailVerification: {
+    sendOnSignUp: requireVerification,
+    // An unverified account that tries to sign in gets a fresh link.
+    sendOnSignIn: requireVerification,
+    autoSignInAfterVerification: true,
+    expiresIn: 24 * 60 * 60,
+    sendVerificationEmail: async ({ user, url }) => {
+      await sendAccountEmail(user.email, verifyEmailEmail({ url }));
+    },
   },
   // Only register Google OAuth when real credentials are configured.
   // Using "not_configured" as fallback caused 400 errors from Google's OAuth server.

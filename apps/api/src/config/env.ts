@@ -140,7 +140,8 @@ export const envSchema = z.object({
   COOKIE_DOMAIN: z.string().optional(),
   /**
    * Comma-separated admin emails for `/api/admin/*` (case-insensitive).
-   * Defaults to rjdhav67@gmail.com when unset — see config/admin.ts.
+   * No default: with this unset nobody is an admin. Admins must also have a
+   * verified email (see middleware/admin.ts).
    */
   ADMIN_EMAILS: z.string().optional(),
   R2_ACCOUNT_ID: z.string().optional(),
@@ -175,6 +176,31 @@ export const envSchema = z.object({
   AGENT_WORKSPACE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
   /** A running agent run with no heartbeat for this long is failed by the reaper. */
   AGENT_RUN_STALE_MINUTES: z.coerce.number().int().min(1).default(15),
+
+  // V1 SEC
+  /**
+   * Email/password accounts must verify their email before they can sign in.
+   * Default true. Production refuses to boot when this is on and no email
+   * transport (RESEND_API_KEY or SMTP_URL) is configured.
+   */
+  REQUIRE_EMAIL_VERIFICATION: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((v) => v === "true" || v === "1"),
+  /**
+   * SMTP transport for outgoing email when RESEND_API_KEY is unset, e.g.
+   * smtp://user:pass@smtp.example.com:587 (smtps:// for implicit TLS).
+   */
+  SMTP_URL: z.string().optional(),
+  /**
+   * Dashboard → device remote terminal. Off by default: the routes answer 404.
+   * When on: session-only, owner's own devices only, explicit device_id,
+   * 10-minute expiry, and the device confirms each command locally.
+   */
+  REMOTE_TERMINAL_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
 });
 
 export type Env = z.infer<typeof envSchema>;

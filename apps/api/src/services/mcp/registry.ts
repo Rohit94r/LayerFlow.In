@@ -3,6 +3,8 @@ import { db } from "../../db/client";
 import { mcpServers, type McpServerRow } from "../../db/schema/mcp";
 import { AppError } from "../../middleware/app-error";
 import { encryptSecret } from "../crypto";
+import { validateUrl } from "../agents/ssrf";
+import { STDIO_REFUSED_MESSAGE } from "./client";
 
 /**
  * CRUD for connected MCP servers.
@@ -92,6 +94,23 @@ function assertTransportShape(
   }
 }
 
+/**
+ * Server-side policy (D2), checked after the shape: no stdio, and an http/sse
+ * URL must pass the same SSRF guard as `fetch_url` — a URL that names or
+ * resolves to a private, loopback, link-local or metadata address is refused
+ * up front instead of being saved and probed later.
+ */
+function refuseStdio(transport: McpServerRow["transport"]): void {
+  if (transport === "stdio") {
+    throw new AppError(400, "mcp_stdio_disabled", STDIO_REFUSED_MESSAGE);
+  }
+}
+
+async function assertUrlAllowed(url: string | null | undefined): Promise<void> {
+  const checked = await validateUrl((url ?? "").trim());
+  if (!checked.ok) throw new AppError(400, "mcp_url_blocked", checked.error);
+}
+
 export async function createMcpServer(
   workspaceId: string,
   userId: string,
@@ -104,7 +123,9 @@ export async function createMcpServer(
   }
 
   const transport = input.transport ?? "http";
+  refuseStdio(transport);
   assertTransportShape(transport, input);
+  await assertUrlAllowed(input.url);
 
   const existing = await db.query.mcpServers.findFirst({
     where: and(eq(mcpServers.workspaceId, workspaceId), eq(mcpServers.name, name)),
@@ -151,7 +172,11 @@ export async function updateMcpServer(
   const transport = patch.transport ?? current.transport;
   const url = patch.url !== undefined ? patch.url : current.url;
   const command = patch.command !== undefined ? patch.command : current.command;
+  // A legacy stdio row cannot be edited back into use; switch it to http/sse
+  // or delete it.
+  refuseStdio(transport);
   assertTransportShape(transport, { url, command });
+  await assertUrlAllowed(url);
 
   const values: Partial<McpServerRow> = { updatedAt: new Date() };
   if (patch.name) values.name = patch.name.trim();

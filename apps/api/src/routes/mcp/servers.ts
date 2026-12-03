@@ -17,6 +17,7 @@ import {
 } from "@layerflow/contracts";
 import { AppError } from "../../middleware/app-error";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole } from "../../middleware/require-role";
 import { rateLimit } from "../../middleware/rate-limit";
 import type { McpServerRow } from "../../db/schema/mcp";
 import { callTool, connect, listTools } from "../../services/mcp/client";
@@ -137,7 +138,9 @@ mcpClientRouter.get("/servers", async (c) => {
 });
 
 // POST /api/v1/mcp/servers
-mcpClientRouter.post("/servers", async (c) => {
+// Every route that changes a server or makes it act (test, call) is
+// admin-only; members can list servers and tools.
+mcpClientRouter.post("/servers", requireRole("admin"), async (c) => {
   const body = createMcpServerRequestSchema.parse(await c.req.json());
   const row = await createMcpServer(c.get("workspaceId"), c.get("userId"), {
     name: body.name,
@@ -155,7 +158,7 @@ mcpClientRouter.post("/servers", async (c) => {
 });
 
 // PATCH /api/v1/mcp/servers/:id
-mcpClientRouter.patch("/servers/:id", async (c) => {
+mcpClientRouter.patch("/servers/:id", requireRole("admin"), async (c) => {
   const body = updateMcpServerRequestSchema.parse(await c.req.json());
   const row = await updateMcpServer(c.get("workspaceId"), c.req.param("id"), {
     ...(body.name !== undefined ? { name: body.name } : {}),
@@ -173,7 +176,7 @@ mcpClientRouter.patch("/servers/:id", async (c) => {
 });
 
 // DELETE /api/v1/mcp/servers/:id
-mcpClientRouter.delete("/servers/:id", async (c) => {
+mcpClientRouter.delete("/servers/:id", requireRole("admin"), async (c) => {
   const ok = await deleteMcpServer(c.get("workspaceId"), c.req.param("id"));
   if (!ok) throw new AppError(404, "not_found", "MCP server not found");
   return c.json(deleteMcpServerResponseSchema.parse({ ok: true as const }));
@@ -187,7 +190,7 @@ mcpClientRouter.delete("/servers/:id", async (c) => {
  * point — "is this server reachable, and if not why" — is lost at exactly the
  * moment it matters.
  */
-mcpClientRouter.post("/servers/:id/test", async (c) => {
+mcpClientRouter.post("/servers/:id/test", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");
   const row = await mustGet(workspaceId, c.req.param("id"));
   assertEnabled(row);
@@ -249,7 +252,7 @@ mcpClientRouter.get("/servers/:id/tools", async (c) => {
 });
 
 /** POST /api/v1/mcp/servers/:id/call */
-mcpClientRouter.post("/servers/:id/call", async (c) => {
+mcpClientRouter.post("/servers/:id/call", requireRole("admin"), async (c) => {
   const body = callMcpToolRequestSchema.parse(await c.req.json());
   const row = await mustGet(c.get("workspaceId"), c.req.param("id"));
   assertEnabled(row);

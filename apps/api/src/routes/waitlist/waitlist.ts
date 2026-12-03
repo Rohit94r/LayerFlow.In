@@ -1,27 +1,16 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../db/client";
 import { waitlistSignups } from "../../db/schema/waitlist";
 import { rateLimit } from "../../middleware/rate-limit";
+import { requireAuth } from "../../middleware/auth";
+import { requireAdminEmail } from "../../middleware/admin";
+import { clientIp } from "../../middleware/client-ip";
 import { logger } from "../../config/logger";
 import type { AppEnv } from "../../types";
 
 export const waitlistRouter = new Hono<AppEnv>();
-
-/**
- * Best-effort client IP for anonymous rate limiting. This route is
- * unauthenticated, so there is no key/workspace to scope by — we have to
- * derive something from the request itself.
- */
-function clientIp(c: Context<AppEnv>): string | undefined {
-  return (
-    c.req.header("cf-connecting-ip") ??
-    c.req.header("x-real-ip") ??
-    c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
-  );
-}
 
 /**
  * Public, unauthenticated.
@@ -34,9 +23,10 @@ waitlistRouter.use(
   "*",
   rateLimit({
     requestsPerMinute: 10,
-    // Anonymous visitor: scope by client IP, falling back to a shared key
-    // so a proxy without a forwarded IP still cannot be used to hammer us.
-    keyFn: (c) => `waitlist:${clientIp(c) ?? "anonymous"}`,
+    // Anonymous visitor: scope by client IP (right-most X-Forwarded-For, the
+    // one our proxy added — the left-most is whatever the client sent).
+    // Without one, everyone shares a key, so a bare proxy cannot hammer us.
+    keyFn: (c) => `waitlist:${clientIp(c)}`,
   }),
 );
 
@@ -90,8 +80,8 @@ waitlistRouter.get("/count", async (c) => {
   return c.json({ count: rows.length });
 });
 
-/** DELETE /api/waitlist — admin removal, kept honest about deletions existing. */
-waitlistRouter.delete("/", async (c) => {
+/** DELETE /api/waitlist — platform-admin removal of a lead. */
+waitlistRouter.delete("/", requireAuth, requireAdminEmail, async (c) => {
   const parsed = signupSchema
     .pick({ email: true })
     .safeParse(await c.req.json().catch(() => null));

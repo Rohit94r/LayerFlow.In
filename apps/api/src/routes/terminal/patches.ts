@@ -26,7 +26,9 @@ import {
   readDeviceFiles,
 } from "../../services/terminal/device-files";
 import { localExecEnabled } from "../../services/terminal/local-exec";
+import { rejectApiKeys, requireRemoteTerminal } from "../../services/terminal/remote";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole } from "../../middleware/require-role";
 import { rateLimit } from "../../middleware/rate-limit";
 import { AppError } from "../../middleware/app-error";
 import type { AppEnv } from "../../types";
@@ -121,7 +123,7 @@ terminalPatchesRouter.get("/patches/:id", async (c) => {
 });
 
 // PATCH /api/v1/terminal/patches/:id — rename, or discard.
-terminalPatchesRouter.patch("/patches/:id", async (c) => {
+terminalPatchesRouter.patch("/patches/:id", requireRole("admin"), async (c) => {
   const body = updateTerminalPatchRequestSchema.parse(await c.req.json());
   const row = await renamePatch(c.get("workspaceId"), c.req.param("id"), body);
   if (!row) throw new AppError(404, "not_found", "Patch not found");
@@ -131,49 +133,56 @@ terminalPatchesRouter.patch("/patches/:id", async (c) => {
 /**
  * POST /api/v1/terminal/patches/:id/apply
  *
- * Queues the apply on a device and returns the command id so the caller can
- * watch it like any other terminal command.
+ * Queues the apply on one of the caller's devices and returns the command id
+ * so the caller can watch it like any other terminal command. Remote-terminal
+ * rules apply (services/terminal/remote.ts).
  */
-terminalPatchesRouter.post("/patches/:id/apply", async (c) => {
-  const workspaceId = c.get("workspaceId");
-  const body = applyTerminalPatchRequestSchema.parse(await c.req.json());
+terminalPatchesRouter.post(
+  "/patches/:id/apply",
+  requireRemoteTerminal,
+  rejectApiKeys,
+  requireRole("admin"),
+  async (c) => {
+    const workspaceId = c.get("workspaceId");
+    const body = applyTerminalPatchRequestSchema.parse(await c.req.json());
 
-  const { commandId, patch } = await applyPatch({
-    workspaceId,
-    userId: c.get("userId"),
-    patchId: c.req.param("id"),
-    deviceId: body.deviceId,
-    repoPath: body.repoPath,
-    branch: body.branch,
-    commitMessage: body.commitMessage,
-    push: body.push,
-  });
-
-  // Local dev executes on the spot; there is no daemon to settle the command
-  // later, so settle it here or the patch would sit `applied` with no outcome.
-  if (localExecEnabled()) {
-    const fresh = await db.query.deviceCommands.findFirst({
-      where: and(
-        eq(deviceCommands.workspaceId, workspaceId),
-        eq(deviceCommands.id, commandId),
-      ),
+    const { commandId, patch } = await applyPatch({
+      workspaceId,
+      userId: c.get("userId"),
+      patchId: c.req.param("id"),
+      deviceId: body.deviceId,
+      repoPath: body.repoPath,
+      branch: body.branch,
+      commitMessage: body.commitMessage,
+      push: body.push,
     });
-    if (fresh && !["pending", "running"].includes(fresh.status)) {
-      await recordApplyOutcome(workspaceId, commandId, {
-        ok: fresh.status === "succeeded" && fresh.exitCode === 0,
-        error: fresh.errorMessage ?? (fresh.exitCode ? `exit ${fresh.exitCode}` : undefined),
-      });
-    }
-  }
 
-  const latest = (await getPatch(workspaceId, patch.id)) ?? patch;
-  return c.json(
-    applyTerminalPatchResponseSchema.parse({ commandId, patch: toDto(latest, false) }),
-  );
-});
+    // Local dev executes on the spot; there is no daemon to settle the command
+    // later, so settle it here or the patch would sit `applied` with no outcome.
+    if (localExecEnabled()) {
+      const fresh = await db.query.deviceCommands.findFirst({
+        where: and(
+          eq(deviceCommands.workspaceId, workspaceId),
+          eq(deviceCommands.id, commandId),
+        ),
+      });
+      if (fresh && !["pending", "running"].includes(fresh.status)) {
+        await recordApplyOutcome(workspaceId, commandId, {
+          ok: fresh.status === "succeeded" && fresh.exitCode === 0,
+          error: fresh.errorMessage ?? (fresh.exitCode ? `exit ${fresh.exitCode}` : undefined),
+        });
+      }
+    }
+
+    const latest = (await getPatch(workspaceId, patch.id)) ?? patch;
+    return c.json(
+      applyTerminalPatchResponseSchema.parse({ commandId, patch: toDto(latest, false) }),
+    );
+  },
+);
 
 // GET /api/v1/terminal/files — list repo files on a device.
-terminalPatchesRouter.get("/files", async (c) => {
+terminalPatchesRouter.get("/files", requireRemoteTerminal, rejectApiKeys, async (c) => {
   const query = listFilesQuerySchema.parse(c.req.query());
   const result = await listDeviceFilesOnDevice({
     workspaceId: c.get("workspaceId"),
@@ -185,7 +194,7 @@ terminalPatchesRouter.get("/files", async (c) => {
 });
 
 // POST /api/v1/terminal/read-files — read repo files off a device.
-terminalPatchesRouter.post("/read-files", async (c) => {
+terminalPatchesRouter.post("/read-files", requireRemoteTerminal, rejectApiKeys, async (c) => {
   const body = readDeviceFilesRequestSchema.parse(await c.req.json());
 
   const result = await readDeviceFiles({

@@ -23,12 +23,15 @@ function toApiKeyDto(row: typeof apiKeys.$inferSelect): ApiKey {
 export async function createWorkspaceApiKey(
   workspaceId: string,
   body: CreateApiKeyRequest,
+  /** The user minting the key; devices polling with it are theirs (D3). */
+  createdByUserId: string | null = null,
 ): Promise<{ key: ApiKey; secret: string }> {
   const { secret, prefix } = generateApiKey();
   const [row] = await db
     .insert(apiKeys)
     .values({
       workspaceId,
+      createdByUserId: createdByUserId || null,
       name: body.name,
       keyHash: hashApiKey(secret),
       keyPrefix: prefix,

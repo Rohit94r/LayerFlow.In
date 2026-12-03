@@ -10,6 +10,7 @@ import {
   vector,
 } from "drizzle-orm/pg-core";
 import { createdAtOnly, idColumn, microDollars, timestamps } from "./_helpers";
+import { users } from "./auth";
 import { budgets } from "./cost";
 import { projects } from "./workspace";
 import { workspaces } from "./tenancy";
@@ -30,6 +31,8 @@ export const apiKeys = pgTable(
     budgetId: text("budget_id").references(() => budgets.id, { onDelete: "set null" }),
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     dailyRequestCap: integer("daily_request_cap"),
+    /** Who minted the key. A device polling with it is owned by this user (D3). */
+    createdByUserId: text("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     ...timestamps,

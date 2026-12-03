@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { idSchema, timestampSchema } from "./common";
 
-/** Default admin allowlist — override via ADMIN_EMAILS / NEXT_PUBLIC_ADMIN_EMAILS. */
-export const DEFAULT_ADMIN_EMAILS = ["rjdhav67@gmail.com"] as const;
-
 export const adminUserRowSchema = z.object({
   id: idSchema,
   email: z.string().email(),

@@ -6,6 +6,7 @@ import {
   type ListProviderKeysResponse,
 } from "@layerflow/contracts";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole } from "../../middleware/require-role";
 import {
   createProviderKey,
   listProviderKeys,
@@ -17,7 +18,8 @@ export const providerKeysRouter = new Hono<AppEnv>();
 providerKeysRouter.use(requireAuth);
 
 // POST /api/provider-keys
-providerKeysRouter.post("/", async (c) => {
+// Adding and revoking BYOK keys is admin-only; members are read-only.
+providerKeysRouter.post("/", requireRole("admin"), async (c) => {
   const body = createProviderKeyRequestSchema.parse(await c.req.json());
   const key = await createProviderKey(c.get("workspaceId"), body);
   const response: CreateProviderKeyResponse = { key };
@@ -32,7 +34,7 @@ providerKeysRouter.get("/", async (c) => {
 });
 
 // DELETE /api/provider-keys/:id
-providerKeysRouter.delete("/:id", async (c) => {
+providerKeysRouter.delete("/:id", requireRole("admin"), async (c) => {
   await revokeProviderKey(c.get("workspaceId"), c.req.param("id"));
   const response: DeleteProviderKeyResponse = { id: c.req.param("id"), revoked: true };
   return c.json(response);

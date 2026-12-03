@@ -1,11 +1,11 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { McpServerRow } from "../../db/schema/mcp";
 import { AppError } from "../../middleware/app-error";
 import { logger } from "../../config/logger";
 import { decryptSecret } from "../crypto";
+import { guardedFetch } from "../agents/ssrf";
 
 /**
  * An MCP *client* — LayerFlow consuming someone else's MCP server.
@@ -98,6 +98,16 @@ function readEncryptedJson(ciphertext: string | null | undefined): Record<string
   }
 }
 
+/** Shown when a stored or submitted server uses the stdio transport. */
+export const STDIO_REFUSED_MESSAGE =
+  "Local (stdio) MCP servers run only in the lf CLI on your own machine. Connect an http or sse server here.";
+
+/**
+ * Every request a transport makes — the handshake, each POST, the SSE stream
+ * and any redirect hop — goes through the SSRF guard, which pins the socket to
+ * a checked public address. A URL that only *resolves* privately is caught
+ * here even though it passed validation when it was saved.
+ */
 function buildTransport(server: McpServerRow) {
   const headers = readEncryptedJson(server.headers);
 
@@ -106,28 +116,22 @@ function buildTransport(server: McpServerRow) {
       if (!server.url) throw new AppError(422, "mcp_no_url", "This server has no URL set.");
       return new StreamableHTTPClientTransport(new URL(server.url), {
         requestInit: { headers },
+        fetch: guardedFetch,
       });
     }
     case "sse": {
       if (!server.url) throw new AppError(422, "mcp_no_url", "This server has no URL set.");
       return new SSEClientTransport(new URL(server.url), {
         requestInit: { headers },
+        fetch: guardedFetch,
       });
     }
-    case "stdio": {
-      if (!server.command) {
-        throw new AppError(422, "mcp_no_command", "This server has no command set.");
-      }
-      const env = readEncryptedJson(server.env);
-      return new StdioClientTransport({
-        command: server.command,
-        args: server.args ?? [],
-        // Inherit the server's environment so a stdio server can still find
-        // node/npx on PATH, then layer the stored values on top.
-        env: { ...(process.env as Record<string, string>), ...env },
-        stderr: "ignore",
-      });
-    }
+    case "stdio":
+      // Never spawned on the server (D2): a stdio server is "run this
+      // program", and here that would be a shell with every secret in the
+      // environment. The API refuses to save one; this refuses rows that
+      // predate that check.
+      throw new AppError(400, "mcp_stdio_disabled", STDIO_REFUSED_MESSAGE);
     default:
       throw new AppError(
         422,
@@ -265,6 +269,12 @@ export function toAppError(err: unknown, server: McpServerRow): AppError {
   const haystack = chain.join(" | ");
 
   const prefix = `${server.name} (${server.transport})`;
+
+  // Checked first: "blocked" is a policy answer, not a network failure, and
+  // retrying will never fix it.
+  if (/SsrfBlockedError/.test(name) || /Blocked request to private IP|Redirect rejected|Too many redirects|Protocol ".*" is not allowed/.test(haystack)) {
+    return new AppError(400, "mcp_url_blocked", `${prefix} is not reachable from LayerFlow: ${haystack}`);
+  }
 
   if (/abort|timeout/i.test(haystack) || /timed out/i.test(haystack)) {
     return new AppError(
