@@ -13,7 +13,7 @@ test.describe("wedge path (sign-up → create key → request → set cap → bl
     await signUpViaUi(page);
 
     // ── Create a platform key — secret shown exactly once ────────────────
-    await page.goto("/keys");
+    await page.goto("/settings/keys");
     await expect(page.getByRole("heading", { name: "Platform keys", exact: true })).toBeVisible();
     await page.getByPlaceholder("e.g. my laptop").fill("e2e laptop");
     await page.getByRole("button", { name: "Create key" }).click();
@@ -51,7 +51,7 @@ test.describe("wedge path (sign-up → create key → request → set cap → bl
     await seedMonthlyCounter(budget.budget.workspaceId, isoPeriod(), 1_000_000);
 
     // ── The gateway now rejects requests hard (402 budget_exceeded) ──────
-    await page.goto("/keys");
+    await page.goto("/settings/keys");
     await page.getByPlaceholder("e.g. my laptop").fill("e2e blocked probe");
     await page.getByRole("button", { name: "Create key" }).click();
     await expect(page.getByText(/Key created — copy it now/)).toBeVisible();

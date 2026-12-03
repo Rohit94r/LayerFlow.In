@@ -119,7 +119,7 @@ export function ImprovePanel({
                   size="sm"
                   onClick={() => {
                     onClose();
-                    router.push("/keys");
+                    router.push("/settings/keys");
                   }}
                 >
                   Add an API key

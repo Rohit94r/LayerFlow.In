@@ -1,5 +1,4 @@
-import { ChatClient } from "@/components/features/chat/chat-client";
-
+/** /chat/[id] — one chat. The screen itself is rendered by ../layout.tsx. */
 export default function ChatSessionPage() {
-  return <ChatClient />;
+  return null;
 }

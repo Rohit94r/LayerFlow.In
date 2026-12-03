@@ -4,6 +4,7 @@ import { WebTerminal } from "@/components/features/terminal/web-terminal";
 import { RemoteControlPanel } from "@/components/features/terminal/remote-control-panel";
 import { AlertTriangle } from "@/components/ui/icons";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
+import { PageHeader } from "@/components/shared/page-header";
 import { CliConnect } from "@/components/features/projects/cli-connect";
 import { REMOTE_TERMINAL_ENABLED } from "@/lib/config/flags";
 
@@ -58,7 +59,7 @@ export default function TerminalPage() {
               ← Back to chat
             </Link>
             <Link
-              href="/keys"
+              href="/settings/keys"
               className="rounded-lg border border-border px-3 py-1.5 text-muted transition hover:border-brand/50 hover:text-brand"
             >
               API keys
@@ -128,15 +129,12 @@ async function TerminalActivity() {
  */
 function CliPage() {
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight text-ink">The lf CLI</h1>
-        <p className="mt-1 text-sm text-muted">
-          Code from your own terminal with LayerFlow models and your project&apos;s brief. CLI sessions show up
-          on the project page next to your chats.
-        </p>
-      </header>
-      <Panel>
+    <div className="space-y-6">
+      <PageHeader
+        title="Terminal"
+        description="Code from your own terminal with the lf CLI, LayerFlow models and your project's brief. CLI sessions show up on the project page next to your chats."
+      />
+      <Panel className="max-w-3xl">
         <PanelHeader
           title="Connect the CLI"
           description={

@@ -61,7 +61,10 @@ function ProviderMark({ provider, isAgent }: { provider?: string | null; isAgent
 }
 
 function Meta({ message, isAgent }: { message: UiMessage; isAgent: boolean }) {
-  const label = isAgent ? "Agent" : providerLabel(message.provider);
+  // While a reply is starting the provider is not known yet; a stand-in label
+  // keeps the line's height so it does not appear a moment later and push
+  // the text down.
+  const label = isAgent ? "Agent" : providerLabel(message.provider) || (message.streaming ? "Assistant" : "");
   if (!label) return null;
   return (
     <p className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-faint">
@@ -109,7 +112,7 @@ function Actions({ message }: { message: UiMessage }) {
   return (
     <div
       className={cn(
-        "mt-1.5 flex items-center gap-0.5",
+        "mt-1.5 flex h-6 items-center gap-0.5",
         "opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100",
         "[@media(hover:none)]:opacity-100",
       )}
@@ -196,14 +199,14 @@ export function MessageBubble({
               {message.content.length > 0 ? (
                 <div className="text-ink/90">{renderMessage(message.content)}</div>
               ) : null}
-              <div className="flex items-start gap-2 text-[13px] text-rose-300">
+              <div className="flex items-start gap-2 text-[13px] text-rose-500">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <div className="space-y-2">
                   <span>{message.error}</span>
                   {/key|provider|token|credit|quota/i.test(message.error || "") ? (
                     <a
-                      href="/keys"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+                      href="/settings/keys"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20"
                     >
                       Manage API keys →
                     </a>
@@ -211,6 +214,13 @@ export function MessageBubble({
                 </div>
               </div>
             </div>
+          ) : message.streaming && message.content.length === 0 ? (
+            // Waiting for the first token: one line, in the bubble the reply
+            // will fill — not a separate row that disappears when text arrives.
+            <p className="flex h-[1.625em] items-center gap-1.5 text-[13px] text-faint">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              Thinking…
+            </p>
           ) : (
             <div>
               {renderMessage(message.content)}
@@ -222,35 +232,15 @@ export function MessageBubble({
           )}
         </div>
 
-        {!message.streaming && !failed && message.content.trim().length > 0 ? (
+        {/* The actions row keeps its height while the reply streams, so the
+            finished reply does not grow by a row (and nudge the list) when
+            Copy appears. */}
+        {failed ? null : message.streaming || message.content.trim().length === 0 ? (
+          <div aria-hidden className="mt-1.5 h-6" />
+        ) : (
           <Actions message={message} />
-        ) : null}
+        )}
       </div>
-    </div>
-  );
-}
-
-export function TypingIndicator() {
-  return (
-    <div className="flex items-center gap-3">
-      <span
-        aria-hidden
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-2 text-muted"
-      >
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      </span>
-      <span className="flex items-center gap-1.5 text-[13px] text-faint">
-        Thinking
-        <span className="flex gap-0.5">
-          {[0, 1, 2].map((i) => (
-            <span
-              key={i}
-              className="h-1 w-1 animate-pulse rounded-full bg-faint"
-              style={{ animationDelay: `${i * 160}ms` }}
-            />
-          ))}
-        </span>
-      </span>
     </div>
   );
 }

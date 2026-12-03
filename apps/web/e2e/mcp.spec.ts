@@ -21,7 +21,7 @@ test.describe("MCP client", () => {
     test.skip(!MOCK_MCP_URL, "MOCK_MCP_URL not set — no MCP server to test against");
 
     await signUpViaUi(page);
-    await page.goto("/integrations/mcp");
+    await page.goto("/settings/integrations");
 
     const addButton = page.getByRole("button", { name: "Add a server", exact: true }).first();
     await expect(addButton).toBeVisible({ timeout: 20_000 });
@@ -58,7 +58,7 @@ test.describe("MCP client", () => {
 
   test("says why an unreachable server failed instead of failing silently", async ({ page }) => {
     await signUpViaUi(page);
-    await page.goto("/integrations/mcp");
+    await page.goto("/settings/integrations");
 
     const addButton = page.getByRole("button", { name: "Add a server", exact: true }).first();
     await expect(addButton).toBeVisible({ timeout: 20_000 });
@@ -80,7 +80,7 @@ test.describe("MCP client", () => {
 
   test("rejects a duplicate name before it can shadow another server's tools", async ({ page }) => {
     await signUpViaUi(page);
-    await page.goto("/integrations/mcp");
+    await page.goto("/settings/integrations");
 
     for (const _ of [0, 1]) {
       const addButton = page.getByRole("button", { name: "Add a server", exact: true }).first();
@@ -100,7 +100,7 @@ test.describe("MCP client", () => {
     test.skip(!MOCK_MCP_URL, "MOCK_MCP_URL not set");
 
     await signUpViaUi(page);
-    await page.goto("/integrations/mcp");
+    await page.goto("/settings/integrations");
 
     const addButton = page.getByRole("button", { name: "Add a server", exact: true }).first();
     await expect(addButton).toBeVisible({ timeout: 20_000 });
@@ -125,7 +125,7 @@ test.describe("MCP client", () => {
 test.describe("LayerFlow as an MCP server", () => {
   test("lists its tools from the server, not a hardcoded copy", async ({ page }) => {
     await signUpViaUi(page);
-    await page.goto("/integrations/mcp");
+    await page.goto("/settings/integrations");
 
     // Tool names are unique on the page, so no container scoping is needed —
     // and Panel renders a div, so an `ancestor::section` locator never matched.

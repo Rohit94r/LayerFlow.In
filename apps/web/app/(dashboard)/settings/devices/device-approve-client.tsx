@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { PageHeader } from "@/components/shared/page-header";
+import { SectionIntro } from "@/components/shared/page-header";
 import { Panel, PanelBody } from "@/components/ui/panel";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -40,8 +40,8 @@ export default function DeviceApproveClient({ initialCode }: { initialCode: stri
   const next = `/settings/devices${code ? `?code=${encodeURIComponent(code)}` : ""}`;
 
   return (
-    <div className="mx-auto flex max-w-xl flex-col gap-6">
-      <PageHeader
+    <div className="flex max-w-xl flex-col gap-6">
+      <SectionIntro
         title="Approve CLI sign-in"
         description="Your terminal is asking to sign in to LayerFlow. Only approve a code you see in your own terminal right now."
       />

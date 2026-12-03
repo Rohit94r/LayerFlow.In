@@ -88,11 +88,11 @@ export function JobLiveView({ jobId, initialState }: { jobId: string; initialSta
           <OriginBadge origin={job.origin} />
           <span>started {timeAgo(job.createdAt)}</span>
           <Link
-            href="/jobs"
+            href="/history"
             className="inline-flex items-center gap-1 text-[11px] text-dim hover:text-brand"
           >
             <Layers className="h-3 w-3" />
-            all jobs
+            all activity
           </Link>
           <span className="font-mono text-[11px] text-dim">{job.id}</span>
         </div>

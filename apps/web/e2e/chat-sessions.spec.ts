@@ -1,30 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { signUpViaUi } from "./support/helpers";
 
 /**
- * Finding a previous chat.
- *
- * The sessions rail existed but carried `hidden lg:flex`, so below 1024px there
- * was no way to reach a previous thread at all — on the screen whose entire
- * job is picking one back up. It was also unsearchable, ungrouped, and had no
- * way to archive without opening the chat and finding the trash icon.
+ * Finding a previous chat, and the shape of the chat screen.
  *
  * No test here waits for an assistant reply. The e2e environment has no usable
  * provider key, so a reply never arrives — but the *session* is created the
- * moment the first message is sent, which is all this screen is about. Waiting
- * on a reply would make every one of these tests depend on a live provider.
+ * moment the first message is sent, which is all these tests are about.
  */
 
-/** Send one message and return the resulting session id. */
-async function createChat(page: import("@playwright/test").Page, text: string): Promise<string> {
-  // Two "New chat" buttons exist — the rail's header and the landing's — and
-  // below `lg` the rail is a drawer translated off-screen, so `.first()` can
-  // resolve to a button that can never be clicked. The landing's is the last
-  // one in the DOM, and this helper is only ever called from the landing.
+/** Send one message from a new chat and return the resulting session id. */
+async function createChat(page: Page, text: string): Promise<string> {
+  // One visible "New chat" button: the rail's from lg up, the header's below
+  // (the rail is an inert drawer there). On /chat it just focuses the box.
   await page.getByRole("button", { name: "New chat", exact: true }).last().click();
   await page.getByLabel("Message").fill(text);
   await page.getByRole("button", { name: "Send" }).click();
-  // The session exists as soon as the first message lands.
+  // The chat is created by its first message, and the URL follows.
   await page.waitForURL(/\/chat\/[^/]+$/, { timeout: 30_000 });
   const id = page.url().split("/chat/")[1].split("?")[0];
   await page.goto("/chat");
@@ -32,90 +24,96 @@ async function createChat(page: import("@playwright/test").Page, text: string): 
 }
 
 test.describe("chat sessions", () => {
-  test("lists previous chats on the landing page, grouped by date", async ({ page }) => {
+  test("lists previous chats in the rail, grouped by date", async ({ page }) => {
     await signUpViaUi(page);
     await page.goto("/chat");
 
     await createChat(page, "first question about billing");
     await createChat(page, "second question about agents");
 
-    // The landing page lists them rather than showing only a hero.
-    await expect(page.getByText("Pick up where you left off")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/2 chats in this workspace/)).toBeVisible();
-
-    // Grouped by recency, and the header states its own size. The label is
-    // uppercased by CSS, so match case-insensitively.
-    const today = page.locator("h3", { hasText: /^TODAY/i }).first();
-    await expect(today).toBeVisible();
+    const rail = page.getByRole("complementary", { name: "Chat history" });
+    // The label is uppercased by CSS, so match case-insensitively.
+    const today = rail.locator("h3", { hasText: /^TODAY/i }).first();
+    await expect(today).toBeVisible({ timeout: 20_000 });
     await expect(today).toContainText("2");
   });
 
-  test("opens a previous chat from the landing page", async ({ page }) => {
+  test("opens a previous chat from the rail", async ({ page }) => {
     await signUpViaUi(page);
     await page.goto("/chat");
 
     const id = await createChat(page, "a question I need to come back to");
 
-    await page.getByText("Untitled", { exact: false }).first().click();
+    const rail = page.getByRole("complementary", { name: "Chat history" });
+    await rail.getByText("Untitled", { exact: false }).first().click();
     await page.waitForURL(new RegExp(`/chat/${id}$`), { timeout: 20_000 });
     await expect(page.getByText("a question I need to come back to")).toBeVisible();
   });
 
-  test("previous chats are reachable on a phone — the rail used to be display:none below lg", async ({
-    page,
-  }) => {
+  test("sending the first message keeps the screen in place", async ({ page }) => {
     await signUpViaUi(page);
-    // Explicit. The default Playwright viewport is 1280 wide, which is above the
-    // `lg` breakpoint, so without this the test would assert on a desktop.
+    await page.goto("/chat");
+
+    const composer = page.getByLabel("Message");
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    const before = await composer.boundingBox();
+
+    await composer.fill("does the composer stay put?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.waitForURL(/\/chat\/[^/]+$/, { timeout: 30_000 });
+    await expect(page.getByText("does the composer stay put?")).toBeVisible();
+
+    // Same composer element, same place: the screen was not remounted.
+    const after = await composer.boundingBox();
+    expect(after?.x).toBe(before?.x);
+    expect(after?.width).toBe(before?.width);
+    expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThanOrEqual(1);
+    // Only the message list scrolls; the page itself never does.
+    const pageScrolls = await page.evaluate(
+      () => document.scrollingElement!.scrollHeight > document.scrollingElement!.clientHeight,
+    );
+    expect(pageScrolls).toBe(false);
+  });
+
+  test("previous chats are reachable on a phone through the drawer", async ({ page }) => {
+    await signUpViaUi(page);
+    // Explicit: the default viewport is 1280 wide, above the `lg` breakpoint.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/chat");
     expect(page.viewportSize()?.width ?? 0).toBeLessThan(1024);
 
     const id = await createChat(page, "a thread I want to come back to");
 
-    // On the landing the previous chats are simply listed — the rail is a
-    // second copy of the same list below lg, so there is nothing to open.
-    await page.goto("/chat");
-    await expect(page.getByText("Pick up where you left off")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/1 chat in this workspace/)).toBeVisible();
+    for (const url of ["/chat", `/chat/${id}`]) {
+      await page.goto(url);
+      const rail = page.getByRole("complementary", { name: "Chat history" });
+      await expect(rail).not.toBeInViewport();
 
-    // Inside a thread the rail is a drawer, and the header toggle is the only
-    // way in, so it has to exist here.
-    await page.goto(`/chat/${id}`);
-    const rail = page.getByRole("complementary", { name: "Chat history" });
+      const toggle = page.getByRole("button", { name: "Open chats" });
+      await expect(toggle).toBeVisible({ timeout: 20_000 });
+      await toggle.click();
 
-    // Before opening, the rail is translated off-screen.
-    await expect(rail).not.toBeInViewport();
-
-    const toggle = page.getByRole("button", { name: "Open chats" });
-    await expect(toggle).toBeVisible({ timeout: 20_000 });
-    await toggle.click();
-
-    await expect(rail).toBeInViewport();
-    // The dismiss layer covers the whole screen and sits *under* the drawer, so
-    // its centre point is covered by the rail. Click clear of it.
-    await page.getByRole("button", { name: "Close chats" }).click({ position: { x: 340, y: 300 } });
-    await expect(rail).not.toBeInViewport();
+      await expect(rail).toBeInViewport();
+      await expect(rail.getByText("Untitled", { exact: false }).first()).toBeVisible();
+      // The dismiss layer sits under the drawer; click clear of it.
+      await page.getByRole("button", { name: "Close chats" }).click({ position: { x: 340, y: 300 } });
+      await expect(rail).not.toBeInViewport();
+    }
   });
 
   test("searches and says so when nothing matches", async ({ page }) => {
     await signUpViaUi(page);
     await page.goto("/chat");
 
-    // Six, because the search box is deliberately hidden at five or fewer —
-    // a filter above three rows is furniture.
+    // Six, because the search box is deliberately hidden at five or fewer.
     for (let i = 0; i < 6; i += 1) {
       await createChat(page, `chat number ${i}`);
     }
 
-    // Scoped by name: the dashboard shell has an `aside` too, and scoping to
-    // `.first()` was silently searching the wrong column.
     const rail = page.getByRole("complementary", { name: "Chat history" });
     const search = rail.getByLabel("Search chats");
     await expect(search).toBeVisible({ timeout: 20_000 });
 
-    // Sessions here are untitled, so search the group header or a title that
-    // exists. "Untitled" matches all six; something narrower does not.
     await search.fill("nothingmatches");
     await expect(rail.getByText(/Nothing matches/)).toBeVisible();
 
@@ -131,15 +129,10 @@ test.describe("chat sessions", () => {
     await createChat(page, "a chat I want to clear out");
     await createChat(page, "a chat that should stay");
 
-    // Scoped to the rail. The landing renders the same list as a second,
-    // wider copy, so an unscoped `li` matches both and doubles the count.
     const rail = page.getByRole("complementary", { name: "Chat history" });
     const rows = rail.locator("li").filter({ hasText: "Untitled" });
     await expect(rows).toHaveCount(2, { timeout: 20_000 });
 
-    // The row's archive control, behind the hover-revealed "⋯". Previously it
-    // was only reachable by opening the chat and finding the trash icon in its
-    // header; a menu also keeps archiving from being one stray tap.
     const firstRow = rows.first();
     await firstRow.getByRole("button", { name: /^More actions/ }).click({ force: true });
     await page.getByRole("menuitem", { name: /Archive chat/ }).first().click();
@@ -147,12 +140,13 @@ test.describe("chat sessions", () => {
     await expect(rows).toHaveCount(1, { timeout: 20_000 });
   });
 
-  test("still shows the hero when there are genuinely no chats", async ({ page }) => {
+  test("a new account sees an empty chat ready to type in", async ({ page }) => {
     await signUpViaUi(page);
     await page.goto("/chat");
 
-    // No sessions → hero, not an empty list with headers and nothing in it.
-    await expect(page.getByText("Continue any chat, on any AI")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText("Pick up where you left off")).toHaveCount(0);
+    await expect(page.getByText("What are we working on?")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByLabel("Message")).toBeEnabled();
+    const rail = page.getByRole("complementary", { name: "Chat history" });
+    await expect(rail.getByText(/No chats yet/)).toBeVisible();
   });
 });
