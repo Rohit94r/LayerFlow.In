@@ -1,12 +1,20 @@
 // Package config provides a layered configuration system for LayerFlow.
 //
 // Priority order (highest wins): project > user > default.
+//
+// The project layer (.layerflow/config.yaml) comes from whatever repository
+// the user happens to be in, so it is untrusted: it may only set harmless
+// preferences (model, provider, scope, memory) and may only tighten tool
+// permissions. Anything that decides where keys are sent or what runs on the
+// machine (api_url, api_key, sync.remote_url, providers, mcp_servers, daemon)
+// is read from the user layer or the environment only.
 package config
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -145,10 +153,14 @@ func Load(projectDir string) (*Config, error) {
 		return nil, fmt.Errorf("merge user config: %w", err)
 	}
 
-	// Merge project config.
+	// Merge project config (untrusted: only the safe subset applies).
 	if projectPath != "" {
-		if err := mergeFile(cfg, projectPath); err != nil {
+		override, err := readFile(projectPath)
+		if err != nil {
 			return nil, fmt.Errorf("merge project config: %w", err)
+		}
+		if override != nil {
+			applyProjectOverride(cfg, override)
 		}
 	}
 
@@ -157,21 +169,50 @@ func Load(projectDir string) (*Config, error) {
 
 // mergeFile reads a YAML file and merges its values into cfg.
 func mergeFile(cfg *Config, path string) error {
+	override, err := readFile(path)
+	if err != nil || override == nil {
+		return err
+	}
+	applyOverride(cfg, override)
+	return nil
+}
+
+// readFile parses a config layer. A missing file yields (nil, nil).
+func readFile(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil // file absent — nothing to merge
+			return nil, nil
 		}
-		return fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-
 	override := &Config{}
 	if err := yaml.Unmarshal(data, override); err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	return override, nil
+}
 
-	applyOverride(cfg, override)
-	return nil
+// applyProjectOverride applies the subset of a project-level config that a
+// cloned repository is allowed to control. It never touches api_url, api_key,
+// sync.remote_url, providers, mcp_servers or daemon settings, and it can only
+// make tool permissions stricter ("ask" or "deny"), never "allow".
+func applyProjectOverride(base, override *Config) {
+	if override.Model != "" {
+		base.Model = override.Model
+	}
+	if override.Provider != "" {
+		base.Provider = override.Provider
+	}
+	if override.Scope != "" {
+		base.Scope = override.Scope
+	}
+	for k, v := range override.Permissions {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "ask", "prompt", "deny", "never", "no", "off":
+			base.Permissions[k] = v
+		}
+	}
 }
 
 // applyOverride applies non-zero values from override into base.
