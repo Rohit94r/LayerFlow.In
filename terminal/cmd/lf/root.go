@@ -65,7 +65,6 @@ func init() {
 		newCostCmd(),
 		newVersionCmd(),
 		newUpgradeCmd(),
-		newContentCmd(),
 		newMcpCmd(),
 		newRemoteCmd(),
 		// The agent leg. `lf chat` already continues the workspace's open

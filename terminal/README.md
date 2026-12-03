@@ -125,7 +125,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf tell "<instruction>"` | Redirect a running job |
 | `lf mcp list/add/remove/health` | MCP server management |
 | `lf remote` | Run commands sent from the dashboard, each confirmed here |
-| `lf content plan/draft/status/keywords/cron` | Content marketing automation |
+| `lf content plan/draft/status/keywords/cron` | Content marketing automation (founder builds only) |
 
 ### Agents (`lf jobs` / `lf approve`)
 
@@ -150,6 +150,9 @@ from wherever you are, all on one timeline and one budget.
 so it is refused rather than stored.
 
 ### Content automation (`lf content`)
+
+Founder tooling, not part of release binaries: build it with
+`go build -tags founder ./cmd/lf`.
 
 A ranking-safe content-marketing workflow — plan a cadence, generate drafts
 from real LayerFlow data (models, cost, version — never invented), analyze
