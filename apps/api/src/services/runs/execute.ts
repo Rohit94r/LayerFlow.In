@@ -1,18 +1,19 @@
 import { and, eq } from "drizzle-orm";
-import { computeCostMicro } from "@layerflow/model-registry";
 import type { RunMessage, RunSource, RunSavings } from "@layerflow/contracts";
 import { db } from "../../db/client";
 import { promptOutputs, prompts, promptVersions } from "../../db/schema/prompts";
 import { runs } from "../../db/schema/runs";
 import { AppError } from "../../middleware/app-error";
 import {
-  loadProviderApiKey,
+  resolveProviderApiKey,
   resolveProviderFromModel,
   type ChatCompletionRequest,
   type ChatCompletionResult,
   type ChatMessage,
+  type KeySource,
   type ProviderAdapter,
 } from "../ai/providers";
+import { computeModelCostMicro } from "../platform/models";
 import { estimateTokens } from "../intelligence/analyze";
 import { getExactCache, hashExactCacheKey, setExactCache } from "../../cache/exact";
 import { budgetRelease, budgetReserve, budgetSettle } from "./budget-hook";
@@ -147,7 +148,7 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
   const messages = prepared.messages;
   const routingReason = input.routingReason ?? prepared.routingReason;
 
-  const { provider, adapter: resolvedAdapter } = resolveProviderFromModel(model);
+  const { provider, adapter: resolvedAdapter } = await resolveProviderFromModel(model);
   const adapter = input.adapter ?? resolvedAdapter;
 
   const textForEstimate = messages.map((m) => m.content).join("\n");
@@ -155,7 +156,12 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
   const estOut = prepared.maxTokens
     ? Math.min(prepared.maxTokens, Math.max(64, Math.floor(estIn * 0.5)))
     : Math.min(800, Math.max(120, Math.floor(estIn * 1.5)));
-  const estimatedCostMicro = computeCostMicro(model, estIn, estOut) ?? 0;
+  // Platform keys only ever serve priced models (refused at key resolution),
+  // so an unpriced model here is a BYOK/direct call: the provider bills the
+  // user directly and there is nothing for us to meter.
+  const costOf = async (inTok: number, outTok: number) =>
+    (await computeModelCostMicro(model, inTok, outTok)) ?? 0;
+  const estimatedCostMicro = await costOf(estIn, estOut);
 
   const [pending] = await db
     .insert(runs)
@@ -171,6 +177,33 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
     })
     .returning();
 
+  // The key decides who pays, so it is resolved before the reservation: a
+  // platform key adds the plan and global caps to the same atomic reserve.
+  let apiKey: string;
+  let keySource: KeySource;
+  let baseUrl: string | undefined;
+  try {
+    if (input.apiKey) {
+      apiKey = input.apiKey;
+      keySource = "direct";
+    } else {
+      const resolved = await resolveProviderApiKey(input.workspaceId, provider, { model });
+      apiKey = resolved.apiKey;
+      keySource = resolved.source;
+      baseUrl = resolved.baseUrl;
+    }
+  } catch (err) {
+    const message = err instanceof AppError ? err.message : "Missing provider key";
+    const code = err instanceof AppError ? err.code : "provider_key_missing";
+    const status = err instanceof AppError ? err.status : 400;
+    const [failed] = await db
+      .update(runs)
+      .set({ status: "failed", errorMessage: message })
+      .where(eq(runs.id, pending.id))
+      .returning();
+    throw new RunExecutionError(failed, status, code, message);
+  }
+
   const reservation = await budgetReserve({
     workspaceId: input.workspaceId,
     estimatedCostMicro,
@@ -178,6 +211,7 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
     source: input.source,
     // Rule 2: claim from the job's shared pool alongside the workspace cap.
     jobId: input.jobId ?? null,
+    keySource,
   });
 
   if (reservation.blocked) {
@@ -191,8 +225,8 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
       .returning();
     throw new RunExecutionError(
       blocked,
-      402,
-      "budget_exceeded",
+      (reservation.status ?? 402) as ConstructorParameters<typeof AppError>[0],
+      reservation.code ?? "budget_exceeded",
       reservation.reason ?? "Budget exceeded",
     );
   }
@@ -287,32 +321,9 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
     }
   }
 
-  let apiKey: string;
-  try {
-    apiKey = input.apiKey ?? (await loadProviderApiKey(input.workspaceId, provider));
-  } catch (err) {
-    const message = err instanceof AppError ? err.message : "Missing provider key";
-    const code = err instanceof AppError ? err.code : "provider_key_missing";
-    const status = err instanceof AppError ? err.status : 400;
-    const [failed] = await db
-      .update(runs)
-      .set({ status: "failed", errorMessage: message })
-      .where(eq(runs.id, pending.id))
-      .returning();
-    await budgetRelease({
-      workspaceId: input.workspaceId,
-      reservationId: reservation.reservationId,
-      runId: pending.id,
-      // Give the job's pool its claim back: nothing was spent, so the job
-      // must not shrink because one call failed.
-      jobId: input.jobId ?? null,
-      jobReservedMicro: reservation.jobReservedMicro ?? 0,
-    });
-    throw new RunExecutionError(failed, status, code, message);
-  }
-
   const providerReq: ChatCompletionRequest = {
     apiKey,
+    ...(baseUrl ? { baseUrl } : {}),
     model,
     // Normalize RunMessage → ChatMessage so optional tool fields stay intact.
     messages: messages.map((m) => ({
@@ -326,10 +337,14 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
 
   const useStream = Boolean(input.onDelta && adapter.chatCompletionStream);
   let result: ChatCompletionResult;
+  let streamedChars = 0;
   try {
     if (useStream) {
       result = await adapter.chatCompletionStream!(providerReq, {
-        onDelta: input.onDelta!,
+        onDelta: (text) => {
+          streamedChars += text.length;
+          return input.onDelta!(text);
+        },
       });
     } else {
       result = await adapter.chatCompletion(providerReq);
@@ -343,20 +358,38 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
       .set({ status: "failed", errorMessage: message })
       .where(eq(runs.id, pending.id))
       .returning();
-    await budgetRelease({
-      workspaceId: input.workspaceId,
-      reservationId: reservation.reservationId,
-      runId: pending.id,
-      // Give the job's pool its claim back: nothing was spent, so the job
-      // must not shrink because one call failed.
-      jobId: input.jobId ?? null,
-      jobReservedMicro: reservation.jobReservedMicro ?? 0,
-    });
+    if (streamedChars > 0) {
+      // The provider already generated (and bills) output: a stream that dies
+      // part-way settles at the larger of what was seen and the estimate.
+      const seenMicro = await costOf(estIn, Math.ceil(streamedChars / 4));
+      await budgetSettle({
+        workspaceId: input.workspaceId,
+        reservationId: reservation.reservationId,
+        actualCostMicro: Math.max(seenMicro, estimatedCostMicro),
+        runId: pending.id,
+        provider,
+        model,
+        source: input.source,
+        inputTokens: estIn,
+        outputTokens: Math.ceil(streamedChars / 4),
+        jobId: input.jobId ?? null,
+        jobAgentId: input.jobAgentId ?? null,
+      }).catch(() => undefined);
+    } else {
+      await budgetRelease({
+        workspaceId: input.workspaceId,
+        reservationId: reservation.reservationId,
+        runId: pending.id,
+        // Give the job's pool its claim back: nothing was spent, so the job
+        // must not shrink because one call failed.
+        jobId: input.jobId ?? null,
+        jobReservedMicro: reservation.jobReservedMicro ?? 0,
+      });
+    }
     throw new RunExecutionError(failed, status, code, message);
   }
 
-  const costMicro =
-    computeCostMicro(model, result.inputTokens, result.outputTokens) ?? 0;
+  const costMicro = await costOf(result.inputTokens, result.outputTokens);
 
   const savings = buildRunSavings({
     prepared,

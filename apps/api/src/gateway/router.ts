@@ -1,10 +1,9 @@
-import { computeCostMicro } from "@layerflow/model-registry";
 import {
   chatCompletionsRequestSchema,
   type ListModelsResponse,
   type RunMessage,
 } from "@layerflow/contracts";
-import { MODELS, PROVIDERS, type Provider } from "@layerflow/model-registry";
+import { PROVIDERS, type Provider } from "@layerflow/model-registry";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
@@ -33,13 +32,16 @@ import {
   resolveProviderFromModel,
   resolveAdapter,
 } from "../services/ai/providers";
-import { listConfiguredProviders } from "../services/keys/provider-keys";
+import { listAvailableModels } from "../services/platform/catalog";
+import { computeModelCostMicro, getDefaultModelId, getPlatformModel, listPlatformModels } from "../services/platform/models";
 import { buildRunSavings, prepareRunCall } from "../services/savings/prepare";
 import { improvePrompt } from "../services/improve/improve";
 import { buildCurrentBudgetResponse } from "../services/budgets/current";
 import { getCurrentSubscription } from "../services/billing/dodo";
 import type { AppEnv } from "../types";
 import type {
+  ChatCompletionRequest,
+  ChatCompletionResult,
   ChatTool,
   ChatToolCall,
   ChatMessage,
@@ -133,12 +135,25 @@ function toRunMessages(messages: ChatMessage[]): RunMessage[] {
   }));
 }
 
-function estimateCostMicro(model: string, messages: ChatMessage[], maxTokens?: number): number {
+function estimateInputTokens(messages: ChatMessage[]): number {
   let chars = 0;
   for (const m of messages) chars += m.content.length;
-  const inputTokens = Math.max(16, Math.ceil(chars / 4));
-  const outputTokens = maxTokens ?? 512;
-  return computeCostMicro(model, inputTokens, outputTokens) ?? 50_000;
+  return Math.max(16, Math.ceil(chars / 4));
+}
+
+/**
+ * Cost at the effective (admin or catalog) price. Platform keys never reach a
+ * provider with an unpriced model (refused at key resolution), so undefined
+ * only happens on BYOK/direct keys, where the provider bills the user and
+ * there is nothing for LayerFlow to meter.
+ */
+/**
+ * Catalog price of a call. Platform keys never get here with an unpriced
+ * model (resolveProviderApiKey refuses it), so the 0 only applies to a
+ * caller's own (BYOK/direct) key on a model the catalog cannot price.
+ */
+async function costMicro(model: string, inputTokens: number, outputTokens: number): Promise<number> {
+  return (await computeModelCostMicro(model, inputTokens, outputTokens)) ?? 0;
 }
 
 function setSavingsHeaders(
@@ -180,7 +195,11 @@ async function writeGatewayLog(args: {
 // GET /v1/models
 gatewayRouter.get("/models", async (c) => {
   const workspaceId = c.get("workspaceId");
-  const configured = new Set(await listConfiguredProviders(workspaceId));
+  const [all, available] = await Promise.all([
+    listPlatformModels(),
+    listAvailableModels(workspaceId),
+  ]);
+  const availableIds = new Set(available.map((m) => m.id));
 
   // Direct/no-store mode: a key + `x-lf-provider` on the request marks that
   // provider's catalog as available without any vault/config setup.
@@ -189,12 +208,11 @@ gatewayRouter.get("/models", async (c) => {
 
   const response: ListModelsResponse = {
     object: "list",
-    data: MODELS.map((m) => ({
+    data: all.map((m) => ({
       id: m.id,
       object: "model" as const,
       owned_by: m.provider,
-      available:
-        (directActive && directProvider === m.provider) || configured.has(m.provider),
+      available: (directActive && directProvider === m.provider) || availableIds.has(m.id),
     })),
   };
   return c.json(response);
@@ -207,6 +225,8 @@ gatewayRouter.post("/chat/completions", async (c) => {
   const apiKeyId = c.get("apiKeyId");
   const requestId = c.get("requestId");
   const body = chatCompletionsRequestSchema.parse(await c.req.json());
+  // "default" (or "auto") asks for the operator's default model (D10).
+  if (body.model === "default" || body.model === "auto") body.model = await getDefaultModelId();
 
   // Direct/no-store mode: `x-lf-provider-key` supplies the provider key for
   // THIS request only. It is never stored, never logged, and (with
@@ -293,7 +313,17 @@ gatewayRouter.post("/chat/completions", async (c) => {
     provider = overrideProvider;
     adapter = resolveAdapter(provider);
   } else {
-    ({ provider, adapter } = resolveProviderFromModel(model));
+    ({ provider, adapter } = await resolveProviderFromModel(model));
+  }
+
+  // Tools sent to a model whose adapter cannot map them would be silently
+  // dropped, and an agent loop would then run without tools. Refuse instead.
+  if (hasTools && (await getPlatformModel(model))?.toolCalling === false) {
+    throw new AppError(
+      400,
+      "tools_not_supported",
+      `"${model}" does not support tool calling through the gateway. Pick a model with tool calling for agent use.`,
+    );
   }
 
   const cacheKey = hashExactCacheKey({
@@ -348,11 +378,16 @@ gatewayRouter.post("/chat/completions", async (c) => {
     return c.json(JSON.parse(cached));
   }
 
+  // Platform keys are refused here for unknown, unpriced, disabled or
+  // non-entitled models, a mismatched x-lf-provider, or a paused platform.
   const keyInfo = await resolveProviderApiKey(workspaceId, provider, {
+    model,
     ...(direct ? { requestKey: c.req.header("x-lf-provider-key") } : {}),
   });
   const apiKey = keyInfo.apiKey;
-  const estimateMicro = estimateCostMicro(model, messages, maxTokens);
+  const managed = keyInfo.source === "platform";
+  const estInputTokens = estimateInputTokens(messages);
+  const estimateMicro = await costMicro(model, estInputTokens, maxTokens ?? 512);
 
   // Provider-bound (cache-miss) call → count it against the runaway-loop
   // detector. Fingerprint the RAW client payload (model + messages) — that is
@@ -379,13 +414,18 @@ gatewayRouter.post("/chat/completions", async (c) => {
       apiKeyId,
       estimateMicro,
       jobId,
+      keySource: keyInfo.source,
     });
   } catch (err) {
-    // Both codes are hard blocks, and both are worth recording: the workspace
-    // cap and the job's own pool are different budgets with different owners.
+    // Hard blocks, all worth recording: the workspace cap, the job's own
+    // pool, the plan's managed cap and the platform-wide caps are different
+    // budgets with different owners.
     const hardBlock =
       err instanceof AppError &&
-      (err.code === "budget_exceeded" || err.code === "job_budget_exceeded");
+      (err.code === "budget_exceeded" ||
+        err.code === "job_budget_exceeded" ||
+        err.code === "plan_cap_exceeded" ||
+        err.code === "platform_cap_reached");
     if (hardBlock) {
       trackEvent({
         distinctId: workspaceId,
@@ -401,9 +441,15 @@ gatewayRouter.post("/chat/completions", async (c) => {
       throw err;
     }
     // Fail-open is OPT-IN and only covers LayerFlow's own availability
-    // (Redis down / 503 budget_unavailable). A real 402 budget_exceeded
-    // always blocks regardless. Pass through unmeasured, marked.
-    if (getEnv().GATEWAY_FAIL_OPEN === "allow") {
+    // (Redis down / 503 budget_unavailable) on the caller's own keys. A real
+    // 402 budget_exceeded always blocks, and platform-key spend never passes
+    // through unmeasured.
+    if (
+      !managed &&
+      err instanceof AppError &&
+      err.code === "budget_unavailable" &&
+      getEnv().GATEWAY_FAIL_OPEN === "allow"
+    ) {
       reservation = null;
       c.header("x-lf-fail-open", "1");
     } else {
@@ -411,7 +457,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
     }
   }
 
-  const providerReq = {
+  const providerReq: ChatCompletionRequest = {
     model,
     messages,
     apiKey,
@@ -441,37 +487,54 @@ gatewayRouter.post("/chat/completions", async (c) => {
         ...(extra ?? {}),
       });
 
+      // Cancels the upstream provider call when the client goes away.
+      const upstream = new AbortController();
+      let clientGone = false;
+      let seenChars = 0;
+
       const sse = new ReadableStream({
         async start(controller) {
           const emit = (obj: unknown) => {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+            if (clientGone) return;
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+            } catch {
+              // The reader is gone (client disconnected): stop the provider.
+              clientGone = true;
+              upstream.abort();
+            }
           };
           let settled = false;
           try {
             emit(makeChunk({ role: "assistant", content: "" }));
 
-            let result;
+            let result: ChatCompletionResult;
+            // OpenAI streaming shape: every tool-call delta carries its
+            // position, so clients can tell parallel calls apart.
             const toolCalls: ChatToolCall[] = [];
+            const emitToolCall = (tc: ChatToolCall) => {
+              emit(makeChunk({ tool_calls: [{ index: toolCalls.length, ...tc }] }));
+              toolCalls.push(tc);
+            };
+            const req = { ...providerReq, signal: upstream.signal };
             if (adapter.chatCompletionStream) {
-              result = await adapter.chatCompletionStream(providerReq, {
-                onDelta: (text) => emit(makeChunk({ content: text })),
-                onToolCall: async (tc) => {
-                  toolCalls.push(tc);
-                  emit(makeChunk({ tool_calls: [tc] }));
+              result = await adapter.chatCompletionStream(req, {
+                onDelta: (text) => {
+                  seenChars += text.length;
+                  emit(makeChunk({ content: text }));
                 },
+                onToolCall: async (tc) => emitToolCall(tc),
               });
             } else {
-              result = await adapter.chatCompletion(providerReq);
+              result = await adapter.chatCompletion(req);
               if (result.content) emit(makeChunk({ content: result.content }));
-              if (result.tool_calls) {
-                toolCalls.push(...result.tool_calls);
-              }
+              for (const tc of result.tool_calls ?? []) emitToolCall(tc);
             }
+            if (clientGone) throw new AppError(400, "client_closed", "The client disconnected");
 
             const actualMicro =
               result.inputTokens > 0 || result.outputTokens > 0
-                ? (computeCostMicro(model, result.inputTokens, result.outputTokens) ??
-                  estimateMicro)
+                ? await costMicro(model, result.inputTokens, result.outputTokens)
                 : estimateMicro;
             if (reservation) {
               await settleBudget({
@@ -498,7 +561,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
             });
 
             emit(
-              makeChunk({}, "stop", {
+              makeChunk({}, toolCalls.length > 0 ? "tool_calls" : "stop", {
                 usage: {
                   prompt_tokens: result.inputTokens,
                   completion_tokens: result.outputTokens,
@@ -511,7 +574,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
                 }),
               }),
             );
-            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            if (!clientGone) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
             await writeGatewayLog({
               workspaceId,
               apiKeyId,
@@ -524,14 +587,32 @@ gatewayRouter.post("/chat/completions", async (c) => {
             });
           } catch (err) {
             if (!settled && reservation) {
-              await releaseBudget({
-                reservationId: reservation.reservationId,
-                // Return the job's claim too — a failed call must not shrink it.
-                jobId: reservation.jobId ?? null,
-                jobReservedMicro: reservation.jobReservedMicro ?? 0,
-              }).catch(() => undefined);
+              if (clientGone || seenChars > 0) {
+                // The provider was already working (and billing): an aborted
+                // or broken stream settles at the larger of what was seen and
+                // the reservation estimate, never at $0.
+                const outSeen = Math.ceil(seenChars / 4);
+                const seenMicro = await costMicro(model, estInputTokens, outSeen);
+                await settleBudget({
+                  reservationId: reservation.reservationId,
+                  actualMicro: Math.max(seenMicro, estimateMicro),
+                  provider,
+                  model,
+                  source: "gateway",
+                  inputTokens: estInputTokens,
+                  outputTokens: outSeen,
+                  jobId,
+                }).catch(() => undefined);
+              } else {
+                await releaseBudget({
+                  reservationId: reservation.reservationId,
+                  // Return the job's claim too — a failed call must not shrink it.
+                  jobId: reservation.jobId ?? null,
+                  jobReservedMicro: reservation.jobReservedMicro ?? 0,
+                }).catch(() => undefined);
+              }
             }
-            const code = err instanceof AppError ? err.code : "provider_error";
+            const code = clientGone ? "client_closed" : err instanceof AppError ? err.code : "provider_error";
             const message = err instanceof Error ? err.message : "stream failed";
             emit({ error: { code, message } });
             await writeGatewayLog({
@@ -540,14 +621,22 @@ gatewayRouter.post("/chat/completions", async (c) => {
               method: "POST",
               path: "/v1/chat/completions",
               model,
-              statusCode: 502,
+              statusCode: clientGone ? 499 : 502,
               latencyMs: Date.now() - started,
               errorCode: code,
               requestId,
             });
           } finally {
-            controller.close();
+            try {
+              controller.close();
+            } catch {
+              // already closed by a cancelled reader
+            }
           }
+        },
+        cancel() {
+          clientGone = true;
+          upstream.abort();
         },
       });
 
@@ -582,7 +671,9 @@ gatewayRouter.post("/chat/completions", async (c) => {
     const result = await adapter.chatCompletion(providerReq);
 
     const actualMicro =
-      computeCostMicro(model, result.inputTokens, result.outputTokens) ?? estimateMicro;
+      result.inputTokens > 0 || result.outputTokens > 0
+        ? await costMicro(model, result.inputTokens, result.outputTokens)
+        : estimateMicro;
 
     if (reservation) {
       await settleBudget({

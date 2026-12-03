@@ -12,6 +12,7 @@ import {
   releaseBudget,
   reserveBudget,
   settleBudget,
+  type BudgetKeySource,
 } from "../budgets/enforce";
 import { releaseJobBudget, reserveJobBudget } from "../jobs/jobs";
 
@@ -28,6 +29,8 @@ export interface BudgetReserveArgs {
    * against the job's shared pool before the call proceeds.
    */
   jobId?: string | null;
+  /** Who pays. Platform-key calls are hard-capped and never fail open. */
+  keySource?: BudgetKeySource;
 }
 
 export interface BudgetReserveResult {
@@ -36,6 +39,9 @@ export interface BudgetReserveResult {
   /** When true, the call must not proceed (hard block). */
   blocked: boolean;
   reason?: string;
+  /** When blocked: the HTTP status and error code to surface. */
+  status?: number;
+  code?: string;
   /**
    * Micro-dollars claimed from the job pool. Must be passed back to settle or
    * release, otherwise the job's budget stays permanently reduced.
@@ -77,6 +83,8 @@ export async function budgetReserve(args: BudgetReserveArgs): Promise<BudgetRese
         reservationId: null,
         blocked: true,
         reason: `Job budget exhausted: ${claim.reason ?? "budget_exceeded"}`,
+        status: 402,
+        code: "job_budget_exceeded",
       };
     }
     jobReservedMicro = args.estimatedCostMicro;
@@ -88,6 +96,7 @@ export async function budgetReserve(args: BudgetReserveArgs): Promise<BudgetRese
       projectId: args.projectId,
       apiKeyId: args.apiKeyId,
       estimateMicro: Math.max(1, args.estimatedCostMicro),
+      ...(args.keySource ? { keySource: args.keySource } : {}),
     });
     return { reservationId: reservation.reservationId, blocked: false, jobReservedMicro };
   } catch (err) {
@@ -97,20 +106,27 @@ export async function budgetReserve(args: BudgetReserveArgs): Promise<BudgetRese
       await releaseJobBudget(args.jobId, jobReservedMicro);
     }
 
-    if (err instanceof AppError && err.code === "budget_exceeded") {
-      return { reservationId: null, blocked: true, reason: err.message };
-    }
+    if (!(err instanceof AppError)) throw err;
     // In "deny" mode (production default): hard-budget reservations block when
     // Redis is unavailable — this prevents unlimited spend during an outage.
     // In "allow" mode (dev/test): soft fallback so local CI without Redis still
-    // exercises the provider path.
-    if (err instanceof AppError && err.code === "budget_unavailable") {
-      if (getRedisDownMode() === "deny") {
-        return { reservationId: null, blocked: true, reason: `Budget unavailable: ${err.message}` };
-      }
+    // exercises the provider path. Platform-key spend never fails open.
+    if (
+      err.code === "budget_unavailable" &&
+      args.keySource !== "platform" &&
+      getRedisDownMode() !== "deny"
+    ) {
       return { reservationId: null, blocked: false, reason: err.message };
     }
-    throw err;
+    // Every other reserve failure is a refusal: a workspace budget, the plan
+    // cap, a global platform cap, a paused platform, or enforcement down.
+    return {
+      reservationId: null,
+      blocked: true,
+      reason: err.code === "budget_unavailable" ? `Budget unavailable: ${err.message}` : err.message,
+      status: err.status,
+      code: err.code,
+    };
   }
 }
 

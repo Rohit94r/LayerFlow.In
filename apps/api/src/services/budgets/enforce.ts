@@ -1,20 +1,28 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import type Redis from "ioredis";
 import { db } from "../../db/client";
 import { createId } from "../../db/schema/_helpers";
 import { budgets, usageLedger, usageRollups } from "../../db/schema/cost";
 import { AppError } from "../../middleware/app-error";
 import { redis as defaultRedis } from "../../redis/client";
+import { aiPausedError, getManagedAllowance } from "../platform/access";
+import { getPlatformSettings } from "../platform/settings";
 import { ADJUST_LUA, RESERVE_LUA } from "./lua";
 import {
   apiKeyMonthlyKey,
   currentDay,
   currentPeriod,
   dailyKey,
+  globalManagedDailyKey,
+  globalManagedMonthlyKey,
+  managedMonthlyKey,
   monthlyKey,
   projectMonthlyKey,
   reservationKey,
 } from "./redis-keys";
+
+/** Which key pays for a call. Platform calls are capped per plan and globally. */
+export type BudgetKeySource = "platform" | "byok" | "direct";
 
 export interface ReserveBudgetInput {
   workspaceId: string;
@@ -28,6 +36,12 @@ export interface ReserveBudgetInput {
    * amount so a failed call can give it back.
    */
   jobId?: string | null;
+  /**
+   * Who pays. "platform" (LayerFlow's managed keys) adds the per-workspace
+   * plan cap and the global daily/monthly caps to the same atomic reserve,
+   * forces hard blocking, and fails closed when Redis is down.
+   */
+  keySource?: BudgetKeySource;
   /** Override Redis client (tests). */
   redis?: Redis;
 }
@@ -49,6 +63,8 @@ export interface BudgetReservation {
   jobReservedMicro?: number;
   /** Job that claim belongs to. */
   jobId?: string | null;
+  /** Who pays; recorded on the ledger row at settle. */
+  keySource?: BudgetKeySource | null;
 }
 
 /** Fallback when Redis is down and hardBlock=false (soft budgets). */
@@ -95,7 +111,15 @@ export interface ReleaseBudgetInput {
 interface LimitSpec {
   key: string;
   limitMicro: number; // -1 = unlimited
+  /** Error raised when this limit refuses a reservation. */
+  error?: { status: 402 | 503; code: string; message: string };
 }
+
+const WORKSPACE_LIMIT_ERROR = {
+  status: 402 as const,
+  code: "budget_exceeded",
+  message: "Hard budget exceeded — this call would push spend past the configured limit",
+};
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -197,6 +221,99 @@ async function buildLimitSpecs(
   return { specs, hardBlock: budget.hardBlock, budgetId: budget.id };
 }
 
+/**
+ * The plan cap and the global caps for a platform-key call (D4). Same Lua
+ * pass as the workspace budget, so concurrent calls can never overshoot.
+ */
+async function managedLimitSpecs(workspaceId: string, period: string, day: string): Promise<LimitSpec[]> {
+  const settings = await getPlatformSettings();
+  if (settings.aiPaused) throw aiPausedError();
+  const allowance = await getManagedAllowance(workspaceId);
+  return [
+    {
+      key: managedMonthlyKey(workspaceId, period),
+      limitMicro: allowance.allowanceMicro,
+      error: {
+        status: 402,
+        code: "plan_cap_exceeded",
+        message:
+          allowance.allowanceMicro > 0
+            ? `This workspace has used its managed AI allowance for this month ($${(allowance.allowanceMicro / 1_000_000).toFixed(2)}). Upgrade, or use your own provider key.`
+            : `Your ${allowance.plan} plan does not include managed AI. Upgrade, or use your own provider key.`,
+      },
+    },
+    {
+      key: globalManagedDailyKey(day),
+      limitMicro: settings.globalDailyCapMicro,
+      error: {
+        status: 503,
+        code: "platform_cap_reached",
+        message: "Managed AI has reached today's platform limit. Try again tomorrow or use your own provider key.",
+      },
+    },
+    {
+      key: globalManagedMonthlyKey(period),
+      limitMicro: settings.globalMonthlyCapMicro,
+      error: {
+        status: 503,
+        code: "platform_cap_reached",
+        message: "Managed AI has reached this month's platform limit. Use your own provider key.",
+      },
+    },
+  ];
+}
+
+/**
+ * Managed counters live in Redis like the workspace ones, but a lost Redis
+ * volume must not reset the platform's ceilings: a missing counter is seeded
+ * from the ledger (settled platform spend) before the first reserve.
+ */
+async function seedManagedCounters(
+  client: Redis,
+  workspaceId: string,
+  period: string,
+  day: string,
+): Promise<void> {
+  const keys = [managedMonthlyKey(workspaceId, period), globalManagedDailyKey(day), globalManagedMonthlyKey(period)];
+  const current = await client.mget(...keys);
+  if (current.every((v) => v !== null)) return;
+
+  const monthStart = new Date(`${period}-01T00:00:00.000Z`);
+  const dayStart = new Date(`${day}T00:00:00.000Z`);
+  const sum = async (since: Date, ws?: string) => {
+    const [row] = await db
+      .select({ v: sql<string>`coalesce(sum(${usageLedger.costMicro}), 0)` })
+      .from(usageLedger)
+      .where(
+        and(
+          eq(usageLedger.keySource, "platform"),
+          gte(usageLedger.createdAt, since),
+          ws ? eq(usageLedger.workspaceId, ws) : undefined,
+        ),
+      );
+    return Number(row?.v ?? 0);
+  };
+  const MONTH_TTL = 40 * 24 * 60 * 60;
+  const DAY_TTL = 2 * 24 * 60 * 60;
+  const seeds: Array<[number, () => Promise<number>, number]> = [
+    [0, () => sum(monthStart, workspaceId), MONTH_TTL],
+    [1, () => sum(dayStart), DAY_TTL],
+    [2, () => sum(monthStart), MONTH_TTL],
+  ];
+  for (const [i, value, ttl] of seeds) {
+    if (current[i] !== null) continue;
+    await client.set(keys[i]!, String(await value()), "EX", ttl, "NX");
+  }
+}
+
+/** After the Lua refused, find which limit did it (for the error code only). */
+async function refusingLimit(client: Redis, specs: LimitSpec[], estimateMicro: number): Promise<LimitSpec | undefined> {
+  const values = await client.mget(...specs.map((s) => s.key)).catch(() => [] as (string | null)[]);
+  return specs.find(
+    (s, i) => s.limitMicro >= 0 && Number(values[i] ?? 0) + estimateMicro > s.limitMicro,
+  );
+}
+
 async function storeReservation(client: Redis, reservation: BudgetReservation): Promise<void> {
   const key = reservationKey(reservation.reservationId);
   await client
@@ -209,6 +326,7 @@ async function storeReservation(client: Redis, reservation: BudgetReservation): 
       period: reservation.period,
       day: reservation.day,
       keys: JSON.stringify(reservation.keys),
+      keySource: reservation.keySource ?? "",
     })
     .expire(key, 60 * 60) // 1h safety TTL
     .exec();
@@ -229,6 +347,7 @@ async function loadReservation(
     period: raw.period,
     day: raw.day,
     keys: JSON.parse(raw.keys) as string[],
+    keySource: (raw.keySource || null) as BudgetKeySource | null,
   };
 }
 
@@ -237,23 +356,34 @@ async function loadReservation(
  * Fail-closed when Redis is down and the budget has hardBlock=true.
  */
 export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetReservation> {
-  const estimateMicro = Math.max(0, Math.floor(input.estimateMicro));
+  const managed = input.keySource === "platform";
+  // A platform call always reserves something, so a $0 cap refuses it.
+  const estimateMicro = Math.max(managed ? 1 : 0, Math.floor(input.estimateMicro));
   const client = input.redis ?? defaultRedis;
   const period = currentPeriod();
   const day = currentDay();
 
-  const { specs, hardBlock } = await buildLimitSpecs(
+  const built = await buildLimitSpecs(
     input.workspaceId,
     input.projectId,
     input.apiKeyId,
     period,
     day,
   );
+  const specs = built.specs;
+  // Hard block is always on for platform keys, whatever the workspace chose.
+  const hardBlock = managed || built.hardBlock;
+  if (managed) specs.push(...(await managedLimitSpecs(input.workspaceId, period, day)));
 
   try {
     await ensureRedis(client);
+    if (managed) await seedManagedCounters(client, input.workspaceId, period, day);
   } catch (err) {
-    if (hardBlock) throw err;
+    if (hardBlock) {
+      throw err instanceof AppError
+        ? err
+        : new AppError(503, "budget_unavailable", "Budget enforcement unavailable (Redis error)");
+    }
     // Soft budgets: allow the call; keep reservation in-process so settle still works.
     const reservation: BudgetReservation = {
       reservationId: createId("rsv"),
@@ -264,6 +394,7 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetRe
       period,
       day,
       keys: [],
+      keySource: input.keySource ?? null,
     };
     softReservations.set(reservation.reservationId, reservation);
     return reservation;
@@ -291,11 +422,8 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetRe
   }
 
   if (result === 0) {
-    throw new AppError(
-      402,
-      "budget_exceeded",
-      "Hard budget exceeded — this call would push spend past the configured limit",
-    );
+    const refused = (await refusingLimit(client, specs, estimateMicro))?.error ?? WORKSPACE_LIMIT_ERROR;
+    throw new AppError(refused.status, refused.code, refused.message);
   }
 
   const reservation: BudgetReservation = {
@@ -307,6 +435,7 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetRe
     period,
     day,
     keys,
+    keySource: input.keySource ?? null,
   };
 
   // Rule 2: optionally claim the same amount from a job's shared pool, in the
@@ -319,13 +448,7 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetRe
       // Roll the Redis reservation back before failing, or the workspace cap
       // pays for a call the job pool refused.
       try {
-        await client.eval(
-          ADJUST_LUA,
-          keys.length,
-          ...keys,
-          ...specs.map((s) => String(s.limitMicro)),
-          String(-estimateMicro),
-        );
+        await client.eval(ADJUST_LUA, keys.length, ...keys, String(-estimateMicro));
       } catch {
         // Best effort — the reservation TTL will expire it.
       }
@@ -383,6 +506,7 @@ export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId
       inputTokens: input.inputTokens ?? 0,
       outputTokens: input.outputTokens ?? 0,
       costMicro: actualMicro,
+      keySource: reservation.keySource ?? null,
     })
     .returning();
 
@@ -552,4 +676,27 @@ export async function seedBudgetCounter(
   await client.set(key, String(spentMicro));
 }
 
-export { monthlyKey, dailyKey, currentPeriod, currentDay };
+/**
+ * Live platform-key spend (Redis counters, which include in-flight
+ * reservations); null when Redis is unreachable.
+ */
+export async function getLiveGlobalManagedSpent(
+  client: Redis = defaultRedis,
+): Promise<{ todayMicro: number; monthMicro: number } | null> {
+  const [today, month] = await Promise.all([
+    tryGetCounter(client, globalManagedDailyKey(currentDay())),
+    tryGetCounter(client, globalManagedMonthlyKey(currentPeriod())),
+  ]);
+  if (today == null || month == null) return null;
+  return { todayMicro: today, monthMicro: month };
+}
+
+export {
+  monthlyKey,
+  dailyKey,
+  managedMonthlyKey,
+  globalManagedDailyKey,
+  globalManagedMonthlyKey,
+  currentPeriod,
+  currentDay,
+};
