@@ -35,7 +35,7 @@ export function setup() {
 
 let sessionId = null;
 
-export default function (data) {
+export default function chatStream(data) {
   const { cookie } = userFor(data);
   const auth = { Cookie: cookie };
   if (!sessionId) {

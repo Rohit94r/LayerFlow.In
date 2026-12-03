@@ -30,7 +30,7 @@ export function setup() {
 let watermark = 0;
 const device = `k6-device-${__VU}`;
 
-export default function (data) {
+export default function syncLoop(data) {
   const auth = { Authorization: `Bearer ${userFor(data).apiKey}` };
 
   if (__ITER % 10 === 0) {

@@ -35,7 +35,7 @@ export function setup() {
   return { users: createUsers() };
 }
 
-export default function (data) {
+export default function browse(data) {
   const auth = { Cookie: userFor(data).cookie };
   group("pages", () => {
     for (const path of PAGES) {

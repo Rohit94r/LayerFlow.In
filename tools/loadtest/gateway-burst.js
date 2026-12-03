@@ -30,7 +30,7 @@ export function setup() {
   return { users: createUsers(undefined, { withApiKey: true }) };
 }
 
-export default function (data) {
+export default function burst(data) {
   const auth = { Authorization: `Bearer ${userFor(data).apiKey}` };
   const res = http.post(
     `${BASE}/v1/chat/completions`,
