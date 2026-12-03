@@ -135,9 +135,11 @@ deviceAuthRouter.post("/approve", requireAuth, async (c) => {
   }
 
   // Approve: mint a workspace API key and store the secret for the CLI to pick up.
-  const { secret } = await createWorkspaceApiKey(workspaceId, {
-    name: `lf-cli-${data.userCode.toLowerCase()}`,
-  });
+  const { secret } = await createWorkspaceApiKey(
+    workspaceId,
+    { name: `lf-cli-${data.userCode.toLowerCase()}` },
+    c.get("userId"),
+  );
 
   await redis.set(
     DEVICE_KEY(body.device_code),

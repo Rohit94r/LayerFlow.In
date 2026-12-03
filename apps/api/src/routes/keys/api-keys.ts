@@ -22,7 +22,7 @@ apiKeysRouter.use(requireAuth);
 // Minting and revoking keys is admin-only; members are read-only.
 apiKeysRouter.post("/", requireRole("admin"), async (c) => {
   const body = createApiKeyRequestSchema.parse(await c.req.json());
-  const { key, secret } = await createWorkspaceApiKey(c.get("workspaceId"), body);
+  const { key, secret } = await createWorkspaceApiKey(c.get("workspaceId"), body, c.get("userId"));
   trackEvent({
     distinctId: c.get("userId") || c.get("workspaceId"),
     workspaceId: c.get("workspaceId"),

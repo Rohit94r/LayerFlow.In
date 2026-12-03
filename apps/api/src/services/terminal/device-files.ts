@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "../../db/client";
 import { deviceCommands } from "../../db/schema/terminal";
-import { createId } from "../../db/schema/_helpers";
 import { AppError } from "../../middleware/app-error";
 import { localExecEnabled, runCommandLocally } from "./local-exec";
+import { enqueueDeviceCommand } from "./remote";
 import { shSingleQuote } from "./patches";
 
 /**
@@ -86,15 +86,12 @@ async function runOnDevice(input: {
     };
   }
 
-  const id = createId("cmd");
-  await db.insert(deviceCommands).values({
-    id,
+  const { id } = await enqueueDeviceCommand({
     workspaceId: input.workspaceId,
     userId: input.userId,
-    deviceId: input.deviceId ?? null,
+    deviceId: input.deviceId,
     command: input.command,
     cwd: input.cwd ?? null,
-    status: "pending",
   });
 
   const deadline = Date.now() + (input.timeoutMs ?? READ_TIMEOUT_MS);

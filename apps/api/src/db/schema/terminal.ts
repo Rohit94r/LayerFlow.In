@@ -1,7 +1,37 @@
-import { index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { boolean, bigint } from "drizzle-orm/pg-core";
-import { idColumn, timestamps } from "./_helpers";
+import { createdAtOnly, idColumn, timestamps } from "./_helpers";
+import { users } from "./auth";
 import { workspaces } from "./tenancy";
+
+/**
+ * Devices that may receive remote-terminal commands, and who owns each (D3).
+ *
+ * A device is registered by its first poll and is owned by the user whose API
+ * key it polls with. Only that user can send it commands, and only that user's
+ * commands are handed to it.
+ */
+export const terminalDevices = pgTable(
+  "terminal_devices",
+  {
+    id: idColumn("tdev"),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    deviceId: text("device_id").notNull(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    ...createdAtOnly,
+  },
+  (t) => [
+    uniqueIndex("terminal_devices_workspace_device_uq").on(t.workspaceId, t.deviceId),
+    index("terminal_devices_owner_idx").on(t.ownerUserId),
+  ],
+);
+
+export type TerminalDeviceRow = typeof terminalDevices.$inferSelect;
 
 /**
  * Remote-control commands for CLI devices ("driver / car").

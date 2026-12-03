@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { generatePatchRequestSchema, type GeneratePatchResponse } from "@layerflow/contracts";
 import { requireAuth } from "../../middleware/auth";
 import { rateLimit } from "../../middleware/rate-limit";
+import { requireRole } from "../../middleware/require-role";
 import { generatePatch } from "../../services/terminal/generate";
 import type { AppEnv } from "../../types";
 
@@ -15,7 +16,7 @@ export const terminalGenerateRouter = new Hono<AppEnv>();
 terminalGenerateRouter.use(requireAuth);
 terminalGenerateRouter.use("/", rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }));
 
-terminalGenerateRouter.post("/generate", async (c) => {
+terminalGenerateRouter.post("/generate", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
   const body = generatePatchRequestSchema.parse(await c.req.json());

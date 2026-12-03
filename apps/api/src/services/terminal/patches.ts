@@ -1,6 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../db/client";
-import { deviceCommands, terminalPatches, type TerminalPatchRow } from "../../db/schema/terminal";
+import { terminalPatches, type TerminalPatchRow } from "../../db/schema/terminal";
+import { enqueueDeviceCommand } from "./remote";
 import { AppError } from "../../middleware/app-error";
 
 /**
@@ -273,19 +274,14 @@ export async function applyPatch(
     );
   }
 
-  const [row] = await db
-    .insert(deviceCommands)
-    .values({
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-      deviceId: input.deviceId ?? null,
-      command,
-      cwd: input.repoPath ?? null,
-      status: "pending",
-    })
-    .returning();
-
-  if (!row) throw new AppError(500, "insert_failed", "Could not queue the apply");
+  // Same rules as any remote command: the caller's own device, named explicitly.
+  const row = await enqueueDeviceCommand({
+    workspaceId: input.workspaceId,
+    userId: input.userId,
+    deviceId: input.deviceId,
+    command,
+    cwd: input.repoPath ?? null,
+  });
 
   const [updated] = await db
     .update(terminalPatches)

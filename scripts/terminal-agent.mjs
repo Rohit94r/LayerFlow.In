@@ -6,8 +6,14 @@
  * This agent is the counterpart that actually RUNS them on THIS machine:
  *
  *   POST /api/v1/terminal/commands/poll          → claim the next pending command
+ *   show it here and ask: run it? [y/N]          → nothing runs without a local "y"
  *   run it locally with /bin/sh -c               → stream cumulative output back
  *   POST /api/v1/terminal/commands/:id/result    → partial output, then final
+ *                                                  (or { declined: true })
+ *
+ * Every command is confirmed at this keyboard. Without an interactive terminal
+ * (stdin not a TTY), or once a command is past its expiry, it is declined.
+ * The server must have REMOTE_TERMINAL_ENABLED=true.
  *
  * It mirrors terminal/internal/remote/remote.go (the Go `lf daemon`) in plain
  * Node so you can drive your machine from the browser with zero Go tooling.
@@ -18,8 +24,9 @@
  *   LF_API_KEY=lf_live_xxx LF_API_URL=http://localhost:3000 pnpm terminal:agent
  *
  * Env:
- *   LF_API_KEY    (required) a workspace API key (lf_live_…). Create one in the
- *                 dashboard under API Keys.
+ *   LF_API_KEY    (required) a workspace API key (lf_live_…) that YOU created,
+ *                 in the dashboard under API Keys or with `lf login`. Only
+ *                 commands you send from your own browser session reach it.
  *   LF_API_URL    (default http://localhost:3000) the LayerFlow API base.
  *   LF_DEVICE_ID  (default: hostname) a stable id for this machine.
  *   LF_CWD        (default: process.cwd()) working dir for commands without one.
@@ -28,6 +35,7 @@
 
 import { spawn } from "node:child_process";
 import { hostname } from "node:os";
+import { createInterface } from "node:readline/promises";
 
 const API_URL = (process.env.LF_API_URL || "http://localhost:3000").replace(/\/+$/, "");
 const API_KEY = process.env.LF_API_KEY;
@@ -36,6 +44,7 @@ const DEFAULT_CWD = process.env.LF_CWD || process.cwd();
 const POLL_MS = Number(process.env.LF_POLL_MS || 3000);
 const MAX_RUNTIME_MS = 15 * 60 * 1000;
 const STREAM_INTERVAL_MS = 2000;
+const CONFIRM_TIMEOUT_MS = 2 * 60 * 1000;
 
 if (!API_KEY) {
   console.error(
@@ -86,6 +95,34 @@ async function sendResult(id, output, finished, exitCode, error) {
   });
 }
 
+/**
+ * Ask the person at this machine before running anything. Returns null to
+ * run, or the reason it was declined.
+ */
+async function confirmLocally(cmd) {
+  if (cmd.expires_at && Date.parse(cmd.expires_at) <= Date.now()) return "expired before it was confirmed";
+  if (!process.stdin.isTTY) return "no one is at this machine to confirm it (stdin is not a terminal)";
+
+  console.log();
+  console.log("---- Remote command -------------------------------------------");
+  console.log(`from user ${cmd.user_id}, in ${cmd.cwd || DEFAULT_CWD}:`);
+  console.log();
+  console.log(cmd.command);
+  console.log("----------------------------------------------------------------");
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const timeout = AbortSignal.timeout(CONFIRM_TIMEOUT_MS);
+  try {
+    const answer = await rl.question("Run this on this machine? [y/N] ", { signal: timeout });
+    if (cmd.expires_at && Date.parse(cmd.expires_at) <= Date.now()) return "expired before it was confirmed";
+    return /^y(es)?$/i.test(answer.trim()) ? null : "declined at the device";
+  } catch {
+    return "not confirmed in time";
+  } finally {
+    rl.close();
+  }
+}
+
 /** Run a command locally, streaming cumulative output back to the API. */
 function execWithStreaming(command, cwd, id) {
   return new Promise((resolve) => {
@@ -124,6 +161,15 @@ function execWithStreaming(command, cwd, id) {
 
 async function execute(cmd) {
   log("claimed", cmd.id, JSON.stringify(cmd.command).slice(0, 80));
+  const refusal = await confirmLocally(cmd);
+  if (refusal) {
+    log("declined", cmd.id, refusal);
+    await api(`/api/v1/terminal/commands/${cmd.id}/result`, {
+      method: "POST",
+      body: { declined: true, error: refusal },
+    }).catch((err) => log("decline report failed", cmd.id, err.message));
+    return;
+  }
   const started = Date.now();
   const { output, exitCode, error } = await execWithStreaming(cmd.command, cmd.cwd, cmd.id);
   try {
