@@ -64,13 +64,22 @@ type Plan struct {
 	Risk        Risk           // Risk level of this specific invocation
 	Args        map[string]any // Resolved arguments
 	Snapshots   []*Snapshot    // Pre-mutation snapshots that will be taken
+
+	Path    string // File tools: target path relative to the project root
+	Command string // run_command: the exact command line
+	Diff    string // Write tools: unified diff of the change
+	// GrantKey scopes an "allow for session" answer. Empty means the tool
+	// name. All file writes share one key; each command line has its own.
+	GrantKey string
 }
 
 // Request carries the inputs for a single tool invocation.
 type Request struct {
-	Args    map[string]any // Tool-specific arguments
-	CWD     string         // Working directory for the invocation
-	Session string         // Session identifier for audit and permissions
+	Args map[string]any // Tool-specific arguments
+	// Root is the project root. Every path argument is confined to it, and
+	// commands run inside it.
+	Root    string
+	Session string // Session identifier for audit and permissions
 }
 
 // Tool is the interface every tool must implement.

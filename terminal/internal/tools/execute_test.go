@@ -8,63 +8,190 @@ import (
 	"testing"
 )
 
-// TestExecuteCallWriteFile exercises the actual agent entrypoint (ExecuteCall)
-// with a default policy to confirm the terminal can create files end-to-end.
-func TestExecuteCallWriteFile(t *testing.T) {
+// promptRecorder is a fake interactive user: it records every approval
+// request and answers with a fixed decision.
+type promptRecorder struct {
+	answer Decision
+	seen   []ApprovalRequest
+}
+
+func (p *promptRecorder) prompt(_ context.Context, req ApprovalRequest) Decision {
+	p.seen = append(p.seen, req)
+	return p.answer
+}
+
+// TestExecuteWriteFileShowsDiffAndAsks exercises the agent entrypoint with the
+// default policy: a write prompts once, the prompt carries the diff, and the
+// file is created after approval.
+func TestExecuteWriteFileShowsDiffAndAsks(t *testing.T) {
 	dir := t.TempDir()
-	ctx := context.Background()
+	user := &promptRecorder{answer: AllowOnce}
+	ap := &Approver{Prompt: user.prompt}
 
-	policy := PolicyMap{}
-	promptCalls := 0
-	approve := policy.ApprovalFunc(func(spec Spec, plan *Plan) (bool, error) {
-		promptCalls++
-		return true, nil
-	})
-
-	const content = "hello world from lf agent\n"
-	out, err := ExecuteCall(ctx, "write_file",
-		`{"path":"README.md","content":"hello world from lf agent\n","overwrite":true}`,
-		dir, approve)
-	if err != nil {
-		t.Fatalf("write_file ExecuteCall: %v", err)
+	res := Execute(context.Background(), "write_file",
+		`{"path":"README.md","content":"hello world from lf agent\n"}`, dir, ap)
+	if res.IsError {
+		t.Fatalf("write_file: %+v", res)
 	}
-	if strings.TrimSpace(out) == "" {
-		t.Error("write_file returned empty output")
-	}
-
 	data, err := os.ReadFile(filepath.Join(dir, "README.md"))
-	if err != nil {
-		t.Fatalf("README.md not created: %v", err)
+	if err != nil || string(data) != "hello world from lf agent\n" {
+		t.Fatalf("README.md = %q, %v", data, err)
 	}
-	if string(data) != content {
-		t.Errorf("file content = %q, want %q", data, content)
+	if len(user.seen) != 1 {
+		t.Fatalf("prompts = %d, want 1 (writes need approval)", len(user.seen))
 	}
-
-	// Default risk policy requires a prompt for write tools.
-	if promptCalls != 1 {
-		t.Errorf("promptCalls = %d, want 1 (write should prompt by default)", promptCalls)
+	req := user.seen[0]
+	if req.Tool != "write_file" || req.Path != "README.md" {
+		t.Errorf("request = %+v", req)
+	}
+	if !strings.Contains(req.Diff, "+hello world from lf agent") {
+		t.Errorf("approval diff = %q, want the added line", req.Diff)
 	}
 }
 
-// TestExecuteCallDenyPolicy confirms a denied tool refuses to run and reports
-// the denial in the tool result instead of executing.
-func TestExecuteCallDenyPolicy(t *testing.T) {
+func TestExecuteDeniedWriteDoesNotRun(t *testing.T) {
 	dir := t.TempDir()
+	user := &promptRecorder{answer: Deny}
+	res := Execute(context.Background(), "write_file",
+		`{"path":"nope.txt","content":"x"}`, dir, &Approver{Prompt: user.prompt})
+	if !res.Denied || !strings.Contains(res.Content, "denied") {
+		t.Errorf("result = %+v, want a denial", res)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "nope.txt")); !os.IsNotExist(err) {
+		t.Errorf("denied write still created the file (err=%v)", err)
+	}
+}
+
+func TestExecuteDenyPolicyRefusesWithoutPrompt(t *testing.T) {
+	dir := t.TempDir()
+	user := &promptRecorder{answer: AllowOnce}
+	ap := &Approver{Policy: PolicyMap{"write_file": PolicyDeny}, Prompt: user.prompt, AutoYes: true}
+	res := Execute(context.Background(), "write_file", `{"path":"x.txt","content":"x"}`, dir, ap)
+	if !res.Denied {
+		t.Errorf("deny policy did not refuse: %+v", res)
+	}
+	if len(user.seen) != 0 {
+		t.Errorf("deny policy still prompted %d time(s)", len(user.seen))
+	}
+}
+
+// Non-interactive runs (no Prompt) must never auto-approve writes or
+// commands — not even when the config says "allow" — unless AutoYes (--yes).
+func TestNonInteractiveNeverAutoApproves(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "one\n")
+	calls := []struct{ tool, args, created string }{
+		{"write_file", `{"path":"w.txt","content":"x"}`, "w.txt"},
+		{"edit_file", `{"path":"a.txt","edits":[{"old":"one","new":"two"}]}`, ""},
+		{"run_command", `{"command":"echo ran > ran.txt"}`, "ran.txt"},
+	}
+	policies := []PolicyMap{nil, {"all": PolicyAllow}, {"write_file": PolicyAllow, "edit_file": PolicyAllow, "run_command": PolicyAllow}}
+	for _, pol := range policies {
+		ap := &Approver{Policy: pol} // no Prompt, no AutoYes
+		for _, c := range calls {
+			res := Execute(context.Background(), c.tool, c.args, dir, ap)
+			if !res.Denied {
+				t.Errorf("policy %v: %s ran non-interactively: %+v", pol, c.tool, res)
+			}
+			if c.created != "" {
+				if _, err := os.Stat(filepath.Join(dir, c.created)); !os.IsNotExist(err) {
+					t.Errorf("policy %v: %s had side effects", pol, c.tool)
+				}
+			}
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(data) != "one\n" {
+		t.Errorf("edit ran non-interactively: %q", data)
+	}
+
+	// Reads still work non-interactively.
+	if res := Execute(context.Background(), "read_file", `{"path":"a.txt"}`, dir, &Approver{}); res.IsError {
+		t.Errorf("read_file denied non-interactively: %+v", res)
+	}
+	// A nil approver behaves like a non-interactive one.
+	if res := Execute(context.Background(), "write_file", `{"path":"nil.txt","content":"x"}`, dir, nil); !res.Denied {
+		t.Errorf("nil approver allowed a write: %+v", res)
+	}
+}
+
+func TestAutoYesApprovesWritesAndCommands(t *testing.T) {
+	dir := t.TempDir()
+	ap := &Approver{AutoYes: true}
+	if res := Execute(context.Background(), "write_file", `{"path":"y.txt","content":"yes"}`, dir, ap); res.IsError {
+		t.Fatalf("write with --yes: %+v", res)
+	}
+	if res := Execute(context.Background(), "run_command", `{"command":"echo approved"}`, dir, ap); res.IsError || !strings.Contains(res.Content, "approved") {
+		t.Fatalf("command with --yes: %+v", res)
+	}
+}
+
+func TestReadsInsideRootDoNotPrompt(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "data\n")
+	user := &promptRecorder{answer: Deny}
+	ap := &Approver{Prompt: user.prompt}
+	for _, c := range []struct{ tool, args string }{
+		{"read_file", `{"path":"a.txt"}`},
+		{"list_dir", `{}`},
+		{"search_files", `{"pattern":"*.txt"}`},
+		{"grep", `{"pattern":"data"}`},
+	} {
+		if res := Execute(context.Background(), c.tool, c.args, dir, ap); res.IsError {
+			t.Errorf("%s: %+v", c.tool, res)
+		}
+	}
+	if len(user.seen) != 0 {
+		t.Errorf("reads prompted %d time(s), want 0", len(user.seen))
+	}
+}
+
+// "Allow for session" on a command covers that exact command only; on a
+// write it covers later writes.
+func TestAllowForSessionScopes(t *testing.T) {
+	dir := t.TempDir()
+	user := &promptRecorder{answer: AllowSession}
+	ap := &Approver{Prompt: user.prompt}
 	ctx := context.Background()
 
-	policy := PolicyMap{"write_file": PolicyDeny}
-	approve := policy.ApprovalFunc(nil)
+	Execute(ctx, "run_command", `{"command":"echo one"}`, dir, ap)
+	Execute(ctx, "run_command", `{"command":"echo one"}`, dir, ap)
+	if len(user.seen) != 1 {
+		t.Fatalf("same command prompted %d times, want 1", len(user.seen))
+	}
+	if user.seen[0].Command != "echo one" {
+		t.Errorf("command request = %+v", user.seen[0])
+	}
+	Execute(ctx, "run_command", `{"command":"echo two"}`, dir, ap)
+	if len(user.seen) != 2 {
+		t.Fatalf("a different command must prompt again (prompts=%d)", len(user.seen))
+	}
 
-	out, err := ExecuteCall(ctx, "write_file",
-		`{"path":"should-not-exist.txt","content":"nope","overwrite":true}`,
-		dir, approve)
-	if err != nil {
-		t.Fatalf("execute denied tool: %v", err)
+	Execute(ctx, "write_file", `{"path":"a.txt","content":"a"}`, dir, ap)
+	Execute(ctx, "write_file", `{"path":"b.txt","content":"b"}`, dir, ap)
+	if len(user.seen) != 3 {
+		t.Fatalf("writes after allow-for-session prompted again (prompts=%d)", len(user.seen))
 	}
-	if !strings.Contains(out, "denied") {
-		t.Errorf("denied result = %q, want denial notice", out)
+
+	// Allow once never sticks.
+	once := &promptRecorder{answer: AllowOnce}
+	ap2 := &Approver{Prompt: once.prompt}
+	Execute(ctx, "run_command", `{"command":"echo x"}`, dir, ap2)
+	Execute(ctx, "run_command", `{"command":"echo x"}`, dir, ap2)
+	if len(once.seen) != 2 {
+		t.Errorf("allow-once prompts = %d, want 2", len(once.seen))
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "should-not-exist.txt")); !os.IsNotExist(statErr) {
-		t.Errorf("denied tool still created the file (stat err=%v)", statErr)
+}
+
+func TestExecuteReportsBadInput(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct{ tool, args string }{
+		{"no_such_tool", `{}`},
+		{"read_file", `{not json`},
+		{"read_file", `{}`},
+		{"run_command", `{"command":""}`},
+	} {
+		if res := Execute(context.Background(), c.tool, c.args, dir, &Approver{AutoYes: true}); !res.IsError {
+			t.Errorf("%s %s: want error, got %+v", c.tool, c.args, res)
+		}
 	}
 }

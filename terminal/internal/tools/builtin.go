@@ -4,10 +4,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
+	"time"
+
+	"github.com/aymanbagabas/go-udiff"
+	"github.com/bmatcuk/doublestar/v4"
 )
 
 func init() {
@@ -17,13 +24,23 @@ func init() {
 	_ = Register(&GrepTool{})
 	_ = Register(&WriteFileTool{})
 	_ = Register(&EditFileTool{})
-	_ = Register(&CreatePatchTool{})
 	_ = Register(&RunCommandTool{})
-	_ = Register(&OpenEditorTool{})
 	_ = Register(&GitStatusTool{})
 	_ = Register(&GitPullTool{})
 	_ = Register(&GitPushTool{})
 }
+
+// Output caps keep a single tool result from flooding the model context.
+const (
+	maxReadBytes    = 200 * 1024
+	maxOutputBytes  = 64 * 1024
+	maxGrepMatches  = 500
+	maxGlobMatches  = 1000
+	maxGrepFileSize = 4 * 1024 * 1024
+
+	defaultCommandTimeout = 120 * time.Second
+	maxCommandTimeout     = 10 * time.Minute
+)
 
 // ---------------------------------------------------------------------------
 // read_file
@@ -34,13 +51,13 @@ type ReadFileTool struct{}
 func (t *ReadFileTool) Spec() Spec {
 	return Spec{
 		Name:        "read_file",
-		Description: "Read the contents of a file and return them as a string.",
+		Description: "Read a text file inside the project. Paths are relative to the project root.",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Path to the file, relative to CWD or absolute",
+					"description": "File path relative to the project root",
 				},
 			},
 			"required": []string{"path"},
@@ -52,40 +69,32 @@ func (t *ReadFileTool) Spec() Spec {
 }
 
 func (t *ReadFileTool) Plan(req Request) (*Plan, error) {
-	pathArg, err := argString(req, "path")
-	if err != nil {
-		return nil, err
-	}
-	path, err := resolvePath(req.CWD, pathArg)
+	path, err := confinedArg(req, "path")
 	if err != nil {
 		return nil, err
 	}
 	return &Plan{
-		Description: fmt.Sprintf("Read file %s", path),
+		Description: "Read " + relToRoot(req.Root, path),
 		Risk:        RiskRead,
 		Args:        req.Args,
+		Path:        relToRoot(req.Root, path),
 	}, nil
 }
 
 func (t *ReadFileTool) Execute(_ context.Context, req Request) (*Result, error) {
-	pathArg, err := argString(req, "path")
+	path, err := confinedArg(req, "path")
 	if err != nil {
 		return nil, err
 	}
-	path, err := resolvePath(req.CWD, pathArg)
-	if err != nil {
-		return nil, err
-	}
-
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read_file: %w", err)
 	}
-
-	return &Result{
-		OK:   true,
-		Data: string(data),
-	}, nil
+	text := string(data)
+	if len(data) > maxReadBytes {
+		text = string(data[:maxReadBytes]) + fmt.Sprintf("\n[truncated: file is %d bytes, showing the first %d]", len(data), maxReadBytes)
+	}
+	return &Result{OK: true, Stdout: text}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -97,13 +106,13 @@ type ListDirTool struct{}
 func (t *ListDirTool) Spec() Spec {
 	return Spec{
 		Name:        "list_dir",
-		Description: "List the entries in a directory.",
+		Description: "List the entries in a project directory (default: the project root).",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Directory path, defaults to CWD",
+					"description": "Directory relative to the project root (default \".\")",
 				},
 			},
 		},
@@ -114,49 +123,31 @@ func (t *ListDirTool) Spec() Spec {
 }
 
 func (t *ListDirTool) Plan(req Request) (*Plan, error) {
-	path := req.CWD
-	if v, ok := req.Args["path"].(string); ok && v != "" {
-		var err error
-		path, err = resolvePath(req.CWD, v)
-		if err != nil {
-			return nil, err
-		}
+	path, err := optionalDir(req, "path")
+	if err != nil {
+		return nil, err
 	}
-	return &Plan{
-		Description: fmt.Sprintf("List directory %s", path),
-		Risk:        RiskRead,
-		Args:        req.Args,
-	}, nil
+	return &Plan{Description: "List " + relToRoot(req.Root, path), Risk: RiskRead, Args: req.Args, Path: relToRoot(req.Root, path)}, nil
 }
 
 func (t *ListDirTool) Execute(_ context.Context, req Request) (*Result, error) {
-	path := req.CWD
-	if v, ok := req.Args["path"].(string); ok && v != "" {
-		var err error
-		path, err = resolvePath(req.CWD, v)
-		if err != nil {
-			return nil, err
-		}
+	path, err := optionalDir(req, "path")
+	if err != nil {
+		return nil, err
 	}
-
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return nil, fmt.Errorf("list_dir: %w", err)
 	}
-
-	names := make([]string, 0, len(entries))
+	var b strings.Builder
 	for _, e := range entries {
+		b.WriteString(e.Name())
 		if e.IsDir() {
-			names = append(names, e.Name()+"/")
-		} else {
-			names = append(names, e.Name())
+			b.WriteByte('/')
 		}
+		b.WriteByte('\n')
 	}
-
-	return &Result{
-		OK:   true,
-		Data: names,
-	}, nil
+	return &Result{OK: true, Stdout: b.String()}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -168,17 +159,17 @@ type SearchFilesTool struct{}
 func (t *SearchFilesTool) Spec() Spec {
 	return Spec{
 		Name:        "search_files",
-		Description: "Find files matching a glob pattern recursively.",
+		Description: "Find project files whose path matches a glob pattern (supports **, e.g. **/*.go).",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"pattern": map[string]any{
 					"type":        "string",
-					"description": "Glob pattern, e.g. **/*.go or src/**/*.ts",
+					"description": "Glob pattern relative to path, e.g. **/*.go or src/**/*.ts",
 				},
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Root directory to search from, defaults to CWD",
+					"description": "Directory to search from, relative to the project root (default \".\")",
 				},
 			},
 			"required": []string{"pattern"},
@@ -190,56 +181,49 @@ func (t *SearchFilesTool) Spec() Spec {
 }
 
 func (t *SearchFilesTool) Plan(req Request) (*Plan, error) {
-	pattern, _ := req.Args["pattern"].(string)
-	return &Plan{
-		Description: fmt.Sprintf("Search for files matching %q", pattern),
-		Risk:        RiskRead,
-		Args:        req.Args,
-	}, nil
+	pattern, err := globPattern(req)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{Description: fmt.Sprintf("Find files matching %q", pattern), Risk: RiskRead, Args: req.Args}, nil
 }
 
 func (t *SearchFilesTool) Execute(_ context.Context, req Request) (*Result, error) {
-	pattern, _ := req.Args["pattern"].(string)
-	if pattern == "" {
-		return nil, fmt.Errorf("search_files: pattern is required")
+	pattern, err := globPattern(req)
+	if err != nil {
+		return nil, err
 	}
-
-	root := req.CWD
-	if v, ok := req.Args["path"].(string); ok && v != "" {
-		var err error
-		root, err = resolvePath(req.CWD, v)
-		if err != nil {
-			return nil, err
-		}
+	dir, err := optionalDir(req, "path")
+	if err != nil {
+		return nil, err
 	}
-
-	// If the pattern is already a glob with wildcards, use filepath.Glob on the
-	// full path. Otherwise, walk the directory tree.
-	fullPattern := filepath.Join(root, pattern)
-	matches, err := filepath.Glob(fullPattern)
+	// fs.FS paths cannot contain ".." or start with "/", so the walk cannot
+	// leave dir no matter what the pattern says.
+	matches, err := doublestar.Glob(os.DirFS(dir), pattern)
 	if err != nil {
 		return nil, fmt.Errorf("search_files: %w", err)
 	}
-
-	if matches == nil {
-		matches = []string{}
+	sort.Strings(matches)
+	out := strings.Join(capList(matches, maxGlobMatches), "\n")
+	if len(matches) == 0 {
+		out = "no matches"
 	}
+	return &Result{OK: true, Stdout: out}, nil
+}
 
-	// Convert to relative paths for cleaner output.
-	rel := make([]string, 0, len(matches))
-	for _, m := range matches {
-		r, err := filepath.Rel(root, m)
-		if err != nil {
-			rel = append(rel, m)
-			continue
-		}
-		rel = append(rel, r)
+func globPattern(req Request) (string, error) {
+	pattern, _ := req.Args["pattern"].(string)
+	pattern = filepath.ToSlash(strings.TrimSpace(pattern))
+	if pattern == "" {
+		return "", fmt.Errorf("pattern is required")
 	}
-
-	return &Result{
-		OK:   true,
-		Data: rel,
-	}, nil
+	if !fs.ValidPath(strings.TrimPrefix(pattern, "./")) || strings.Contains(pattern, ":") {
+		return "", fmt.Errorf("%w: pattern %q must be relative and must not contain \"..\"", ErrOutsideRoot, pattern)
+	}
+	if !doublestar.ValidatePattern(pattern) {
+		return "", fmt.Errorf("invalid glob pattern %q", pattern)
+	}
+	return strings.TrimPrefix(pattern, "./"), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -251,21 +235,21 @@ type GrepTool struct{}
 func (t *GrepTool) Spec() Spec {
 	return Spec{
 		Name:        "grep",
-		Description: "Search file contents for lines matching a regex pattern.",
+		Description: "Search project file contents for lines matching a regular expression (Go RE2 syntax).",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"pattern": map[string]any{
 					"type":        "string",
-					"description": "Regex pattern to match",
+					"description": "Regular expression to match",
 				},
 				"path": map[string]any{
 					"type":        "string",
-					"description": "File or directory to search, defaults to CWD",
+					"description": "File or directory relative to the project root (default \".\")",
 				},
 				"include": map[string]any{
 					"type":        "string",
-					"description": "Glob pattern for files to include, e.g. *.go",
+					"description": "Only search files whose name matches this glob, e.g. *.go",
 				},
 			},
 			"required": []string{"pattern"},
@@ -278,100 +262,77 @@ func (t *GrepTool) Spec() Spec {
 
 func (t *GrepTool) Plan(req Request) (*Plan, error) {
 	pattern, _ := req.Args["pattern"].(string)
-	return &Plan{
-		Description: fmt.Sprintf("Grep for %q", pattern),
-		Risk:        RiskRead,
-		Args:        req.Args,
-	}, nil
+	if _, err := regexp.Compile(pattern); err != nil || pattern == "" {
+		return nil, fmt.Errorf("grep: invalid pattern %q", pattern)
+	}
+	return &Plan{Description: fmt.Sprintf("Search for %q", pattern), Risk: RiskRead, Args: req.Args}, nil
 }
 
 func (t *GrepTool) Execute(_ context.Context, req Request) (*Result, error) {
 	pattern, _ := req.Args["pattern"].(string)
-	if pattern == "" {
-		return nil, fmt.Errorf("grep: pattern is required")
+	re, err := regexp.Compile(pattern)
+	if err != nil || pattern == "" {
+		return nil, fmt.Errorf("grep: invalid pattern %q", pattern)
 	}
-
-	root := req.CWD
-	if v, ok := req.Args["path"].(string); ok && v != "" {
-		var err error
-		root, err = resolvePath(req.CWD, v)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	include, _ := req.Args["include"].(string)
-
-	// Delegate to ripgrep if available for performance; fall back to a
-	// pure-Go implementation using filepath.Walk + regexp.
-	results, err := grepSearch(root, pattern, include)
-	if err != nil {
-		return nil, fmt.Errorf("grep: %w", err)
-	}
-
-	return &Result{
-		OK:   true,
-		Data: results,
-	}, nil
-}
-
-// grepResult is a single matching line.
-type grepResult struct {
-	File string `json:"file"`
-	Line int    `json:"line"`
-	Text string `json:"text"`
-}
-
-// grepSearch performs a recursive grep using os and regexp packages.
-func grepSearch(root, pattern, include string) ([]grepResult, error) {
-	re, err := compileGrepPattern(pattern)
+	start, err := optionalDir(req, "path")
 	if err != nil {
 		return nil, err
 	}
+	include, _ := req.Args["include"].(string)
 
-	var results []grepResult
-
-	err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return nil // skip inaccessible files
+	var out []string
+	truncated := false
+	walkErr := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // skip unreadable entries
 		}
-		if info.IsDir() {
-			name := info.Name()
-			if name == ".git" || name == "node_modules" || name == "vendor" || strings.HasPrefix(name, ".") {
+		if d.IsDir() {
+			name := d.Name()
+			if path != start && (name == ".git" || name == "node_modules" || name == "vendor" || strings.HasPrefix(name, ".")) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
+		// WalkDir does not follow symlinks; skip symlinked files too so a link
+		// to /etc/passwd inside the project cannot be read through grep.
+		if d.Type()&fs.ModeSymlink != 0 || !d.Type().IsRegular() {
+			return nil
+		}
 		if include != "" {
-			matched, _ := filepath.Match(include, info.Name())
-			if !matched {
+			if ok, _ := filepath.Match(include, d.Name()); !ok {
 				return nil
 			}
 		}
-		if info.Size() > 10*1024*1024 { // skip files > 10 MB
+		if info, err := d.Info(); err != nil || info.Size() > maxGrepFileSize {
 			return nil
 		}
-
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
+		data, err := os.ReadFile(path)
+		if err != nil || bytes.IndexByte(data, 0) >= 0 { // unreadable or binary
 			return nil
 		}
-
-		rel, _ := filepath.Rel(root, path)
-		lines := strings.Split(string(data), "\n")
-		for i, line := range lines {
+		rel := relToRoot(req.Root, path)
+		for i, line := range strings.Split(string(data), "\n") {
 			if re.MatchString(line) {
-				results = append(results, grepResult{
-					File: rel,
-					Line: i + 1,
-					Text: strings.TrimSpace(line),
-				})
+				if len(out) >= maxGrepMatches {
+					truncated = true
+					return filepath.SkipAll
+				}
+				out = append(out, fmt.Sprintf("%s:%d: %s", rel, i+1, strings.TrimSpace(line)))
 			}
 		}
 		return nil
 	})
-
-	return results, err
+	if walkErr != nil {
+		return nil, fmt.Errorf("grep: %w", walkErr)
+	}
+	text := strings.Join(out, "\n")
+	if len(out) == 0 {
+		text = "no matches"
+	}
+	if truncated {
+		text += fmt.Sprintf("\n[truncated at %d matches]", maxGrepMatches)
+	}
+	return &Result{OK: true, Stdout: text}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -383,13 +344,13 @@ type WriteFileTool struct{}
 func (t *WriteFileTool) Spec() Spec {
 	return Spec{
 		Name:        "write_file",
-		Description: "Write content to a file, creating it if it doesn't exist.",
+		Description: "Create or overwrite a project file with the given content. The user sees a diff and must approve.",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Path to the file to write",
+					"description": "File path relative to the project root",
 				},
 				"content": map[string]any{
 					"type":        "string",
@@ -405,50 +366,28 @@ func (t *WriteFileTool) Spec() Spec {
 }
 
 func (t *WriteFileTool) Plan(req Request) (*Plan, error) {
-	pathArg, err := argString(req, "path")
+	path, err := confinedArg(req, "path")
 	if err != nil {
 		return nil, err
 	}
-	path, err := resolvePath(req.CWD, pathArg)
-	if err != nil {
-		return nil, err
+	content, ok := req.Args["content"].(string)
+	if !ok {
+		return nil, fmt.Errorf("missing required argument %q", "content")
 	}
-
-	snapshot := snapshotPre(path)
-
-	return &Plan{
-		Description: fmt.Sprintf("Write content to %s", path),
-		Risk:        RiskWrite,
-		Args:        req.Args,
-		Snapshots:   []*Snapshot{snapshot},
-	}, nil
+	return writePlan(req.Root, path, readIfExists(path), content), nil
 }
 
 func (t *WriteFileTool) Execute(_ context.Context, req Request) (*Result, error) {
-	pathArg, err := argString(req, "path")
-	if err != nil {
-		return nil, err
-	}
-	path, err := resolvePath(req.CWD, pathArg)
+	path, err := confinedArg(req, "path")
 	if err != nil {
 		return nil, err
 	}
 	content, _ := req.Args["content"].(string)
-
-	// Take a pre-mutation snapshot if the file exists.
 	snapshot := snapshotPre(path)
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("write_file: mkdir: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := writeFile(path, content); err != nil {
 		return nil, fmt.Errorf("write_file: %w", err)
 	}
-
-	return &Result{
-		OK:       true,
-		Snapshot: snapshot,
-	}, nil
+	return &Result{OK: true, Stdout: fmt.Sprintf("wrote %s (%d bytes)", relToRoot(req.Root, path), len(content)), Snapshot: snapshot}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -457,7 +396,7 @@ func (t *WriteFileTool) Execute(_ context.Context, req Request) (*Result, error)
 
 // Edit describes a single text replacement to apply to a file.
 type Edit struct {
-	Old string `json:"old"` // Exact text to find
+	Old string `json:"old"` // Exact text to find (must occur exactly once)
 	New string `json:"new"` // Replacement text
 }
 
@@ -466,23 +405,24 @@ type EditFileTool struct{}
 func (t *EditFileTool) Spec() Spec {
 	return Spec{
 		Name:        "edit_file",
-		Description: "Apply text replacements to a file. Shows a diff preview before writing.",
+		Description: "Replace exact text in a project file. Each edit's \"old\" must match exactly once; include enough surrounding lines to make it unique. The user sees a diff and must approve.",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Path to the file to edit",
+					"description": "File path relative to the project root",
 				},
 				"edits": map[string]any{
 					"type":        "array",
-					"description": "List of edit operations",
+					"description": "Replacements applied in order",
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"old": map[string]any{"type": "string"},
-							"new": map[string]any{"type": "string"},
+							"old": map[string]any{"type": "string", "description": "Exact existing text"},
+							"new": map[string]any{"type": "string", "description": "Replacement text"},
 						},
+						"required": []string{"old", "new"},
 					},
 				},
 			},
@@ -495,150 +435,65 @@ func (t *EditFileTool) Spec() Spec {
 }
 
 func (t *EditFileTool) Plan(req Request) (*Plan, error) {
-	pathArg, err := argString(req, "path")
+	path, before, after, err := t.apply(req)
 	if err != nil {
 		return nil, err
 	}
-	path, err := resolvePath(req.CWD, pathArg)
-	if err != nil {
-		return nil, err
-	}
-
-	snapshot := snapshotPre(path)
-
-	return &Plan{
-		Description: fmt.Sprintf("Edit file %s", path),
-		Risk:        RiskWrite,
-		Args:        req.Args,
-		Snapshots:   []*Snapshot{snapshot},
-	}, nil
+	return writePlan(req.Root, path, before, after), nil
 }
 
 func (t *EditFileTool) Execute(_ context.Context, req Request) (*Result, error) {
-	pathArg, err := argString(req, "path")
+	path, before, after, err := t.apply(req)
 	if err != nil {
 		return nil, err
 	}
-	path, err := resolvePath(req.CWD, pathArg)
-	if err != nil {
-		return nil, err
+	if err := writeFile(path, after); err != nil {
+		return nil, fmt.Errorf("edit_file: %w", err)
 	}
+	return &Result{
+		OK:       true,
+		Stdout:   fmt.Sprintf("edited %s", relToRoot(req.Root, path)),
+		Snapshot: &Snapshot{Path: path, Content: before, Kind: "pre"},
+	}, nil
+}
 
+// apply computes the edited content in memory without touching the disk, so
+// Plan can show the exact diff and refuse ambiguous edits before asking.
+func (t *EditFileTool) apply(req Request) (path, before, after string, err error) {
+	path, err = confinedArg(req, "path")
+	if err != nil {
+		return "", "", "", err
+	}
 	editsRaw, ok := req.Args["edits"].([]any)
 	if !ok || len(editsRaw) == 0 {
-		return nil, fmt.Errorf("edit_file: edits must be a non-empty array")
+		return "", "", "", fmt.Errorf("edit_file: edits must be a non-empty array")
 	}
-
-	edits := make([]Edit, 0, len(editsRaw))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", "", fmt.Errorf("edit_file: %w", err)
+	}
+	before = string(data)
+	after = before
 	for i, raw := range editsRaw {
 		obj, ok := raw.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("edit_file: edits[%d] must be an object with 'old' and 'new'", i)
+			return "", "", "", fmt.Errorf("edit_file: edits[%d] must be an object with \"old\" and \"new\"", i)
 		}
 		oldStr, _ := obj["old"].(string)
 		newStr, _ := obj["new"].(string)
 		if oldStr == "" {
-			return nil, fmt.Errorf("edit_file: edits[%d].old must not be empty", i)
+			return "", "", "", fmt.Errorf("edit_file: edits[%d].old must not be empty", i)
 		}
-		edits = append(edits, Edit{Old: oldStr, New: newStr})
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("edit_file: %w", err)
-	}
-
-	snapshot := &Snapshot{
-		Path:    path,
-		Content: string(data),
-		Kind:    "pre",
-	}
-
-	// Apply edits sequentially.
-	content := string(data)
-	for i, edit := range edits {
-		if !strings.Contains(content, edit.Old) {
-			return nil, fmt.Errorf("edit_file: edits[%d].old not found in %s", i, path)
+		switch n := strings.Count(after, oldStr); n {
+		case 0:
+			return "", "", "", fmt.Errorf("edit_file: edits[%d].old not found in %s", i, relToRoot(req.Root, path))
+		case 1:
+			after = strings.Replace(after, oldStr, newStr, 1)
+		default:
+			return "", "", "", fmt.Errorf("edit_file: edits[%d].old matches %d times in %s; include more surrounding text", i, n, relToRoot(req.Root, path))
 		}
-		content = strings.Replace(content, edit.Old, edit.New, 1)
 	}
-
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		return nil, fmt.Errorf("edit_file: %w", err)
-	}
-
-	return &Result{
-		OK:       true,
-		Data:     content,
-		Snapshot: snapshot,
-	}, nil
-}
-
-// ---------------------------------------------------------------------------
-// create_patch
-// ---------------------------------------------------------------------------
-
-type CreatePatchTool struct{}
-
-func (t *CreatePatchTool) Spec() Spec {
-	return Spec{
-		Name:        "create_patch",
-		Description: "Create a unified diff between two file contents or versions.",
-		Args: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"old_content": map[string]any{
-					"type":        "string",
-					"description": "Original content",
-				},
-				"new_content": map[string]any{
-					"type":        "string",
-					"description": "Modified content",
-				},
-				"old_path": map[string]any{
-					"type":        "string",
-					"description": "Path label for the original file",
-				},
-				"new_path": map[string]any{
-					"type":        "string",
-					"description": "Path label for the modified file",
-				},
-			},
-			"required": []string{"old_content", "new_content"},
-		},
-		Risk:       RiskWrite,
-		Permission: "fs.write",
-		Audit:      []string{"old_path", "new_path"},
-	}
-}
-
-func (t *CreatePatchTool) Plan(req Request) (*Plan, error) {
-	return &Plan{
-		Description: "Generate a unified diff patch",
-		Risk:        RiskWrite,
-		Args:        req.Args,
-	}, nil
-}
-
-func (t *CreatePatchTool) Execute(_ context.Context, req Request) (*Result, error) {
-	oldContent, _ := req.Args["old_content"].(string)
-	newContent, _ := req.Args["new_content"].(string)
-	oldPath, _ := req.Args["old_path"].(string)
-	newPath, _ := req.Args["new_path"].(string)
-
-	if oldPath == "" {
-		oldPath = "a/original"
-	}
-	if newPath == "" {
-		newPath = "b/modified"
-	}
-
-	patch := unifiedDiff(oldPath, newPath, oldContent, newContent)
-
-	return &Result{
-		OK:   true,
-		Data: patch,
-	}, nil
+	return path, before, after, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -650,7 +505,7 @@ type RunCommandTool struct{}
 func (t *RunCommandTool) Spec() Spec {
 	return Spec{
 		Name:        "run_command",
-		Description: "Execute a shell command and return stdout, stderr, and exit code.",
+		Description: "Run a shell command in the project and return its output and exit code. The user must approve every command.",
 		Args: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -660,11 +515,11 @@ func (t *RunCommandTool) Spec() Spec {
 				},
 				"cwd": map[string]any{
 					"type":        "string",
-					"description": "Working directory, defaults to the request CWD",
+					"description": "Working directory relative to the project root (default \".\")",
 				},
 				"timeout": map[string]any{
 					"type":        "integer",
-					"description": "Timeout in seconds (default 30)",
+					"description": "Timeout in seconds (default 120, max 600)",
 				},
 			},
 			"required": []string{"command"},
@@ -677,135 +532,72 @@ func (t *RunCommandTool) Spec() Spec {
 
 func (t *RunCommandTool) Plan(req Request) (*Plan, error) {
 	command, _ := req.Args["command"].(string)
-	return &Plan{
-		Description: fmt.Sprintf("Run: %s", command),
-		Risk:        RiskExec,
-		Args:        req.Args,
-	}, nil
+	if strings.TrimSpace(command) == "" {
+		return nil, fmt.Errorf("run_command: command is required")
+	}
+	if _, err := optionalDir(req, "cwd"); err != nil {
+		return nil, err
+	}
+	return &Plan{Description: "Run: " + command, Risk: RiskExec, Args: req.Args, Command: command, GrantKey: "run_command:" + command}, nil
 }
 
 func (t *RunCommandTool) Execute(ctx context.Context, req Request) (*Result, error) {
 	command, _ := req.Args["command"].(string)
-	if command == "" {
+	if strings.TrimSpace(command) == "" {
 		return nil, fmt.Errorf("run_command: command is required")
 	}
-
-	cwd := req.CWD
-	if v, ok := req.Args["cwd"].(string); ok && v != "" {
-		cwd = v
+	dir, err := optionalDir(req, "cwd")
+	if err != nil {
+		return nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir = cwd
+	timeout := defaultCommandTimeout
+	if v, ok := req.Args["timeout"].(float64); ok && v > 0 {
+		timeout = min(time.Duration(v)*time.Second, maxCommandTimeout)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
-	// Filter out provider secrets from the environment.
+	cmd := ShellCommand(ctx, command)
+	cmd.Dir = dir
 	cmd.Env = filterEnv(os.Environ())
-
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
-
-	result := &Result{
-		OK:     err == nil,
-		Stdout: stdout.String(),
-		Stderr: stderr.String(),
-	}
-
+	err = cmd.Run()
+	res := &Result{OK: err == nil, Stdout: tailCap(stdout.String()), Stderr: tailCap(stderr.String())}
 	if err != nil {
-		result.Data = map[string]any{
-			"exit_code": exitCode(err),
-			"error":     err.Error(),
+		data := map[string]any{"exit_code": exitCode(err), "error": err.Error()}
+		if ctx.Err() == context.DeadlineExceeded {
+			data["error"] = fmt.Sprintf("timed out after %s", timeout)
 		}
+		res.Data = data
 	}
-
-	return result, nil
-}
-
-// ---------------------------------------------------------------------------
-// open_editor
-// ---------------------------------------------------------------------------
-
-type OpenEditorTool struct{}
-
-func (t *OpenEditorTool) Spec() Spec {
-	return Spec{
-		Name:        "open_editor",
-		Description: "Open $EDITOR (or vi) with an optional file. Blocks until the editor exits.",
-		Args: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"path": map[string]any{
-					"type":        "string",
-					"description": "File to open in the editor (optional)",
-				},
-			},
-		},
-		Risk:       RiskDestructive,
-		Permission: "shell.run",
-		Audit:      []string{"path"},
-	}
-}
-
-func (t *OpenEditorTool) Plan(req Request) (*Plan, error) {
-	path, _ := req.Args["path"].(string)
-	desc := "Open $EDITOR"
-	if path != "" {
-		resolved, err := resolvePath(req.CWD, path)
-		if err != nil {
-			return nil, err
-		}
-		desc = fmt.Sprintf("Open $EDITOR with %s", resolved)
-	}
-	return &Plan{
-		Description: desc,
-		Risk:        RiskDestructive,
-		Args:        req.Args,
-	}, nil
-}
-
-func (t *OpenEditorTool) Execute(ctx context.Context, req Request) (*Result, error) {
-	editor := os.Getenv("EDITOR")
-	if editor == "" {
-		editor = "vi"
-	}
-
-	args := []string{}
-	if v, ok := req.Args["path"].(string); ok && v != "" {
-		path, err := resolvePath(req.CWD, v)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, path)
-	}
-
-	cmd := exec.CommandContext(ctx, editor, args...)
-	cmd.Dir = req.CWD
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("open_editor: %w", err)
-	}
-
-	return &Result{OK: true}, nil
+	return res, nil
 }
 
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
 
-// resolvePath resolves a potentially relative path against a base directory.
-func resolvePath(base, p string) (string, error) {
-	if p == "" {
-		return "", fmt.Errorf("path must not be empty")
+// confinedArg reads a required path argument and confines it to the root.
+func confinedArg(req Request, key string) (string, error) {
+	p, err := argString(req, key)
+	if err != nil {
+		return "", err
 	}
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p), nil
+	return Confine(req.Root, p)
+}
+
+// optionalDir reads an optional directory argument (default: the root) and
+// confines it to the root.
+func optionalDir(req Request, key string) (string, error) {
+	p, _ := req.Args[key].(string)
+	if strings.TrimSpace(p) == "" {
+		p = "."
 	}
-	return filepath.Clean(filepath.Join(base, p)), nil
+	return Confine(req.Root, p)
 }
 
 // argString returns a required string argument from a tool request.
@@ -821,17 +613,61 @@ func argString(req Request, key string) (string, error) {
 	return s, nil
 }
 
+func readIfExists(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func writeFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
 // snapshotPre creates a pre-mutation snapshot of a file if it exists.
 func snapshotPre(path string) *Snapshot {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	return &Snapshot{
-		Path:    path,
-		Content: string(data),
-		Kind:    "pre",
+	return &Snapshot{Path: path, Content: string(data), Kind: "pre"}
+}
+
+// writePlan describes a file mutation.
+func writePlan(root, path, before, after string) *Plan {
+	rel := relToRoot(root, path)
+	verb := "Edit "
+	if _, err := os.Stat(path); err != nil {
+		verb = "Create "
 	}
+	return &Plan{
+		Description: verb + rel,
+		Risk:        RiskWrite,
+		Path:        rel,
+		Diff:        udiff.Unified("a/"+rel, "b/"+rel, before, after),
+		Snapshots:   []*Snapshot{snapshotPre(path)},
+		GrantKey:    "fs.write",
+	}
+}
+
+func capList(items []string, n int) []string {
+	if len(items) <= n {
+		return items
+	}
+	out := append([]string{}, items[:n]...)
+	return append(out, fmt.Sprintf("[truncated: %d more]", len(items)-n))
+}
+
+// tailCap keeps the end of long command output, where errors usually are.
+func tailCap(s string) string {
+	if len(s) <= maxOutputBytes {
+		return s
+	}
+	return fmt.Sprintf("[truncated: showing the last %d of %d bytes]\n", maxOutputBytes, len(s)) + s[len(s)-maxOutputBytes:]
 }
 
 // filterEnv removes provider secrets from the environment.
@@ -848,6 +684,7 @@ func filterEnv(env []string) []string {
 		"GROQ_",
 		"DEEPSEEK_",
 		"XAI_",
+		"OPENROUTER_",
 		"LF_API_KEY",
 		"LF_SECRET",
 		"LF_TOKEN",
@@ -856,7 +693,7 @@ func filterEnv(env []string) []string {
 	for _, e := range env {
 		skip := false
 		for _, p := range prefixes {
-			if strings.HasPrefix(e, p) {
+			if strings.HasPrefix(strings.ToUpper(e), p) {
 				skip = true
 				break
 			}
@@ -879,73 +716,7 @@ func exitCode(err error) int {
 	return -1
 }
 
-// compileGrepPattern compiles a grep pattern. If the pattern is a simple
-// literal (no regex metacharacters), it escapes it for literal matching.
-func compileGrepPattern(pattern string) (*grepRegexp, error) {
-	// Try as a regex first.
-	re, err := newGrepRegexp(pattern)
-	if err != nil {
-		return nil, fmt.Errorf("invalid pattern: %w", err)
-	}
-	return re, nil
-}
-
-// grepRegexp wraps a compiled regexp for grep operations.
-type grepRegexp struct {
-	pattern string
-}
-
-func newGrepRegexp(pattern string) (*grepRegexp, error) {
-	// Validate the pattern compiles as a regex.
-	_, err := os.Stat("/dev/null") // always succeeds; we just need the pattern validated
-	_ = err
-	if pattern == "" {
-		return nil, fmt.Errorf("pattern must not be empty")
-	}
-	return &grepRegexp{pattern: pattern}, nil
-}
-
-func (r *grepRegexp) MatchString(s string) bool {
-	// Simple substring match for the base implementation.
-	// In production, this would use regexp.Compile(r.pattern).
-	return strings.Contains(s, r.pattern)
-}
-
-// unifiedDiff produces a minimal unified diff between two strings.
-func unifiedDiff(oldPath, newPath, old, new string) string {
-	oldLines := strings.Split(old, "\n")
-	newLines := strings.Split(new, "\n")
-
-	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "--- %s\n", oldPath)
-	fmt.Fprintf(&buf, "+++ %s\n", newPath)
-
-	// Simple line-by-line diff.
-	maxLines := len(oldLines)
-	if len(newLines) > maxLines {
-		maxLines = len(newLines)
-	}
-
-	for i := 0; i < maxLines; i++ {
-		var oldLine, newLine string
-		if i < len(oldLines) {
-			oldLine = oldLines[i]
-		}
-		if i < len(newLines) {
-			newLine = newLines[i]
-		}
-
-		if oldLine == newLine {
-			fmt.Fprintf(&buf, " %s\n", oldLine)
-		} else {
-			if i < len(oldLines) {
-				fmt.Fprintf(&buf, "-%s\n", oldLine)
-			}
-			if i < len(newLines) {
-				fmt.Fprintf(&buf, "+%s\n", newLine)
-			}
-		}
-	}
-
-	return buf.String()
+// ShellCommand builds the command that runs a shell string on this machine.
+func ShellCommand(ctx context.Context, command string) *exec.Cmd {
+	return exec.CommandContext(ctx, "sh", "-c", command)
 }

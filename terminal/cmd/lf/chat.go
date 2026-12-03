@@ -288,17 +288,20 @@ func (r *chatRunner) exchange(ctx context.Context, sess *session.Session, text s
 	// Agent loop: keep streaming until the model either stops (final answer) or
 	// returns no tool calls. Each tool round appends assistant tool_calls + tool
 	// results to the transcript and re-asks.
-	approve := func(spec toolsPkg.Spec, plan *toolsPkg.Plan) (bool, error) {
-		if !r.interactive {
-			return true, nil
+	// Non-interactive runs get no prompt, so writes and commands are denied.
+	approver := &toolsPkg.Approver{Policy: r.policy}
+	if r.interactive {
+		approver.Prompt = func(_ context.Context, req toolsPkg.ApprovalRequest) toolsPkg.Decision {
+			fmt.Printf("  %s: %s [y/N] ", req.Tool, req.Description)
+			reader := bufio.NewReader(os.Stdin)
+			line, _ := reader.ReadString(10)
+			line = strings.ToLower(strings.TrimSpace(line))
+			if line == "y" || line == "yes" {
+				return toolsPkg.AllowOnce
+			}
+			return toolsPkg.Deny
 		}
-		fmt.Printf("\n  ⚙ %s — %s [y/N] ", spec.Name, plan.Description)
-		reader := bufio.NewReader(os.Stdin)
-		line, _ := reader.ReadString('\n')
-		line = strings.ToLower(strings.TrimSpace(line))
-		return line == "y" || line == "yes", nil
 	}
-	approver := r.policy.ApprovalFunc(approve)
 
 	maxToolRounds := r.maxToolRounds
 	if maxToolRounds <= 0 {
@@ -390,10 +393,7 @@ func (r *chatRunner) exchange(ctx context.Context, sess *session.Session, text s
 
 		for _, tc := range toolCalls {
 			fmt.Fprintf(os.Stderr, "\n  ⚙ %s\n", tc.Function.Name)
-			result, err := toolsPkg.ExecuteCall(ctx, tc.Function.Name, tc.Function.Arguments, r.cwd, approver)
-			if err != nil {
-				result = "error: " + err.Error()
-			}
+			result := toolsPkg.Execute(ctx, tc.Function.Name, tc.Function.Arguments, r.cwd, approver).Content
 			toolMsg := &session.Message{
 				SessionID:  sess.ID,
 				Role:       "tool",

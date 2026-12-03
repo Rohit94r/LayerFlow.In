@@ -903,10 +903,8 @@ func (a *App) execToolRoundCmd(prompt []cloud.Message) tea.Cmd {
 				continue
 			}
 
-			result, err := toolsPkg.ExecuteCall(ctx, tc.Function.Name, tc.Function.Arguments, a.st.Project, nil)
-			if err != nil {
-				result = "error: " + err.Error()
-			}
+			// Approval already happened above.
+			result := toolsPkg.Execute(ctx, tc.Function.Name, tc.Function.Arguments, a.st.Project, &toolsPkg.Approver{AutoYes: true}).Content
 			results = append(results, cloud.Message{Role: "tool", Content: result, ToolCallID: tc.ID})
 
 			toolMsg := &session.Message{

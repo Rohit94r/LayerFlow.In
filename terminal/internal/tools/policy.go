@@ -74,28 +74,6 @@ func (m PolicyMap) PolicyFor(name string, spec Spec) Policy {
 	return DefaultPolicyFor(spec)
 }
 
-// ApprovalFunc returns an approver that consults the per-tool policy map. When
-// a tool needs confirmation (PolicyAsk or the default asking path), prompt is
-// called so the interactive layer (CLI/TUI) can ask the user; prompt may be nil
-// to auto-approve read tools and deny without a prompt otherwise.
-func (m PolicyMap) ApprovalFunc(prompt func(spec Spec, plan *Plan) (bool, error)) ApprovalFunc {
-	return func(spec Spec, plan *Plan) (bool, error) {
-		switch m.PolicyFor(spec.Name, spec) {
-		case PolicyAllow:
-			return true, nil
-		case PolicyDeny:
-			return false, nil
-		default:
-			// Risk-based default or explicit "ask": prompt when possible.
-			if prompt != nil {
-				return prompt(spec, plan)
-			}
-			// No prompt available: allow reads, ask (deny) writes.
-			return plan.Risk == RiskRead, nil
-		}
-	}
-}
-
 // PolicyFromConfig builds a PolicyMap from a raw map (e.g. config.Permissions).
 func PolicyFromConfig(raw map[string]string) PolicyMap {
 	m := make(PolicyMap, len(raw))

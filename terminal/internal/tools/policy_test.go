@@ -83,21 +83,3 @@ func TestPolicyFromConfig(t *testing.T) {
 		t.Errorf("git_push = %v, want deny", got)
 	}
 }
-
-func TestApprovalFuncPolicy(t *testing.T) {
-	m := PolicyMap{"write_file": PolicyAllow, "run_command": PolicyDeny}
-	approve := m.ApprovalFunc(nil)
-
-	spec := Spec{Name: "write_file", Risk: RiskWrite}
-	plan := &Plan{Risk: RiskWrite}
-	ok, err := approve(spec, plan)
-	if err != nil || !ok {
-		t.Errorf("allow policy should approve, got ok=%v err=%v", ok, err)
-	}
-
-	denySpec := Spec{Name: "run_command", Risk: RiskExec}
-	ok, err = approve(denySpec, &Plan{Risk: RiskExec})
-	if err != nil || ok {
-		t.Errorf("deny policy should refuse, got ok=%v err=%v", ok, err)
-	}
-}
