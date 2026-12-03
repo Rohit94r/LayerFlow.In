@@ -41,13 +41,6 @@ you want to know *why*, not *how*.
 | [9octincubation.md](9octincubation.md) | Incubator working notes and build order |
 | [LayerFlow_Incubation_Proposal_4page.md](LayerFlow_Incubation_Proposal_4page.md) | The 4-page proposal |
 
-## Superseded — do not follow
-
-`PRODUCTION-GO.md` describes a Fly.io + Vercel + Upstash setup that no longer
-exists. It is kept only because deleting it loses the go-live reasoning. The
-current runbook is [`../infra/README.md`](../infra/README.md); the current
-deployment reference is [DEPLOYMENT.md](DEPLOYMENT.md).
-
 ## Deeper detail, per package
 
 - `apps/api/README.md` — endpoint map, budgets, seeding, conventions.

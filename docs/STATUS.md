@@ -64,10 +64,6 @@ produced constant 401s.
 The box is **shared** with other people's apps. Never `docker system prune -a`.
 Never touch a container without an `lf-` prefix. Port 3000 is taken.
 
-Interactive diagram of exactly this:
-[`.archify/architecture-layerflow-runtime-20261012-194000/layerflow-runtime.html`](../.archify/architecture-layerflow-runtime-20261012-194000/layerflow-runtime.html)
-— open it in a browser.
-
 Full runbook: [`infra/README.md`](../infra/README.md).
 
 ---

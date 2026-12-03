@@ -102,13 +102,3 @@ __pycache__/
 
 # macOS
 .DS_Store
-
-# archify build artifacts. candidate.json and the diagram HTML are the source
-# and are committed; the receipts each run generates are not.
-.archify/**/*.finalize.json
-.archify/**/*.finalize-summary.json
-.archify/**/*.delivery.json
-.archify/**/*.browser-check.json
-.archify/**/*.visual-check.json
-.archify/**/review-*/
-.archify/**/visual-check/
