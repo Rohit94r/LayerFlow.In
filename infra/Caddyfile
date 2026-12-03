@@ -1,0 +1,96 @@
+# LayerFlow — Caddy config for the dedicated KVM 8 (infra/compose.kvm8.yml).
+#
+# INSTALL IT ROOT-OWNED, OUTSIDE THE GIT CHECKOUT:
+#
+#   sudo install -o root -g root -m 0644 /opt/layerflow/repo/infra/Caddyfile /etc/layerflow/Caddyfile
+#   /opt/layerflow/repo/scripts/lf-compose.sh exec caddy caddy validate --config /etc/caddy/Caddyfile
+#   /opt/layerflow/repo/scripts/lf-compose.sh exec caddy caddy reload  --config /etc/caddy/Caddyfile
+#
+# The container mounts /etc/layerflow/Caddyfile read-only. Nobody but root can
+# change where layerflow.dev points, and there is no admin API reachable from
+# outside the Caddy container (see `admin` below). This replaces the shared-box
+# setup, where any local user could re-point the domain through :2019.
+#
+# Change the domain names here if you deploy somewhere else.
+{
+	# The admin API listens on loopback INSIDE the Caddy container's own network
+	# namespace: no other container and no host process can reach it. It is kept
+	# (not `admin off`) only so `caddy reload` works for zero-downtime changes.
+	admin 127.0.0.1:2019
+
+	# Optional: an address Let's Encrypt can warn about expiring certificates.
+	# email ops@example.com
+}
+
+# Shared by every site.
+(common) {
+	# Compress text responses, but never the SSE streams: chat tokens must
+	# reach the browser as they arrive, not when a compression block fills.
+	encode {
+		zstd
+		gzip
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/plain*
+			header Content-Type text/javascript*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type application/manifest+json*
+			header Content-Type image/svg+xml*
+		}
+	}
+
+	header {
+		# HSTS: browsers refuse plain http for a year. Not `preload` — that is a
+		# one-way commitment to submit separately if you ever want it.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+	}
+
+	# Large enough for file uploads and CLI sync batches; small enough that one
+	# request cannot fill the disk.
+	request_body {
+		max_size 100MB
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+layerflow.dev {
+	import common
+
+	# EVERYTHING goes to Next, with no /api path split. Next owns /api/auth/*,
+	# /api/admin/analytics and /api/lf-health, and serves the rest of /api/* and
+	# /v1/* from the Hono app in-process. Splitting /api/* at the proxy 404s
+	# those routes.
+	#
+	# flush_interval -1: stream every byte as it arrives (chat SSE).
+	reverse_proxy web:3000 {
+		flush_interval -1
+	}
+}
+
+# Direct API host: the same Hono app without Next in front (the WebSocket
+# endpoint /api/ws lives only here). Browsers and the CLI use layerflow.dev.
+api.layerflow.dev {
+	import common
+
+	reverse_proxy api:8787 {
+		flush_interval -1
+	}
+}
+
+# Uncomment once www.layerflow.dev's DNS points at this box. Until then Caddy
+# would keep failing to get a certificate for it.
+# www.layerflow.dev {
+# 	redir https://layerflow.dev{uri} permanent
+# }
