@@ -47,6 +47,8 @@ import { jobsRouter } from "./jobs/jobs";
 import { orchestrationRouter } from "./jobs/orchestration";
 import { businessRouter } from "./business/business";
 import { approvalsRouter } from "./jobs/approvals";
+// V1 CTX
+import { jobsReadRouter } from "./jobs/jobs";
 
 /**
  * Route registration. Add new feature routers here:
@@ -55,6 +57,9 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/admin", adminRouter);
   app.route("/api/admin", adminSecurityRouter);
   app.route("/api/waitlist", waitlistRouter);
+  // V1 CTX: job reads accept `lf_live_` keys. Must come before every other
+  // /api/jobs router, whose bare session guard would refuse the key first.
+  app.route("/api/jobs", jobsReadRouter);
   // Registered BEFORE jobsRouter, and before its siblings, so the literal
   // "/active" and "/approvals" segments are matched before ":jobId" can
   // swallow them. Hono matches in registration order.

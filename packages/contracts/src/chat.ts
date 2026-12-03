@@ -33,6 +33,11 @@ export const chatMessageRecordSchema = z.object({
     .nullish(),
   errorCode: z.string().nullish(),
   errorMessage: z.string().nullish(),
+  /**
+   * V1: true for tool output synced from an `lf` CLI session. Such messages
+   * are reported with role "assistant" so existing renderers keep working.
+   */
+  tool: z.boolean().optional(),
   createdAt: timestampSchema,
 });
 
@@ -51,6 +56,13 @@ export const chatSessionSchema = z.object({
   jobId: idSchema.nullish(),
   title: z.string(),
   source: z.enum(["new", "rescue"]),
+  /** V1: the project this chat belongs to. */
+  projectId: idSchema.nullish(),
+  /**
+   * V1: where the conversation happened. "cli" sessions are materialized from
+   * `lf` sync ops and are read-only on the web (sending returns 409).
+   */
+  origin: z.enum(["web", "cli"]).optional(),
   rescueReportId: idSchema.nullish(),
   defaultModel: z.string().nullish(),
   autoSwitch: z.boolean(),
@@ -65,7 +77,7 @@ export const chatSessionSchema = z.object({
 
 export type ChatSession = z.infer<typeof chatSessionSchema>;
 
-/** POST /api/chat */
+/** POST /api/chat (alias: POST /api/chat/sessions) */
 export const createChatSessionRequestSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   defaultModel: z.string().optional(),
@@ -74,6 +86,8 @@ export const createChatSessionRequestSchema = z.object({
   rescueReportId: idSchema.optional(),
   /** Short summary to use as the session title when importing. */
   summary: z.string().max(2000).optional(),
+  /** V1: attach the chat to a project in the caller's workspace (not with rescueReportId). */
+  projectId: idSchema.optional(),
 });
 
 export type CreateChatSessionRequest = z.infer<typeof createChatSessionRequestSchema>;
@@ -84,12 +98,14 @@ export const createChatSessionResponseSchema = z.object({
 
 export type CreateChatSessionResponse = z.infer<typeof createChatSessionResponseSchema>;
 
-/** GET /api/chat */
+/** GET /api/chat (alias: GET /api/chat/sessions) */
 export const listChatSessionsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
   /** Case-insensitive title/content search. */
   q: z.string().max(200).optional(),
+  /** V1: only chats attached to this project (web and CLI). */
+  projectId: idSchema.optional(),
 });
 
 export const listChatSessionsResponseSchema = z.object({

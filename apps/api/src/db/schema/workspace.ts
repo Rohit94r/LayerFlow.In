@@ -47,6 +47,8 @@ export const projects = pgTable(
     name: text("name").notNull(),
     description: text("description"),
     status: text("status").$type<"active" | "archived">().notNull().default("active"),
+    /** V1: requirements / notes every surface (chat, CLI, agents) injects first. */
+    brief: text("brief"),
     ...timestamps,
   },
   (t) => [

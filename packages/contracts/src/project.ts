@@ -57,3 +57,13 @@ export const projectResponseSchema = z.object({
 });
 
 export type ProjectResponse = z.infer<typeof projectResponseSchema>;
+
+/** V1: a project with its brief (the brief is not part of list responses). */
+export const projectWithBriefSchema = projectSchema.extend({ brief: z.string().nullable() });
+export type ProjectWithBrief = z.infer<typeof projectWithBriefSchema>;
+
+/** V1: POST /api/projects/quick (201) and PUT /api/projects/:id/brief. */
+export const projectWithBriefResponseSchema = z.object({
+  project: projectWithBriefSchema,
+});
+export type ProjectWithBriefResponse = z.infer<typeof projectWithBriefResponseSchema>;
