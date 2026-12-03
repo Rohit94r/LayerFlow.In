@@ -187,12 +187,15 @@ Chromium runtime libs or drop Chromium; migrations step.
 
 | Stream | Status | Commits | Tests | Notes |
 |---|---|---|---|---|
-| Plan + contracts | done | this commit | contracts typecheck | |
-| SEC | | | | |
-| GW | | | | |
-| AGENTS | | | | |
-| CTX | | | | |
-| CLI | | | | |
-| WEB | | | | |
-| INFRA | | | | |
-| Integration + E2E | | | | |
+| Plan + contracts | done | 55eeaef, b3ed2bb | contracts typecheck | b3ed2bb = shared `project_id` on agents/runs (migration 0036) |
+| SEC | merged (dba6db5) | 9 | 525/525 on branch | migration 0040; `ADMIN_EMAILS` has no default; prod needs `RESEND_API_KEY` or `SMTP_URL` |
+| GW | merged (56934f8) | 10 | 502/502 on branch | migration 0038; settings defaults: $20/day, $300/mo global; free 0 / pro $10 / team $40; trial $0.50 |
+| AGENTS | merged (7071fe2) | 9 | 493/493 on branch | migration 0037 (deletes orphan job rows before FKs); worker required for every run |
+| CTX | merged (3b8c571) | 6 | 475/475 on branch | migration 0039; CLI chats mirrored with `origin='cli'` |
+| CLI | merged (9c586b6) | 16 | go build/vet/test clean (default + `founder` tag) | agent is the default `lf`; `lf link`/`lf init` |
+| WEB | merged (2ba966a) | 13 | 79/79 on branch | `/admin`, auth pages, onboarding, project page |
+| INFRA | running | | | |
+| Integration + E2E | in progress | 3b8c571..HEAD | see below | cross-stream wiring commits c037557, 7332e64, 5caf50e, 5dd897a, 54e2fc8, f05b06f |
+
+Migration order: 0036 foundation → 0037 AGENTS → 0038 GW → 0039 CTX → 0040 SEC.
+Run the API suite with `--maxWorkers=4` (V8 "Zone" OOM on the default worker count on 8-core laptops).
