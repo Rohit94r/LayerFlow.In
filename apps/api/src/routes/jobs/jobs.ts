@@ -16,6 +16,7 @@ import {
 import { requireAuth } from "../../middleware/auth";
 import { AppError } from "../../middleware/app-error";
 import { rateLimit } from "../../middleware/rate-limit";
+import { requireSessionOrApiKey } from "../../services/context/auth";
 import * as jobService from "../../services/jobs/jobs";
 import * as blackboard from "../../services/jobs/blackboard";
 import { assertCanNarrow } from "../../services/jobs/permissions";
@@ -25,10 +26,20 @@ export const jobsRouter = new Hono<AppEnv>();
 jobsRouter.use(requireAuth);
 jobsRouter.use(rateLimit({ requestsPerMinute: 120 }));
 
+/**
+ * Job READS, which also accept an `lf_live_` key (the `lf` CLI polls these).
+ * Guards are per route, and routes/index.ts mounts this router at /api/jobs
+ * BEFORE the session-only job routers: their bare `.use(requireAuth)` covers
+ * every /api/jobs/* path, so a key would be refused before reaching a read.
+ */
+export const jobsReadRouter = new Hono<AppEnv>();
+const readAuth = requireSessionOrApiKey;
+const readLimit = rateLimit({ requestsPerMinute: 120 });
+
 // ── jobs ──────────────────────────────────────────────────────────────
 
 // GET /api/jobs — newest first, optional state/origin filter
-jobsRouter.get("/", async (c) => {
+jobsReadRouter.get("/", readAuth, readLimit, async (c) => {
   const query = listJobsQuerySchema.parse(c.req.query());
   const response: ListJobsResponse = { jobs: await jobService.listJobs(c.get("workspaceId"), query) };
   return c.json(response);
@@ -45,7 +56,7 @@ jobsRouter.post("/", async (c) => {
 // GET /api/jobs/active — most recent open job, for the terminal hand-off.
 // MUST stay above "/:jobId": Hono matches in registration order, so a
 // ":jobId" route registered first would swallow the literal "active".
-jobsRouter.get("/active", async (c) => {
+jobsReadRouter.get("/active", readAuth, readLimit, async (c) => {
   const rows = await jobService.listJobs(c.get("workspaceId"), {
     state: "open",
     limit: 1,
@@ -55,7 +66,7 @@ jobsRouter.get("/active", async (c) => {
 });
 
 // GET /api/jobs/:jobId — the job plus its participants and transitions
-jobsRouter.get("/:jobId", async (c) => {
+jobsReadRouter.get("/:jobId", readAuth, readLimit, async (c) => {
   const response: JobTimelineResponse = await jobService.getJobTimeline(
     c.get("workspaceId"),
     c.req.param("jobId"),
@@ -107,7 +118,7 @@ jobsRouter.put("/:jobId/agents/:participantId/permissions", async (c) => {
 // ── blackboard ────────────────────────────────────────────────────────
 
 // GET /api/jobs/:jobId/blackboard — every live record, newest version per key
-jobsRouter.get("/:jobId/blackboard", async (c) => {
+jobsReadRouter.get("/:jobId/blackboard", readAuth, readLimit, async (c) => {
   const response: BlackboardResponse = {
     records: await blackboard.readAll(c.get("workspaceId"), c.req.param("jobId")),
   };
@@ -125,7 +136,7 @@ jobsRouter.put("/:jobId/blackboard/:key", async (c) => {
 });
 
 // GET /api/jobs/:jobId/blackboard/:key — read a key (newest by default)
-jobsRouter.get("/:jobId/blackboard/:key", async (c) => {
+jobsReadRouter.get("/:jobId/blackboard/:key", readAuth, readLimit, async (c) => {
   const query = readBlackboardQuerySchema.parse({
     key: c.req.param("key"),
     version: c.req.query("version"),
@@ -230,7 +241,7 @@ jobsRouter.post("/:jobId/handoffs/:handoffId/respond", async (c) => {
  * a previous participant wrote down. An agent joining mid-job reads this
  * instead of re-deriving context it was never told.
  */
-jobsRouter.get("/:jobId/context", async (c) => {
+jobsReadRouter.get("/:jobId/context", readAuth, readLimit, async (c) => {
   const workspaceId = c.get("workspaceId");
   const jobId = c.req.param("jobId");
   const [timeline, records] = await Promise.all([
