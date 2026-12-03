@@ -64,14 +64,16 @@ services:
     image: caddy:2.11.9-alpine
     container_name: lf-caddy
     restart: unless-stopped
+    # LF_HTTP_PORT / LF_HTTPS_PORT / LF_CADDYFILE exist for staging and for
+    # testing deploy.sh; production leaves them unset.
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp" # HTTP/3
+      - "${LF_HTTP_PORT:-80}:80"
+      - "${LF_HTTPS_PORT:-443}:443"
+      - "${LF_HTTPS_PORT:-443}:443/udp" # HTTP/3
     volumes:
       # Root-owned, installed by bootstrap-vps.sh / docs (not the git checkout),
       # mounted read-only. Routing cannot be changed by editing a user-owned file.
-      - /etc/layerflow/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${LF_CADDYFILE:-/etc/layerflow/Caddyfile}:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # certificates — losing this means re-issuing all certs
       - caddy-config:/config
     healthcheck:
