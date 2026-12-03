@@ -1,0 +1,121 @@
+// Package agent is the coding-agent loop shared by the `lf` TUI and
+// `lf chat -n`: stream a completion with the tool definitions, run the tool
+// calls the model asks for (through the approval policy), feed the results
+// back, and repeat until the model answers without calling a tool.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/layerflow/terminal/internal/cloud"
+	"github.com/layerflow/terminal/internal/tools"
+)
+
+// DefaultMaxSteps bounds how many model turns one user message may take.
+const DefaultMaxSteps = 25
+
+// ErrMaxSteps is returned when the model keeps calling tools past MaxSteps.
+var ErrMaxSteps = errors.New("agent stopped: too many tool steps")
+
+// Chatter is the streaming model client (*cloud.Client satisfies it).
+type Chatter interface {
+	ChatStreamFull(ctx context.Context, opts cloud.ChatOptions, h cloud.StreamHandlers) (*cloud.ChatResponse, error)
+}
+
+// Handlers observe a run. All are optional and are called from Run's
+// goroutine, in order.
+type Handlers struct {
+	// OnDelta receives streamed assistant text.
+	OnDelta func(text string)
+	// OnToolCall fires when the model has requested a tool, before approval.
+	OnToolCall func(call cloud.ToolCall)
+	// OnTurn fires after each model turn with the complete assistant message
+	// (text and/or tool calls) and its usage.
+	OnTurn func(msg cloud.Message, usage cloud.Usage)
+	// OnToolResult fires after each tool call finished (or was refused).
+	OnToolResult func(call cloud.ToolCall, res tools.CallResult)
+}
+
+// Agent runs the model <-> tools loop for one project.
+type Agent struct {
+	Client    Chatter
+	Model     string
+	Root      string // project root; every tool is confined to it
+	Approver  *tools.Approver
+	MaxSteps  int
+	ProjectID string // attributes spend to the linked project
+	JobID     string
+}
+
+// Tools returns the function definitions sent to the model.
+func Tools() []cloud.Tool {
+	specs := tools.DescribeAll()
+	out := make([]cloud.Tool, 0, len(specs))
+	for _, s := range specs {
+		out = append(out, cloud.NewFunctionTool(s.Name, s.Description, s.Parameters))
+	}
+	return out
+}
+
+// Run continues the conversation in msgs (system prompt, history and the new
+// user message) until the model replies without tool calls. It returns the
+// messages it appended — assistant turns and tool results — so the caller can
+// persist them; on error the returned slice is still a valid transcript
+// (every tool call has a result).
+func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cloud.Message, error) {
+	maxSteps := a.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = DefaultMaxSteps
+	}
+	toolDefs := Tools()
+	prompt := append([]cloud.Message{}, msgs...)
+	var added []cloud.Message
+
+	for step := 0; step < maxSteps; step++ {
+		resp, err := a.Client.ChatStreamFull(ctx, cloud.ChatOptions{
+			Model:     a.Model,
+			Messages:  prompt,
+			Tools:     toolDefs,
+			ProjectID: a.ProjectID,
+			JobID:     a.JobID,
+		}, cloud.StreamHandlers{OnDelta: h.OnDelta, OnToolCall: h.OnToolCall})
+		if err != nil {
+			return added, err
+		}
+
+		reply := cloud.Message{Role: "assistant"}
+		if len(resp.Choices) > 0 {
+			reply.Content = resp.Choices[0].Message.Content
+			reply.ToolCalls = resp.Choices[0].Message.ToolCalls
+		}
+		if h.OnTurn != nil {
+			h.OnTurn(reply, resp.Usage)
+		}
+		prompt = append(prompt, reply)
+		added = append(added, reply)
+		if len(reply.ToolCalls) == 0 {
+			return added, nil
+		}
+
+		for _, call := range reply.ToolCalls {
+			// After a cancel, remaining calls still get a result so the
+			// transcript stays valid for the next turn.
+			res := tools.CallResult{Content: "error: cancelled by the user", IsError: true}
+			if ctx.Err() == nil {
+				res = tools.Execute(ctx, call.Function.Name, call.Function.Arguments, a.Root, a.Approver)
+			}
+			if h.OnToolResult != nil {
+				h.OnToolResult(call, res)
+			}
+			result := cloud.Message{Role: "tool", Content: res.Content, ToolCallID: call.ID}
+			prompt = append(prompt, result)
+			added = append(added, result)
+		}
+		if ctx.Err() != nil {
+			return added, ctx.Err()
+		}
+	}
+	return added, fmt.Errorf("%w (%d)", ErrMaxSteps, maxSteps)
+}
