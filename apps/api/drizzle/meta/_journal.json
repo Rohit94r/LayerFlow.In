@@ -253,6 +253,13 @@
       "when": 1792459202000,
       "tag": "0035_agent_clarifications",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1792459203000,
+      "tag": "0036_v1_foundation",
+      "breakpoints": true
     }
   ]
 }

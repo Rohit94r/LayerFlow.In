@@ -14,6 +14,7 @@ import { createdAtOnly, idColumn, microDollars, timestamps } from "./_helpers";
 import { users } from "./auth";
 import { files } from "./files";
 import { workspaces } from "./tenancy";
+import { projects } from "./workspace";
 
 export type AgentMetricsJson = {
   jobsFound: number;
@@ -98,11 +99,14 @@ export const agents = pgTable(
     metrics: jsonb("metrics").$type<AgentMetricsJson>().notNull().default(emptyAgentMetrics),
     isDemo: boolean("is_demo").notNull().default(false),
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    /** V1 shared context: the project this agent works for (null = workspace-wide). */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [
     index("ai_agents_workspace_id_idx").on(t.workspaceId),
     index("ai_agents_template_key_idx").on(t.templateKey),
+    index("ai_agents_project_id_idx").on(t.projectId),
   ],
 );
 
@@ -162,10 +166,13 @@ export const agentRuns = pgTable(
     runLatencyMs: integer("run_latency_ms"),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    /** Copied from the agent when the run is created, so project context survives agent edits. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [
     index("ai_agent_runs_agent_id_idx").on(t.agentId),
+    index("ai_agent_runs_project_id_idx").on(t.projectId),
     index("ai_agent_runs_workspace_id_idx").on(t.workspaceId),
     index("ai_agent_runs_status_idx").on(t.status),
     // Phase 2: "show me everything this job did", across all participants.
