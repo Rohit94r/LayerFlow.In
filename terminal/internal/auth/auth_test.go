@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zalando/go-keyring"
 )
 
 // deviceServer mimics apps/api/src/routes/auth/device.ts: form bodies,
@@ -129,5 +131,28 @@ func TestDeviceFlowGivesUpAtExpiry(t *testing.T) {
 	}
 	if time.Since(start) > 3*time.Second {
 		t.Error("Wait slept past the code's expiry")
+	}
+}
+
+func TestClearAPIKeyWithoutUsableKeyring(t *testing.T) {
+	// Headless Linux: the keyring backend is missing (no D-Bus). Logout must
+	// still succeed; the key lived in the config file.
+	keyring.MockInitWithError(errors.New(`exec: "dbus-launch": executable file not found in $PATH`))
+	defer keyring.MockInit()
+	if err := ClearAPIKey(); err != nil {
+		t.Fatalf("ClearAPIKey with no keyring: %v", err)
+	}
+}
+
+func TestClearAPIKeyRemovesStoredKey(t *testing.T) {
+	keyring.MockInit()
+	if err := SetAPIKey("lf_live_test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearAPIKey(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetAPIKey(); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("key still stored: %v", err)
 	}
 }

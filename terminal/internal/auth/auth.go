@@ -41,8 +41,13 @@ func SetAPIKey(key string) error {
 }
 
 // ClearAPIKey removes the stored API key (and any legacy refresh token).
-// A key that was never stored is not an error.
+// A key that was never stored is not an error, and neither is a machine with
+// no usable keyring (headless Linux without D-Bus): `lf login` stored the key
+// in the config file there, so there is nothing in a keyring to remove.
 func ClearAPIKey() error {
+	if _, err := keyring.Get(keyringService, keyringAPIKey); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
 	_ = keyring.Delete(keyringService, keyringLegacy)
 	if err := keyring.Delete(keyringService, keyringAPIKey); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return err
