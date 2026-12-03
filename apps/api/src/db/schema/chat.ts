@@ -3,6 +3,7 @@ import { createdAtOnly, idColumn, microDollars, timestamps } from "./_helpers";
 import { users } from "./auth";
 import { rescueReports } from "./rescue";
 import { workspaces } from "./tenancy";
+import { projects } from "./workspace";
 
 /**
  * Multi-AI chat workspace tables.
@@ -22,7 +23,12 @@ export const aiChatSessions = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    projectId: text("project_id"),
+    /** V1 shared context: the project this chat belongs to (same workspace). */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /** Where the conversation happened. CLI rows are materialized from sync ops. */
+    origin: text("origin").$type<"web" | "cli">().notNull().default("web"),
+    /** CLI session id for origin = 'cli', so replayed sync ops upsert this row. */
+    externalId: text("external_id"),
     /**
      * Unified job this thread belongs to (Phase 2).
      *
@@ -46,6 +52,8 @@ export const aiChatSessions = pgTable(
     index("ai_chat_sessions_workspace_idx").on(t.workspaceId, t.updatedAt),
     // Phase 2: lookup by job when the terminal picks up a browser thread.
     index("ai_chat_sessions_job_id_idx").on(t.jobId),
+    index("ai_chat_sessions_workspace_project_idx").on(t.workspaceId, t.projectId),
+    uniqueIndex("ai_chat_sessions_workspace_external_uq").on(t.workspaceId, t.externalId),
   ],
 );
 
@@ -58,7 +66,8 @@ export const aiChatMessages = pgTable(
     sessionId: text("session_id")
       .notNull()
       .references(() => aiChatSessions.id, { onDelete: "cascade" }),
-    role: text("role").$type<"system" | "user" | "assistant">().notNull(),
+    /** "tool" only appears in CLI sessions (tool output synced from `lf`). */
+    role: text("role").$type<"system" | "user" | "assistant" | "tool">().notNull(),
     content: text("content").notNull(),
     model: text("model"),
     provider: text("provider"),
