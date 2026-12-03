@@ -7,8 +7,6 @@ import { jobAgents } from "../../db/schema/jobs";
 import { requireAuth } from "../../middleware/auth";
 import { AppError } from "../../middleware/app-error";
 import { rateLimit } from "../../middleware/rate-limit";
-import { orchestrate } from "../../services/jobs/orchestrator";
-import { agentRunner } from "../../services/jobs/agent-adapter";
 import { addDependency } from "../../services/jobs/blackboard";
 import { addJobAgent, getJob } from "../../services/jobs/jobs";
 import { enqueue } from "../../jobs/queues";
@@ -46,8 +44,6 @@ const stepSchema = z.object({
 const startSchema = z.object({
   /** Directory tools are confined to. Defaults to the server's repo root. */
   cwd: z.string().trim().max(1000).optional(),
-  /** Run inline instead of on the queue. Dev/debug only. */
-  inline: z.boolean().default(false),
 });
 
 // ── compose ────────────────────────────────────────────────────────
@@ -152,18 +148,8 @@ orchestrationRouter.post("/:jobId/start", async (c) => {
     throw new AppError(400, "invalid_request", body.error.issues[0]?.message ?? "Invalid body");
   }
 
-  const run = agentRunner({
-    workspaceId,
-    userId: c.get("userId"),
-    ...(body.data.cwd ? { cwd: body.data.cwd } : {}),
-  });
-
-  // Dev escape hatch: inline, so failures surface without a worker running.
-  if (body.data.inline) {
-    const report = await orchestrate(workspaceId, jobId, { run });
-    return c.json({ report });
-  }
-
+  // Worker only (D8): the API never runs agents in-process, not even as a
+  // fallback, so a queue outage is a 503 and the job is left as it was.
   try {
     await enqueue("orchestrate", {
       workspaceId,
@@ -173,10 +159,7 @@ orchestrationRouter.post("/:jobId/start", async (c) => {
     });
     return c.json({ queued: true, jobId }, 202);
   } catch {
-    // No worker available. Running inline beats leaving a job that looks
-    // started and never dispatches — the exact failure the audit flagged.
-    const report = await orchestrate(workspaceId, jobId, { run });
-    return c.json({ report, ranInline: true, reason: "queue unavailable" });
+    throw new AppError(503, "queue_unavailable", "The job queue is unavailable, so the job did not start. Try again shortly.");
   }
 });
 
