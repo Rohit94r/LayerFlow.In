@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   jobAgents,
   jobDependencies,
@@ -216,8 +216,10 @@ export async function orchestrate(
     const ready = await runnable(workspaceId, jobId);
 
     if (ready.length === 0) {
-      // Nothing runnable. If something is still executing we are mid-pass;
-      // otherwise the graph cannot progress.
+      // Nothing runnable. Participants run one at a time and are awaited, so
+      // a step still marked running here belongs to another attempt (or was
+      // stranded by a dead worker, which the stale-run reaper fails). Waiting
+      // on it would only spin; stop, and do not report the job complete.
       const stillRunning = await running(jobId);
       const pending = await db
         .select({ role: jobAgents.role })
@@ -232,7 +234,7 @@ export async function orchestrate(
         .from(jobAgents)
         .where(and(eq(jobAgents.jobId, jobId), eq(jobAgents.status, "blocked")));
 
-      if (stillRunning > 0) continue;
+      if (stillRunning > 0) break;
       if (waiting.length > 0) {
         report.state = "blocked";
         await transitionIfAllowed(
@@ -399,6 +401,20 @@ export async function orchestrate(
   if (anyFailed) {
     report.state = "failed";
     await transitionIfAllowed(workspaceId, jobId, "failed", "a participant failed");
+  } else if (report.state === "completed") {
+    // Finished work has to say so: a job left "running" after its last step
+    // refuses a restart with 409 forever. Only when nothing is left live,
+    // though — a step stranded by another attempt is not finished.
+    const [unfinished] = await db
+      .select({ id: jobAgents.id })
+      .from(jobAgents)
+      .where(and(eq(jobAgents.jobId, jobId), inArray(jobAgents.status, ["pending", "running", "blocked"])))
+      .limit(1);
+    if (unfinished) {
+      report.state = "blocked";
+    } else {
+      await transitionIfAllowed(workspaceId, jobId, "completed", "all participants finished");
+    }
   }
 
   return report;

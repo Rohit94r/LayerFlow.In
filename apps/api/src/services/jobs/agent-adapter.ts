@@ -4,6 +4,7 @@ import { agents } from "../../db/schema/agents";
 import { executeRun } from "../runs/execute";
 import { executeTool, getToolSpecs, type ToolInput } from "../tools";
 import { pickAgentModel, parseToolCallsFromOutput } from "../../jobs/processors/agent";
+import { isServerAgentTool } from "../agents/spec";
 import { authorizeToolCall, type RunContext, type RunOutcome, type Participant } from "./orchestrator";
 
 /**
@@ -169,18 +170,18 @@ export function agentRunner(opts: AgentAdapterOptions) {
         source: "agent",
         messages,
         allowRouting: false,
+        // A scheduled or repeated step must do the work again, not replay an
+        // hour-old answer from the exact-match cache.
+        skipCache: true,
         jobId: ctx.jobId,
         jobAgentId: participant.id,
       });
 
+      // Thrown, not returned: the orchestrator records a thrown participant
+      // as failed. RunOutcome has no "failed", so returning one used to fall
+      // through to the success path and mark a dead model call completed.
       if (executed.status !== "succeeded") {
-        return {
-          status: "failed" as never,
-          ...({} as object),
-          ...(executed.errorMessage
-            ? { reason: executed.errorMessage }
-            : {}),
-        } as unknown as RunOutcome;
+        throw new Error(executed.errorMessage ?? "model call failed");
       }
 
       transcript += executed.output ?? "";
@@ -296,6 +297,15 @@ async function gateToolCalls(
   const observations: string[] = [];
 
   for (const call of calls) {
+    // D1: cloud agents never get shell, file writes or server filesystem
+    // reads, whatever the participant's permission set says.
+    if (!isServerAgentTool(call.name)) {
+      observations.push(
+        `${call.name}: REFUSED (not available to cloud agents). Do not retry it. Take a different approach, or finish without it.`,
+      );
+      continue;
+    }
+
     const verdict = await authorizeToolCall({
       workspaceId: args.workspaceId,
       jobId: args.jobId,
@@ -337,27 +347,12 @@ async function gateToolCalls(
 }
 
 /**
- * Tool name → the permission it needs.
- *
- * Mapping is explicit so granting "read:files" cannot accidentally also grant
- * shell execution. An unmapped tool gets its own execute:* permission, which
- * means a new tool is DENIED by default until someone decides its scope.
+ * Tool name → the permission it needs: `execute:<tool>`. Only server agent
+ * tools reach this (the D1 check above), so file and shell scopes never apply,
+ * and a new tool is DENIED by default until someone grants it.
  */
 function permissionFor(toolName: string): string {
-  switch (toolName) {
-    case "read_file":
-    case "list_files":
-    case "search":
-      return "read:files";
-    case "write_file":
-    case "edit_file":
-      return "write:files";
-    case "run_command":
-    case "bash":
-      return "execute:shell";
-    default:
-      return `execute:${toolName}`;
-  }
+  return `execute:${toolName}`;
 }
 
 /** Names of every registered tool — used to warn when a participant holds
