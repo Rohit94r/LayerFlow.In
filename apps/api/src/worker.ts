@@ -1,6 +1,7 @@
 import "./db/prefer-ipv4";
 import { Worker } from "bullmq";
 import { Hono } from "hono";
+import { getEnv } from "./config/env";
 import { logger } from "./config/logger";
 import { processors } from "./jobs/processors";
 import { rebuildAgentSchedules } from "./jobs/agent-schedules";
@@ -64,7 +65,7 @@ const worker = new Worker(
   },
   {
     connection: createBullConnection(),
-    concurrency: 5,
+    concurrency: getEnv().WORKER_CONCURRENCY,
   },
 );
 

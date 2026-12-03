@@ -48,7 +48,6 @@ x-app-env: &app-env
   AGENTS_PAUSED: "false"
   # mock-llm lives on the private Docker network. GW's admin base-URL check
   # must let it through in this stack (cross-stream request); never set in prod.
-  PLATFORM_ALLOW_PRIVATE_BASE_URL: "true"
   # Trust mock-llm's throwaway test CA so https://mock-llm:4443 verifies.
   NODE_EXTRA_CA_CERTS: /certs/ca.crt
   # Env-key fallback that works before the admin panel exists: the `kimi`

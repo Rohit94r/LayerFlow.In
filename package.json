@@ -18,8 +18,8 @@
     "test:e2e": "pnpm --filter @layerflow/web test:e2e",
     "test:all": "pnpm -r --if-present test",
     "clean": "node scripts/clean.mjs",
-    "check:vps": "bash scripts/check-vps.sh",
-    "deploy:vps": "bash scripts/deploy-vps.sh",
+    "check:vps": "bash scripts/healthcheck.sh",
+    "deploy:vps": "bash scripts/deploy.sh",
     "check:prod": "bash scripts/check-vps.sh",
     "terminal:agent": "node scripts/terminal-agent.mjs"
   },

@@ -32,6 +32,7 @@ yarn-error.log*
 # env / secrets
 .env
 .env.*
+!.env.production.example
 !.env.example
 .env.local
 .env.development.local

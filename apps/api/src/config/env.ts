@@ -176,6 +176,8 @@ export const envSchema = z.object({
   AGENT_WORKSPACE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
   /** A running agent run with no heartbeat for this long is failed by the reaper. */
   AGENT_RUN_STALE_MINUTES: z.coerce.number().int().min(1).default(15),
+  /** BullMQ jobs one worker process runs at once (agent runs are further capped per workspace). */
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(5),
 
   // V1 SEC
   /**
@@ -207,7 +209,10 @@ export type Env = z.infer<typeof envSchema>;
 
 /** Parse an env record. Exported separately so tests can feed fake values. */
 export function parseEnv(raw: Record<string, string | undefined>): Env {
-  const result = envSchema.safeParse(raw);
+  // Compose and .env files pass `KEY=` as an empty string; treat it as unset so
+  // optional URLs/enums fall back to their defaults instead of failing boot.
+  const cleaned = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== ""));
+  const result = envSchema.safeParse(cleaned);
   if (!result.success) {
     const issues = result.error.issues
       .map((issue) => `  - ${issue.path.join(".")}: ${issue.message}`)

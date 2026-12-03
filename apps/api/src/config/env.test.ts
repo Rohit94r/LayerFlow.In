@@ -21,6 +21,13 @@ describe("parseEnv", () => {
     expect(env.NODE_ENV).toBe("development");
   });
 
+  it("treats empty-string vars (compose `KEY=`) as unset", () => {
+    const env = parseEnv({ ...validEnv, KIMI_BASE_URL: "", REMOTE_TERMINAL_ENABLED: "", WORKER_CONCURRENCY: "" });
+    expect(env.KIMI_BASE_URL).toBeUndefined();
+    expect(env.REMOTE_TERMINAL_ENABLED).toBe(false);
+    expect(env.WORKER_CONCURRENCY).toBe(5);
+  });
+
   it("splits CORS_ORIGINS into a trimmed array", () => {
     const env = parseEnv(validEnv);
     expect(env.CORS_ORIGINS).toEqual(["http://localhost:3000", "https://layerflow.dev"]);
