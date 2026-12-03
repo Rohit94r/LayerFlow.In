@@ -20,6 +20,8 @@ import type { Duplex } from "node:stream";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { auth } from "../../auth";
+import { buildTrustedOrigins } from "../../auth/config";
+import { getEnv } from "../../config/env";
 import { db } from "../../db/client";
 import { aiChatSessions } from "../../db/schema/chat";
 import { logger } from "../../config/logger";
@@ -103,6 +105,34 @@ export async function resolveWsIdentity(
   return { userId: session.user.id, workspaceId };
 }
 
+/**
+ * WebSocket upgrades are not covered by CORS, and the browser attaches the
+ * session cookie to them from any page. Without this check any site a
+ * signed-in user visits could open a socket as them and read their events.
+ * Only the web app's own origins (the same list Better Auth trusts) may
+ * connect; a missing Origin is refused too.
+ */
+export function isAllowedWsOrigin(origin: string | string[] | undefined): boolean {
+  if (typeof origin !== "string" || !origin) return false;
+  try {
+    return buildTrustedOrigins(getEnv()).includes(new URL(origin).origin);
+  } catch {
+    return false;
+  }
+}
+
+function refuseUpgrade(socket: Duplex, status: string, body: string): void {
+  socket.write(
+    `HTTP/1.1 ${status}\r\n` +
+      "Content-Type: text/plain\r\n" +
+      `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+      "Connection: close\r\n" +
+      "\r\n" +
+      body,
+  );
+  socket.destroy();
+}
+
 const clients = new Map<string, WsClient>();
 
 export function registerClient(
@@ -168,6 +198,9 @@ export const wsRouter = new Hono<AppEnv>();
 wsRouter.use(requireAuth);
 
 wsRouter.get("/", async (c) => {
+  if (!isAllowedWsOrigin(c.req.header("origin"))) {
+    throw new AppError(403, "origin_not_allowed", "WebSocket connections are only accepted from the LayerFlow web app");
+  }
   const workspaceId = c.get("workspaceId");
   const sessionId = c.req.query("sessionId") ?? null;
 
@@ -224,6 +257,11 @@ export function setupWsServer(server: {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (url.pathname !== "/api/ws") {
       socket.destroy();
+      return;
+    }
+
+    if (!isAllowedWsOrigin(request.headers.origin)) {
+      refuseUpgrade(socket, "403 Forbidden", "Origin not allowed");
       return;
     }
 

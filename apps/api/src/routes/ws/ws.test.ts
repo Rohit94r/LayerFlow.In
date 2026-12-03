@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
 import type { LayerFlowEvent } from "@layerflow/contracts";
 import {
@@ -7,6 +7,8 @@ import {
   registerClient,
   unregisterClient,
   resolveWsIdentity,
+  isAllowedWsOrigin,
+  setupWsServer,
 } from "./ws";
 
 function makeRequest(headers: Record<string, string | undefined>): IncomingMessage {
@@ -54,5 +56,40 @@ describe("resolveWsIdentity", () => {
       makeRequest({ authorization: "Bearer invalid-token" }),
     );
     expect(identity).toBeNull();
+  });
+});
+
+describe("WebSocket Origin check", () => {
+  it("accepts only the web app's origins", () => {
+    // setup.ts: WEB_URL / CORS_ORIGINS = http://localhost:3000
+    expect(isAllowedWsOrigin("http://localhost:3000")).toBe(true);
+    expect(isAllowedWsOrigin("https://evil.example")).toBe(false);
+    expect(isAllowedWsOrigin("http://localhost:3000.evil.example")).toBe(false);
+    expect(isAllowedWsOrigin("null")).toBe(false);
+    expect(isAllowedWsOrigin(undefined)).toBe(false);
+    expect(isAllowedWsOrigin("")).toBe(false);
+  });
+
+  it("refuses a cross-site upgrade with 403 before looking at the session", () => {
+    let onUpgrade!: (req: IncomingMessage, socket: never, head: Buffer) => void;
+    setupWsServer({ on: (_event, listener) => void (onUpgrade = listener as typeof onUpgrade) });
+
+    for (const origin of ["https://evil.example", undefined]) {
+      const socket = { write: vi.fn(), destroy: vi.fn() };
+      onUpgrade(
+        {
+          url: "/api/ws",
+          headers: {
+            origin,
+            "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+            cookie: "better-auth.session_token=stolen",
+          },
+        } as unknown as IncomingMessage,
+        socket as never,
+        Buffer.alloc(0),
+      );
+      expect(socket.write).toHaveBeenCalledWith(expect.stringMatching(/^HTTP\/1\.1 403 Forbidden/));
+      expect(socket.destroy).toHaveBeenCalled();
+    }
   });
 });
