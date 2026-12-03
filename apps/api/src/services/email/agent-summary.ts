@@ -136,11 +136,7 @@ export async function sendAgentRunSummaryEmail(
     to: payload.to,
     subject: subjectFor(payload),
     html,
-    text: `${subjectFor(payload)}
-
-${payload.summary}${payload.detailsUrl ? `
-
-${payload.detailsUrl}` : ""}`,
+    text: `${subjectFor(payload)}\n\n${payload.summary}${payload.detailsUrl ? `\n\n${payload.detailsUrl}` : ""}`,
     ...(attachments ? { attachments } : {}),
   });
   if (!result.sent && !result.skipped) {

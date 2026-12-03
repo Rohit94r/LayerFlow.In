@@ -650,3 +650,135 @@ describe("D9 — AutoSubmit removed", () => {
     expect(Object.keys(email)).toEqual(["sendAgentRunSummaryEmail"]);
   });
 });
+
+// ── Device-code login, waitlist, WebSocket ───────────────────────
+
+/** POST `path` up to `max` times; true once any answer is 429. */
+async function hitsRateLimit(
+  app: Awaited<ReturnType<typeof setup>>["app"],
+  path: string,
+  body: () => Record<string, string>,
+  headers: () => Record<string, string>,
+  max: number,
+) {
+  for (let i = 0; i < max; i++) {
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers() },
+      body: JSON.stringify(body()),
+    });
+    if (res.status === 429) return true;
+  }
+  return false;
+}
+
+describe("device-code login", () => {
+  it("rate-limits code creation and token polling per client IP, ignoring spoofed X-Forwarded-For", async () => {
+    const { app } = await setup();
+    let n = 0;
+    // The left-most hop changes every request, as a spoofer would make it;
+    // the right-most (added by our proxy) stays the same.
+    const spoofed = (real: string) => () => ({ "x-forwarded-for": `10.9.${n++ % 250}.1, ${real}` });
+
+    // 10/min: a minute boundary splits 25 requests into two windows, and
+    // both still exceed 10.
+    expect(await hitsRateLimit(app, "/api/v1/auth/device", () => ({}), spoofed("198.51.100.20"), 25)).toBe(true);
+    expect(
+      await hitsRateLimit(app, "/api/v1/auth/token", () => ({ device_code: "nope" }), spoofed("198.51.100.21"), 125),
+    ).toBe(true);
+  });
+
+  it("lists only the caller's own devices, without scanning Redis", async () => {
+    const { app, createTestSession } = await setup();
+    const { redis } = await import("../redis/client");
+    const keys = vi.spyOn(redis, "keys");
+    const alice = await createTestSession();
+    const bob = await createTestSession();
+
+    const code = (await (
+      await app.request("/api/v1/auth/device", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.22" },
+        body: "{}",
+      })
+    ).json()) as Json;
+    expect(code.verification_uri).toBe("http://localhost:3000/settings/devices");
+
+    const approve = await app.request("/api/v1/auth/approve", {
+      method: "POST",
+      headers: jsonHeaders(alice.cookie),
+      body: JSON.stringify({ device_code: code.device_code, action: "approve" }),
+    });
+    expect(approve.status).toBe(200);
+
+    const mine = (await (await app.request("/api/v1/auth/devices", { headers: { cookie: alice.cookie } })).json()) as Json;
+    expect(mine.devices).toEqual([expect.objectContaining({ user_code: code.user_code, status: "approved" })]);
+
+    const theirs = (await (await app.request("/api/v1/auth/devices", { headers: { cookie: bob.cookie } })).json()) as Json;
+    expect(theirs.devices).toEqual([]);
+
+    expect(keys).not.toHaveBeenCalled();
+    keys.mockRestore();
+  });
+});
+
+describe("waitlist", () => {
+  it("lets only a platform admin delete a signup", async () => {
+    const { app, createTestSession } = await setup();
+    const { getEnv } = await import("../config/env");
+    const env = getEnv() as unknown as Record<string, unknown>;
+    const admin = await createTestSession({ email: "ops@example.com" });
+    const someone = await createTestSession();
+    const lead = { email: "lead@example.com" };
+    const ip = { "x-forwarded-for": "198.51.100.30" };
+
+    expect(
+      (await app.request("/api/waitlist", { method: "POST", headers: { "content-type": "application/json", ...ip }, body: JSON.stringify(lead) })).status,
+    ).toBe(201);
+
+    const del = (headers: Record<string, string>) =>
+      app.request("/api/waitlist", {
+        method: "DELETE",
+        headers: { "content-type": "application/json", ...ip, ...headers },
+        body: JSON.stringify(lead),
+      });
+    expect((await del({})).status).toBe(401);
+    expect((await del({ cookie: someone.cookie })).status).toBe(403);
+
+    env.ADMIN_EMAILS = "ops@example.com";
+    try {
+      expect((await del({ cookie: admin.cookie })).status).toBe(200);
+    } finally {
+      env.ADMIN_EMAILS = undefined;
+    }
+  });
+
+  it("rate-limits by the right-most X-Forwarded-For entry", async () => {
+    const { app } = await setup();
+    let n = 0;
+    const spoofed = () => ({ "x-forwarded-for": `10.8.${n++ % 250}.1, 198.51.100.31` });
+    expect(
+      await hitsRateLimit(app, "/api/waitlist", () => ({ email: `l${n}@example.com` }), spoofed, 25),
+    ).toBe(true);
+  });
+});
+
+describe("WebSocket route", () => {
+  it("refuses an upgrade from another site's origin", async () => {
+    const { app, createTestSession } = await setup();
+    const s = await createTestSession();
+    const upgrade = (origin: string) =>
+      app.request("/api/ws", {
+        headers: {
+          cookie: s.cookie,
+          origin,
+          upgrade: "websocket",
+          "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        },
+      });
+    expect((await upgrade("https://evil.example")).status).toBe(403);
+    // The web app itself gets past the check. (This Hono route cannot build a
+    // 101 Response under Node; real upgrades go through setupWsServer.)
+    expect((await upgrade("http://localhost:3000")).status).not.toBe(403);
+  });
+});
