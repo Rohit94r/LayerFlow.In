@@ -1,69 +1,76 @@
-export default function FaqSection() {
-  const faqs = [
-    {
-      q: "What is LayerFlow and how is it different from standard AI chat apps?",
-      a: "LayerFlow is an AI spend firewall and gateway. One OpenAI-compatible endpoint sits in front of every major model — your keys, hard budget caps, alerts at 50/80/100%, and usage history. Rather than locking you into one vendor, it lets you route calls to Claude, ChatGPT, Gemini, and DeepSeek while keeping every dollar accounted for.",
-    },
-    {
-      q: "How do hard budget caps work?",
-      a: "You set a monthly cap per workspace. Every request counts against it, and at 50%, 80%, and 100% you get an email. At 100%, new requests hard-block — no surprise bills, no exceptions.",
-    },
-    {
-      q: "Can I bring my own API keys (BYOK)?",
-      a: "Yes! Plug in your own keys for Anthropic, OpenAI, Google Gemini, DeepSeek, Groq, and more. LayerFlow charges 0% token markup — you pay provider wholesale rates directly, and we add caps, alerts, and usage history on top.",
-    },
-    {
-      q: "How does per-project spend attribution work?",
-      a: "Send one header — x-lf-project: client-acme — on any request and the cost lands under that project in your usage history. No spreadsheets, no guesswork.",
-    },
-    {
-      q: "What exactly is usage history?",
-      a: "Every gateway completion records the model, input/output tokens, project tag, and the exact dollar cost to four decimals. View it in the dashboard, or via `lf cost` in the terminal.",
-    },
-    {
-      q: "What AI models are supported?",
-      a: "All major frontier models: Claude Sonnet / Opus, OpenAI GPT-4o / o3-mini, Google Gemini Flash / Pro, DeepSeek R1 / V3, Groq (Llama 3.3 70B), and more via a single OpenAI-compatible API.",
-    },
-    {
-      q: "Can I use the CLI without a LayerFlow account?",
-      a: "Yes. Set a provider key (`lf config key openai sk-...`) or an env var like OPENAI_API_KEY and lf chats directly to that provider at your configured base URL. `lf login` is only needed for gateway budgets.",
-    },
-    {
-      q: "Is my code private and secure?",
-      a: "Yes. With BYOK, requests go straight to provider endpoints through your own key. Direct-mode requests are never stored. LayerFlow never trains on your code or prompts, and provider keys in the vault are encrypted.",
-    },
-  ];
+import { Plus } from "@/components/ui/icons";
+import { Section, SectionHeader } from "@/components/marketing/Section";
+import { appConfig } from "@/lib/config/site";
 
+export const FAQ: { q: string; a: string }[] = [
+  {
+    q: "What is LayerFlow?",
+    a: "A persistent AI development workspace. You plan in the browser chat, build with the lf terminal CLI, and delegate recurring work to agents. All three read and write the same project context, so you can start in one place and continue in another.",
+  },
+  {
+    q: "Who is it for?",
+    a: "Independent developers, indie hackers, freelancers and small agencies who want one place for their AI-assisted work instead of re-explaining every project to a new chat.",
+  },
+  {
+    q: "Do I need my own model API keys?",
+    a: "No. LayerFlow gives you access to models through its managed gateway, with usage limits set by your plan. Bringing your own provider keys is optional.",
+  },
+  {
+    q: "How does the terminal connect to my project?",
+    a: "Install lf, run lf login, then lf link inside your repository. Sessions sync to that project, and each new session starts with its brief and memory. The agent asks before every edit and every command.",
+  },
+  {
+    q: "What do agents do?",
+    a: "Agents run developer tasks against a project, on demand or on a schedule. Steps that change code wait for your approval, which you can give in the browser or with lf approve.",
+  },
+  {
+    q: "Is AI usage unlimited?",
+    a: "No. Every plan has clear limits and you can see your usage at any time. When you reach a limit, requests stop instead of running up a bill.",
+  },
+  {
+    q: "Is my code used to train models?",
+    a: "No. We do not use your prompts, completions or code to train models, and we do not sell your data. See the privacy policy for details.",
+  },
+  {
+    q: "Can I cancel at any time?",
+    a: "Yes. Cancellation takes effect at the end of the current billing period and you keep access until then.",
+  },
+];
+
+export default function FaqSection() {
   return (
-    <section className="v2s" id="faq">
-      <div className="wrap-narrow">
-        
-        <h2 className="rv rv-d1">
-          Everything you would ask{" "}
-          <span className="serif" style={{ color: "#ea580c" }}>
-            before switching your AI workflow.
-          </span>
-        </h2>
+    <Section id="faq" aria-labelledby="faq-title">
+      <div className="grid gap-10 lg:grid-cols-[1fr_2fr] lg:gap-16">
+        <SectionHeader
+          id="faq-title"
+          eyebrow="FAQ"
+          title="Questions, answered"
+          lede={
+            <>
+              Something missing? Email{" "}
+              <a href={`mailto:${appConfig.supportEmail}`} className="text-brand hover:underline">
+                {appConfig.supportEmail}
+              </a>
+              .
+            </>
+          }
+        />
+        <div className="divide-y divide-border border-y border-border">
+          {FAQ.map((item) => (
+            <details key={item.q} className="group">
+              <summary className="flex items-center justify-between gap-6 py-5 text-left text-base font-medium text-ink">
+                {item.q}
+                <Plus
+                  size={18}
+                  aria-hidden="true"
+                  className="faq-icon shrink-0 text-faint transition-transform"
+                />
+              </summary>
+              <p className="pb-6 pr-10 text-[15px] leading-relaxed text-muted">{item.a}</p>
+            </details>
+          ))}
+        </div>
       </div>
-      <div className="faq-list rv">
-        {faqs.map((faq, idx) => (
-          <details key={idx}>
-            <summary>
-              {faq.q}
-              <span
-                className="tog"
-                style={{
-                  color: "#ea580c",
-                  borderColor: "rgba(249,115,22,0.3)",
-                }}
-              >
-                +
-              </span>
-            </summary>
-            <div className="a">{faq.a}</div>
-          </details>
-        ))}
-      </div>
-    </section>
+    </Section>
   );
 }

@@ -12,7 +12,7 @@ function formatDate(iso: string) {
 
 export default function BlogPostRow({ post }: { post: BlogPost }) {
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface/50 transition-colors duration-200 hover:border-border-strong">
+    <article className="group flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-colors duration-200 hover:border-border-strong">
       <div className="relative aspect-[16/9] overflow-hidden">
         <Link href={`/blog/${post.slug}`} aria-label={`Read ${post.title}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -24,7 +24,7 @@ export default function BlogPostRow({ post }: { post: BlogPost }) {
         </Link>
         <Link
           href={`/blog/category/${getCategorySlug(post.category)}`}
-          className="absolute left-3 top-3 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur transition-colors hover:bg-black/80"
+          className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1 text-xs font-medium text-ink shadow-sm transition-colors hover:bg-white"
         >
           {post.category}
         </Link>
@@ -35,8 +35,10 @@ export default function BlogPostRow({ post }: { post: BlogPost }) {
           <span aria-hidden>·</span>
           <span>{post.readingTime}</span>
         </div>
-        <h2 className="mt-3 font-sans text-xl font-semibold tracking-tight text-ink transition-colors group-hover:text-brand">
-          <Link href={`/blog/${post.slug}`}>{post.title}</Link>
+        <h2 className="mt-3 text-lg font-semibold tracking-tight text-ink">
+          <Link href={`/blog/${post.slug}`} className="hover:underline">
+            {post.title}
+          </Link>
         </h2>
         <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">
           {post.description}

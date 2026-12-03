@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight, ChevronLeft } from "@/components/ui/icons";
-import { Reveal } from "@/components/ui/reveal";
 import { ModelPriceTable } from "@/components/marketing/model-price-table";
 import {
   PRICE_ROWS,
@@ -43,8 +42,8 @@ export default function ComparePage() {
   }));
 
   return (
-    <div className="mx-auto max-w-7xl px-5 pb-20 pt-28 sm:px-8 sm:pt-32">
-      <Reveal>
+    <div className="mx-auto max-w-6xl px-5 pb-16 pt-16 sm:px-8 sm:pb-24 sm:pt-24">
+      <div>
         <div className="mx-auto max-w-3xl text-center">
           <p className="text-sm text-faint">
             <Link href="/pricing/models" className="inline-flex items-center gap-1 text-brand hover:underline">
@@ -52,19 +51,18 @@ export default function ComparePage() {
             </Link>
           </p>
           <h1 className="mt-4 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
-            The cheapest model for{" "}
-            <span className="text-brand">every kind of task</span>
+            The cheapest model for every kind of task
           </h1>
           <p className="mt-4 text-lg text-muted">
             Price alone doesn&apos;t pick a model. Compare the cheapest GPT, Claude, Gemini and
             DeepSeek routes per tier — then pick by context, tools and speed.
           </p>
         </div>
-      </Reveal>
+      </div>
 
       <div className="mt-10 grid gap-6 md:grid-cols-3">
-        {wins.map(({ cls, winner, roundTrip }, i) => (
-          <Reveal key={cls} delay={i * 0.07}>
+        {wins.map(({ cls, winner, roundTrip }) => (
+          <div key={cls}>
             <div className="card flex h-full flex-col p-6">
               <span className="text-xs font-semibold uppercase tracking-wide text-faint">
                 {CLASS_TITLES[cls]}
@@ -89,14 +87,14 @@ export default function ComparePage() {
                 <p>~{formatUsd(roundTrip)} per 1M in + 1M out round trip</p>
               </div>
             </div>
-          </Reveal>
+          </div>
         ))}
       </div>
 
       {CLASS_ORDER.map((cls) => {
         const rows = sortByInputCost(PRICE_ROWS.filter((r) => classForRow(r) === cls));
         return (
-          <Reveal key={cls}>
+          <div key={cls}>
             <div className="mt-12">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xl font-semibold text-ink">
@@ -112,11 +110,11 @@ export default function ComparePage() {
               </div>
               <ModelPriceTable rows={rows} markCheapest />
             </div>
-          </Reveal>
+          </div>
         );
       })}
 
-      <Reveal delay={0.1}>
+      <div>
         <div className="mt-14">
           <h2 className="text-xl font-semibold text-ink">Cheapest by provider</h2>
           <p className="mt-1 text-sm text-muted">
@@ -144,10 +142,10 @@ export default function ComparePage() {
             })}
           </div>
         </div>
-      </Reveal>
+      </div>
 
-      <Reveal delay={0.12}>
-        <div className="mt-12 rounded-2xl bg-brand/5 p-6 text-sm leading-relaxed text-muted">
+      <div>
+        <div className="mt-12 rounded-xl border border-border bg-bg-soft p-6 text-sm leading-relaxed text-muted">
           <h2 className="mb-2 font-semibold text-ink">Which model should I pick?</h2>
           <ul className="list-inside list-disc space-y-1">
             <li>
@@ -164,7 +162,7 @@ export default function ComparePage() {
             </li>
           </ul>
         </div>
-      </Reveal>
+      </div>
     </div>
   );
 }

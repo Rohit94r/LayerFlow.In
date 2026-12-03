@@ -156,7 +156,7 @@ export default function TermsPage() {
         ))}
       </div>
 
-      <div className="mt-14 border-t border-hairline pt-8">
+      <div className="mt-14 border-t border-border pt-8">
         <Link href="/privacy" className="text-sm font-medium text-brand hover:underline">
           Read our Privacy Policy →
         </Link>

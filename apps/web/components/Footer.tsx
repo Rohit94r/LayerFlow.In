@@ -1,165 +1,73 @@
 import Link from "next/link";
+import Logo from "./Logo";
+import { Container } from "@/components/marketing/Section";
+
+const COLUMNS = [
+  {
+    title: "Product",
+    links: [
+      { href: "/#surfaces", label: "Chat, Terminal, Agents" },
+      { href: "/#how-it-works", label: "How it works" },
+      { href: "/pricing", label: "Pricing" },
+      { href: "/pricing/models", label: "Model prices" },
+    ],
+  },
+  {
+    title: "Resources",
+    links: [
+      { href: "/docs", label: "Docs" },
+      { href: "/docs#install", label: "Install the CLI" },
+      { href: "/blog", label: "Blog" },
+    ],
+  },
+  {
+    title: "Company",
+    links: [
+      { href: "/about", label: "About" },
+      { href: "/privacy", label: "Privacy" },
+      { href: "/terms", label: "Terms" },
+    ],
+  },
+];
 
 export default function Footer() {
   return (
-    <footer className="relative overflow-hidden bg-[#18181b] px-6 pb-10 pt-32">
-      {/* Short seam between the page background and the footer — a plain
-          transition, not a tall shadow band. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-28"
-        style={{
-          background:
-            "linear-gradient(180deg, var(--bg) 0%, rgba(246,244,238,0.9) 24%, rgba(246,244,238,0.52) 52%, rgba(24,24,27,0) 100%)",
-        }}
-      />
+    <footer className="border-t border-border">
+      <Container className="py-12 sm:py-16">
+        <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr]">
+          <div>
+            <Link href="/" aria-label="LayerFlow home" className="inline-flex">
+              <Logo />
+            </Link>
+            <p className="mt-4 max-w-xs text-sm leading-relaxed text-muted">
+              Think. Build. Automate. A persistent AI development workspace.
+            </p>
+          </div>
 
-      {/* Dusk painting, anchored to the bottom at its own aspect ratio so it is
-          never cropped or squashed. Only a light scrim over it for text contrast. */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0">
-        <picture>
-          <source
-            type="image/webp"
-            srcSet="/art/footer-480.webp 480w, /art/footer-768.webp 768w, /art/footer-1024.webp 1024w, /art/footer-1440.webp 1440w, /art/footer-1916.webp 1916w"
-            sizes="100vw"
-          />
-          <img
-            src="/art/footer.jpg"
-            alt=""
-            width={1916}
-            height={821}
-            className="block w-full h-auto"
-            style={{
-              WebkitMaskImage: "linear-gradient(180deg, #0000 0%, #000 13%)",
-              maskImage: "linear-gradient(180deg, #0000 0%, #000 13%)",
-            }}
-            loading="lazy"
-          />
-        </picture>
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "linear-gradient(180deg, rgba(24,24,27,0.5) 0%, rgba(24,24,27,0.7) 38%, rgba(24,24,27,0.86) 100%)",
-          }}
-        ></div>
-      </div>
-
-      <div className="relative z-[2] mx-auto w-full max-w-[960px]">
-        <div
-          aria-hidden="true"
-          className="select-none text-center text-[clamp(52px,10vw,140px)] leading-none text-white"
-          style={{
-            fontFamily: "var(--font-display)",
-            fontWeight: 900,
-            letterSpacing: "-0.04em",
-          }}
-        >
-          Layer<span className="text-orange-500">Flow</span>
+          {COLUMNS.map((col) => (
+            <nav key={col.title} aria-label={col.title}>
+              <p className="text-sm font-medium text-ink">{col.title}</p>
+              <ul className="mt-4 space-y-3">
+                {col.links.map((l) => (
+                  <li key={l.href}>
+                    <Link
+                      href={l.href}
+                      className="text-sm text-muted transition-colors hover:text-ink"
+                    >
+                      {l.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          ))}
         </div>
 
-        <div className="mx-auto mt-12 grid max-w-[720px] grid-cols-2 gap-x-12 gap-y-10 text-center sm:grid-cols-3 sm:text-left">
-          {/* Column 1: Product */}
-          <nav className="flex flex-col gap-2.5">
-            <span className="foot-heading">
-              Product
-            </span>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/sign-in"
-            >
-              Web Workspace
-            </Link>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/#terminal"
-            >
-              Terminal CLI
-            </Link>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/#features"
-            >
-              Chat Rescue
-            </Link>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/#how"
-            >
-              How it works
-            </Link>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/#pricing"
-            >
-              Pricing
-            </Link>
-          </nav>
-
-          {/* Column 2: Resources */}
-          <nav className="flex flex-col gap-2.5">
-            <span className="foot-heading">
-              Resources
-            </span>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/docs"
-            >
-              Documentation
-            </Link>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/keys"
-            >
-              API Keys
-            </Link>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/blog"
-            >
-              Blog
-            </Link>
-            <a
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="https://x.com/layerflow"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Twitter / X
-            </a>
-          </nav>
-
-          {/* Column 3: Trust & Legal */}
-          <nav className="flex flex-col gap-2.5">
-            <span className="foot-heading">
-              Security
-            </span>
-            <a
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="https://layerflow.dev/privacy"
-            >
-              Privacy Policy
-            </a>
-            <a
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="https://layerflow.dev/terms"
-            >
-              Terms of Service
-            </a>
-            <Link
-              className="foot-link transition-colors duration-200 hover:text-orange-400 motion-reduce:transition-none"
-              href="/docs"
-            >
-              BYOK Security Model
-            </Link>
-          </nav>
+        <div className="mt-12 flex flex-col gap-2 border-t border-border pt-6 text-sm text-faint sm:flex-row sm:justify-between">
+          <span>© {new Date().getFullYear()} LayerFlow</span>
+          <span>Start anywhere. Continue anywhere.</span>
         </div>
-
-        <div className="foot-meta mt-12 flex flex-col items-center gap-2 border-t border-white/10 pt-6 sm:flex-row sm:justify-between">
-          <span>© 2026 LayerFlow. All rights reserved.</span>
-          <span>Engineered for developers &amp; AI teams</span>
-        </div>
-      </div>
+      </Container>
     </footer>
   );
 }

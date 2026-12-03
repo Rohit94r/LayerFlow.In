@@ -3,7 +3,6 @@ import {
   classForRow,
   formatContext,
   formatUsd,
-  PROVIDER_BADGE_COLOR,
   type PriceRow,
 } from "@/lib/data/model-comparison";
 
@@ -33,7 +32,7 @@ export function ModelPriceTable({ rows, showClass = true, markCheapest = false, 
     : null;
 
   return (
-    <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+    <div className="overflow-x-auto rounded-xl border border-border bg-surface">
       <table className="w-full min-w-[760px] text-left text-sm">
         <thead>
           <tr className="border-b border-border text-xs uppercase tracking-wide text-faint">
@@ -53,7 +52,7 @@ export function ModelPriceTable({ rows, showClass = true, markCheapest = false, 
                 <div className="font-semibold text-ink">{row.displayName}</div>
                 <div className="mt-0.5 font-mono text-xs text-faint">{row.id}</div>
                 {(markCheapest && row.id === cheapestId) || (markBestContext && row.id === bestContextId) ? (
-                  <span className="mt-1.5 inline-block rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-bold text-brand">
+                  <span className="mt-1.5 inline-block rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold text-brand">
                     {markCheapest && row.id === cheapestId ? "Cheapest input" : ""}
                     {markBestContext && row.id === bestContextId
                       ? markCheapest && row.id === cheapestId
@@ -65,12 +64,7 @@ export function ModelPriceTable({ rows, showClass = true, markCheapest = false, 
                 ) : null}
               </td>
               <td className="px-4 py-3">
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold text-white",
-                    PROVIDER_BADGE_COLOR[row.provider],
-                  )}
-                >
+                <span className="inline-flex items-center rounded-full border border-border bg-surface-2 px-2 py-0.5 text-xs font-medium text-ink">
                   {row.providerLabel}
                 </span>
               </td>
