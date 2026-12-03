@@ -22,3 +22,4 @@ export * from "./mcp";
 export * from "./autosubmit";
 export * from "./waitlist";
 export * from "./jobs";
+export * from "./platform";

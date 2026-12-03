@@ -82,6 +82,8 @@ export interface ChatCompletionStreamHandlers {
 
 export interface ProviderAdapter {
   provider: Provider;
+  /** Default API base URL for OpenAI-compatible adapters (used by the admin key test). */
+  readonly baseUrl?: string;
   chatCompletion(req: ChatCompletionRequest): Promise<ChatCompletionResult>;
   /**
    * True token streaming. Resolves with the same final result shape as

@@ -74,9 +74,18 @@ export const subscriptions = pgTable(
     /** Dodo Payments provider IDs (used by the billing service). */
     dodoCustomerId: text("dodo_customer_id"),
     dodoSubscriptionId: text("dodo_subscription_id"),
-    plan: text("plan").$type<"free" | "pro">().notNull().default("free"),
+    plan: text("plan").$type<"free" | "pro" | "team">().notNull().default("free"),
     status: text("status").notNull().default("active"),
     currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+    /**
+     * Where `plan` came from (migration 0038): "dodo" = a paid subscription,
+     * "admin" = granted in the admin panel, "default" = free.
+     */
+    planSource: text("plan_source").$type<"dodo" | "admin" | "default">().notNull().default("default"),
+    /** Admin grant expiry; null = no expiry. Only meaningful for planSource "admin". */
+    planExpiresAt: timestamp("plan_expires_at", { withTimezone: true }),
+    /** Creation time of the newest applied Dodo event; older events are ignored. */
+    lastEventAt: timestamp("last_event_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("subscriptions_workspace_id_uq").on(t.workspaceId)],

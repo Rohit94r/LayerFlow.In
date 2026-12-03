@@ -16,6 +16,21 @@ export function apiKeyMonthlyKey(workspaceId: string, apiKeyId: string, period: 
   return `budget:${workspaceId}:apikey:${apiKeyId}:monthly:${period}`;
 }
 
+/** Managed (platform-key) spend of one workspace this month; limited by the plan cap. */
+export function managedMonthlyKey(workspaceId: string, period: string): string {
+  return `budget:${workspaceId}:managed:monthly:${period}`;
+}
+
+/** All platform-key spend this UTC day; limited by the global daily cap. */
+export function globalManagedDailyKey(day: string): string {
+  return `budget:global:managed:daily:${day}`;
+}
+
+/** All platform-key spend this UTC month; limited by the global monthly cap. */
+export function globalManagedMonthlyKey(period: string): string {
+  return `budget:global:managed:monthly:${period}`;
+}
+
 export function reservationKey(reservationId: string): string {
   return `budget:rsv:${reservationId}`;
 }

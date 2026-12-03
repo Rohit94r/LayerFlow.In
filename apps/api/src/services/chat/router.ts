@@ -1,25 +1,33 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
-import { computeCostMicro, getModel, type Provider } from "@layerflow/model-registry";
+import { type Provider } from "@layerflow/model-registry";
 import type { ChatMessageRecord } from "@layerflow/contracts";
 import { db } from "../../db/client";
 import { aiChatMessages, aiChatSessions } from "../../db/schema/chat";
 import type { ChatMessage } from "../ai/providers";
 import { providerKeys } from "../../db/schema/gateway";
 import { AppError } from "../../middleware/app-error";
-import { canUseManagedProvider } from "../../middleware/plan-limits";
 import { logger } from "../../config/logger";
 import { decryptSecret } from "../crypto";
 import {
-  platformApiKey,
   resolveAdapter,
+  resolvePlatformKey,
   createProviderWatchdog,
   createNonStreamingWatchdog,
   providerTimeoutError,
   type ChatCompletionResult,
   type ProviderAdapter,
 } from "../ai/providers";
+import { ownerUserId } from "../ai/providers/keys";
 import { generateTraceId } from "../ai/trace";
+import { enforceDemoLimit } from "../demo/demo-limits";
 import { estimateTokens } from "../intelligence/analyze";
+import { assertManagedAccess } from "../platform/access";
+import {
+  computeModelCostMicro,
+  getDefaultModelId,
+  getPlatformModel,
+  resolveModelProvider,
+} from "../platform/models";
 import { buildMessages } from "./context";
 import { normalizeMarkdown } from "./markdown";
 import { defaultTemperature } from "./prompts";
@@ -29,7 +37,7 @@ import {
   listKeyHealth,
   markKeyFailed,
   markKeyHealthy,
-  platformKeyHealth,
+  platformKeyIdentity,
   recordProviderLatency,
 } from "./health";
 import {
@@ -98,36 +106,52 @@ interface KeyPayload {
   keyHint: string;
   source: "byok" | "platform";
   apiKey: () => Promise<string>;
+  baseUrl?: string;
+}
+
+/** Display name for notices: admin/catalog row, else the raw id. */
+async function displayName(model: string): Promise<string> {
+  return (await getPlatformModel(model))?.displayName ?? model;
+}
+
+/** Cost at the effective price; unpriced only happens on BYOK keys (see gateway). */
+async function costOf(model: string, inputTokens: number, outputTokens: number): Promise<number> {
+  return (await computeModelCostMicro(model, inputTokens, outputTokens)) ?? 0;
 }
 
 /**
- * Choose the model for a chat turn:
- * explicit user pick > session default > first provider with a usable key.
- * Skips providers whose keys are already known-bad (dead/expired) so "auto"
- * never wastes a turn on an account that is out of credits.
- * Returns undefined when no provider is configured at all.
+ * Choose the model for a chat turn: explicit user pick > session default >
+ * the platform default model (admin settings, else DeepSeek V4.1 Flash) >
+ * first provider with a usable key. Skips providers whose keys are already
+ * known-bad (dead/expired) so "auto" never wastes a turn on an account that
+ * is out of credits. Returns undefined when no provider is configured at all.
  */
 export async function pickChatModel(
   workspaceId: string,
   opts: { userModel?: string; defaultModel?: string | null } = {},
 ): Promise<string | undefined> {
-  const usableProvider = async (model: string): Promise<boolean> => {
-    const info = getModel(model);
-    if (!info) return false;
-    const candidates = await buildCandidates(workspaceId, info.provider);
-    return candidates.length > 0;
+  const usable = async (model: string): Promise<boolean> => {
+    const provider = await resolveModelProvider(model);
+    if (!provider) return false;
+    return (await buildCandidates(workspaceId, provider, model)).length > 0;
   };
-  if (opts.userModel && (await usableProvider(opts.userModel))) return opts.userModel;
-  if (opts.defaultModel && (await usableProvider(opts.defaultModel))) return opts.defaultModel;
+  const preferred = [opts.userModel, opts.defaultModel, await getDefaultModelId()];
+  for (const model of preferred) if (model && (await usable(model))) return model;
   for (const cand of CHAT_MODEL_PRIORITY) {
-    if (!getModel(cand.model)) continue;
-    if (await usableProvider(cand.model)) return cand.model;
+    if (await usable(cand.model)) return cand.model;
   }
   return undefined;
 }
 
-/** Usable keys for one provider: healthy BYOK keys first, then platform env key. */
-async function buildCandidates(workspaceId: string, provider: Provider): Promise<KeyPayload[]> {
+/**
+ * Usable keys for one provider and model: healthy BYOK keys first, then the
+ * platform key when managed access allows this model for this workspace.
+ */
+async function buildCandidates(
+  workspaceId: string,
+  provider: Provider,
+  model: string,
+): Promise<KeyPayload[]> {
   const rows = await db.query.providerKeys.findMany({
     where: and(
       eq(providerKeys.workspaceId, workspaceId),
@@ -149,20 +173,27 @@ async function buildCandidates(workspaceId: string, provider: Provider): Promise
     });
   }
 
-  const platform = platformApiKey(provider);
-  if (platform && isKeyUsable(await platformKeyHealth(provider))) {
-    // Managed (platform-key) use is gated by the workspace plan. If the plan
-    // disallows this provider and there is no usable BYOK key for it, the
-    // platform candidate is simply not offered — chat auto-fails-over to the
-    // next allowed provider instead of erroring. BYOK candidates above are
-    // never gated. Beta mode (billing unconfigured) always allows.
-    const access = await canUseManagedProvider(workspaceId, provider, false);
-    if (access.allowed) {
+  const platform = await resolvePlatformKey(provider);
+  // Per-tenant breaker: this workspace's own record of the platform key, so
+  // one tenant's 429s never take the provider away from everyone else.
+  const identity = platformKeyIdentity(workspaceId, provider);
+  if (platform && isKeyUsable(healthByHint.get(identity.keyHint))) {
+    // Managed (platform-key) use needs managed access for this model: not
+    // paused, a plan allowance, an enabled priced model the plan includes.
+    // Otherwise the platform candidate is simply not offered — chat fails
+    // over to the next allowed provider instead of erroring. BYOK candidates
+    // above are never gated.
+    const allowed = await assertManagedAccess({ workspaceId, provider, model }).then(
+      () => true,
+      () => false,
+    );
+    if (allowed) {
       candidates.push({
         keyId: null,
-        keyHint: `platform:${provider}`,
+        keyHint: identity.keyHint,
         source: "platform",
-        apiKey: async () => platform,
+        apiKey: async () => platform.apiKey,
+        ...(platform.baseUrl ? { baseUrl: platform.baseUrl } : {}),
       });
     }
   }
@@ -204,6 +235,7 @@ async function runSingleCall(input: {
     model,
     messages,
     apiKey,
+    ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
     maxTokens: MAX_CHAT_OUTPUT_TOKENS,
     temperature: defaultTemperature(provider),
   };
@@ -355,19 +387,6 @@ export async function runChatMessage(input: {
     return;
   }
 
-  // Provider isolation: rebuild a clean message array from stored rows for the
-  // selected model — provider system prompt + last 8 messages + summarized
-  // older history, token-budgeted, with provider metadata stripped.
-  const estimateMessages = await buildMessages({
-    workspaceId,
-    sessionId,
-    model: chosenModel,
-  });
-  const estInput = estimateTokens(
-    estimateMessages.map((m) => m.content).join("\n"),
-  );
-  const estimateCost = computeCostMicro(chosenModel, estInput, MAX_CHAT_OUTPUT_TOKENS) ?? 50_000;
-
   // Stable row for the streaming reply; updated in place when a call succeeds.
   // On an exact retry, the previously-failed assistant row is reused and its
   // error state cleared so no duplicate rows accumulate in the thread.
@@ -379,26 +398,16 @@ export async function runChatMessage(input: {
       })
     : await insertChatMessage({ sessionId, role: "assistant", content: "" });
 
-  const reservation = await budgetReserve({
-    workspaceId,
-    estimatedCostMicro: estimateCost,
-    source: "chat",
-  });
-  if (reservation.blocked) {
-    await updateChatMessage(assistantMessage.id, {
-      errorCode: "budget_exceeded",
-      errorMessage: reservation.reason ?? "Budget exceeded",
-    });
-    throw new AppError(402, "budget_exceeded", reservation.reason ?? "Budget exceeded");
+  // Failover chain: the chosen model first, then the platform default, then
+  // the priority order. Admin-added models route through their row's provider.
+  const head: { model: string; provider: Provider }[] = [];
+  for (const model of autoSwitch ? [chosenModel, await getDefaultModelId()] : [chosenModel]) {
+    const provider = await resolveModelProvider(model);
+    if (provider && !head.some((h) => h.model === model)) head.push({ model, provider });
   }
-
-  // Failover chain: the chosen provider first, then the priority order.
   const chain = autoSwitch
-    ? [
-        ...CHAT_MODEL_PRIORITY.filter((c) => c.model === chosenModel),
-        ...CHAT_MODEL_PRIORITY.filter((c) => c.model !== chosenModel),
-      ]
-    : CHAT_MODEL_PRIORITY.filter((c) => c.model === chosenModel);
+    ? [...head, ...CHAT_MODEL_PRIORITY.filter((c) => !head.some((h) => h.model === c.model))]
+    : head;
 
   let lastError: { status: number; code: string; message: string } | null = null;
 
@@ -408,8 +417,7 @@ export async function runChatMessage(input: {
   let builtMessages: ChatMessage[] | null = null;
 
   for (const choice of chain) {
-    if (!getModel(choice.model)) continue;
-    const candidates = await buildCandidates(workspaceId, choice.provider);
+    const candidates = await buildCandidates(workspaceId, choice.provider, choice.model);
     if (candidates.length === 0) continue;
 
     await input.onEvent({
@@ -426,11 +434,58 @@ export async function runChatMessage(input: {
     );
 
     for (const payload of candidates) {
+      if (choice.model !== builtForModel) {
+        // Provider isolation: a clean message array from stored rows for this
+        // model — its system prompt + last 8 messages + summarized history.
+        builtMessages = await buildMessages({ workspaceId, sessionId, model: choice.model });
+        builtForModel = choice.model;
+      }
+      const estInput = estimateTokens(builtMessages!.map((m) => m.content).join("\n"));
+      const estimateCost = await costOf(choice.model, estInput, MAX_CHAT_OUTPUT_TOKENS);
+
+      // Reserve per attempt: the key decides who pays, and a platform key adds
+      // the plan and global caps (and the free daily message cap) to it.
+      let reservation: Awaited<ReturnType<typeof budgetReserve>>;
       try {
-        if (choice.model !== builtForModel) {
-          builtMessages = await buildMessages({ workspaceId, sessionId, model: choice.model });
-          builtForModel = choice.model;
+        if (payload.source === "platform") {
+          await enforceDemoLimit(workspaceId, await ownerUserId(workspaceId));
         }
+        reservation = await budgetReserve({
+          workspaceId,
+          estimatedCostMicro: estimateCost,
+          source: "chat",
+          keySource: payload.source,
+        });
+      } catch (err) {
+        lastError = {
+          status: err instanceof AppError ? err.status : 500,
+          code: err instanceof AppError ? err.code : "internal_error",
+          message: err instanceof Error ? err.message : "Could not reserve budget",
+        };
+        continue;
+      }
+      if (reservation.blocked) {
+        const block = {
+          status: reservation.status ?? 402,
+          code: reservation.code ?? "budget_exceeded",
+          message: reservation.reason ?? "Budget exceeded",
+        };
+        // The workspace's own budget applies to every key: stop here.
+        if (block.code === "budget_exceeded" || block.code === "budget_unavailable") {
+          await updateChatMessage(assistantMessage.id, {
+            errorCode: block.code,
+            errorMessage: block.message,
+          });
+          throw new AppError(block.status as 402, block.code, block.message);
+        }
+        // A managed-only limit (plan cap, platform cap, paused): another
+        // candidate (the user's own key) may still answer.
+        lastError = block;
+        continue;
+      }
+
+      let seenChars = 0;
+      try {
         const result = await runSingleCall({
           workspaceId,
           provider: choice.provider,
@@ -439,7 +494,10 @@ export async function runChatMessage(input: {
           adapter: resolveAdapter(choice.provider),
           payload,
           signal: input.signal,
-          onDelta: (text) => input.onEvent({ type: "delta", text }),
+          onDelta: (text) => {
+            seenChars += text.length;
+            return input.onEvent({ type: "delta", text });
+          },
         });
 
         // A provider that answers 200 with an empty body (or a stream that
@@ -462,8 +520,7 @@ export async function runChatMessage(input: {
         // best-effort and OUTSIDE the failover catch: if settle/persist
         // hiccups we must not re-run the model (double spend + duplicate
         // ledger rows). Failures are logged and the reservation released. ──
-        const costMicro =
-          computeCostMicro(choice.model, result.inputTokens, result.outputTokens) ?? 0;
+        const costMicro = await costOf(choice.model, result.inputTokens, result.outputTokens);
 
         const switchedFrom =
           choice.model !== chosenModel
@@ -542,7 +599,7 @@ export async function runChatMessage(input: {
             await insertChatMessage({
               sessionId,
               role: "system",
-              content: `Heads-up: ${getModel(chosenModel)?.displayName ?? chosenModel} was unavailable (${switchedFrom.reason}). I switched this conversation to ${getModel(choice.model)?.displayName ?? choice.model} — nothing is lost. You can change it anytime.`,
+              content: `Heads-up: ${await displayName(chosenModel)} was unavailable (${switchedFrom.reason}). I switched this conversation to ${await displayName(choice.model)} — nothing is lost. You can change it anytime.`,
             });
           } catch {
             // non-critical notice
@@ -588,25 +645,42 @@ export async function runChatMessage(input: {
           code: err instanceof AppError ? err.code : "provider_error",
           message: err instanceof Error ? err.message : "Provider call failed",
         };
+        const aborted = lastError.code === "client_closed" || Boolean(input.signal?.aborted);
+
+        // Once the provider started answering it bills us: a stream the user
+        // stopped (or that broke mid-way) settles at the larger of the tokens
+        // seen and the reservation estimate — never at $0. A call that failed
+        // before producing anything is released.
+        if (aborted || seenChars > 0) {
+          const outSeen = Math.ceil(seenChars / 4);
+          const seenCost = await costOf(choice.model, estInput, outSeen);
+          await budgetSettle({
+            workspaceId,
+            reservationId: reservation.reservationId,
+            actualCostMicro: Math.max(seenCost, estimateCost),
+            runId: assistantMessage.id,
+            provider: choice.provider,
+            model: choice.model,
+            source: "chat",
+            inputTokens: estInput,
+            outputTokens: outSeen,
+            jobId: session.jobId ?? null,
+          }).catch(() => undefined);
+        } else {
+          await budgetRelease({
+            workspaceId,
+            reservationId: reservation.reservationId,
+            runId: assistantMessage.id,
+          }).catch(() => undefined);
+        }
 
         // The client aborted mid-call (stop button / closed tab). Stop the
-        // failover chain immediately: do not try other providers and do not
-        // settle the reservation — the user left; charging them for a reply
-        // they never saw would be wrong.
-        if (lastError.code === "client_closed" || input.signal?.aborted) {
+        // failover chain immediately: do not try other providers.
+        if (aborted) {
           await updateChatMessage(assistantMessage.id, {
             errorCode: "cancelled",
             errorMessage: "Cancelled by user",
           });
-          try {
-            await budgetRelease({
-              workspaceId,
-              reservationId: reservation.reservationId,
-              runId: assistantMessage.id,
-            });
-          } catch {
-            // reservation TTL will expire it
-          }
           await input.onEvent({ type: "error", code: "cancelled", message: "Cancelled by user" });
           return;
         }
@@ -631,11 +705,6 @@ export async function runChatMessage(input: {
   await updateChatMessage(assistantMessage.id, {
     errorCode: finalCode,
     errorMessage: finalMessage,
-  });
-  await budgetRelease({
-    workspaceId,
-    reservationId: reservation.reservationId,
-    runId: assistantMessage.id,
   });
   await input.onEvent({ type: "error", code: finalCode, message: finalMessage });
 }

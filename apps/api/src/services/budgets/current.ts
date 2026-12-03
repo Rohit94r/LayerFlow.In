@@ -1,9 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { Budget, CurrentBudgetResponse } from "@layerflow/contracts";
 import { getLiveDailySpent, getLiveMonthlySpent, currentPeriod } from "./enforce";
 import { db } from "../../db/client";
 import { budgets } from "../../db/schema/cost";
+import { providerKeys } from "../../db/schema/gateway";
 import { AppError } from "../../middleware/app-error";
+import { getManagedAllowance } from "../platform/access";
 
 function toBudgetDto(row: typeof budgets.$inferSelect): Budget {
   return {
@@ -81,6 +83,36 @@ export async function buildCurrentBudgetResponse(
     dailySpentMicro: dailySpent ?? undefined,
     dailyRemainingMicro,
   };
+}
+
+/**
+ * D4: on managed keys a workspace can only set its budget at or below its
+ * plan cap (plus any trial credit left); a raise above it is refused. Lowering
+ * is always allowed. Workspaces holding their own provider (BYOK) keys are
+ * exempt: the budget then also governs spend on their own keys, and managed
+ * spend stays capped by the separate server-side plan counter either way.
+ */
+export async function assertBudgetWithinPlanCap(
+  workspaceId: string,
+  monthlyLimitMicro: number,
+): Promise<void> {
+  const current = await getOrCreateCurrentBudget(workspaceId);
+  if (monthlyLimitMicro <= current.monthlyLimitMicro) return;
+  const { allowanceMicro } = await getManagedAllowance(workspaceId);
+  if (monthlyLimitMicro <= allowanceMicro) return;
+  const byok = await db
+    .select({ id: providerKeys.id })
+    .from(providerKeys)
+    .where(and(eq(providerKeys.workspaceId, workspaceId), isNull(providerKeys.revokedAt)))
+    .limit(1);
+  if (byok.length > 0) return;
+  const allowanceUsd = (allowanceMicro / 1_000_000).toFixed(2);
+  throw new AppError(
+    422,
+    "budget_above_plan_cap",
+    `Your plan allows up to $${allowanceUsd} of managed AI spend this month; the budget can ` +
+      "only be set at or below it. Add your own provider key to budget your own spend.",
+  );
 }
 
 export async function updateCurrentBudget(

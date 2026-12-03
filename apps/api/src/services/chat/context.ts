@@ -1,15 +1,13 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
-import { getModel, resolveProvider, type Provider } from "@layerflow/model-registry";
+import { and, asc, eq } from "drizzle-orm";
+import { type Provider } from "@layerflow/model-registry";
 import type { ChatMessage } from "../ai/providers";
-import { platformApiKey, resolveAdapter } from "../ai/providers";
+import { meteredCompletion } from "../ai/metered";
+import { resolveModelProvider } from "../platform/models";
 import { db } from "../../db/client";
 import { aiChatMessages, aiChatSessions, type AiChatMessageRow } from "../../db/schema/chat";
-import { providerKeys } from "../../db/schema/gateway";
-import { decryptSecret } from "../crypto";
 import { estimateTokens } from "../intelligence/analyze";
 import { redis } from "../../redis/client";
-import { isKeyUsable, listKeyHealth, platformKeyHealth } from "./health";
 import { providerSystemPrompt, tokenBudgetForModel } from "./prompts";
 import { cleanupText } from "../savings/compress";
 import { searchMemories } from "../memory/memory";
@@ -140,42 +138,11 @@ async function setContextCache(key: string, value: string, ttlSeconds: number): 
 
 // ── Summarized older history ──────────────────────────────────────────────
 
-/** First usable (healthy, non-revoked) key for a provider — BYOK then platform. */
-export async function resolveFirstChatKey(
-  workspaceId: string,
-  provider: Provider,
-): Promise<string | null> {
-  const rows = await db.query.providerKeys.findMany({
-    where: and(
-      eq(providerKeys.workspaceId, workspaceId),
-      eq(providerKeys.provider, provider),
-      isNull(providerKeys.revokedAt),
-    ),
-  });
-  const healthByHint = new Map((await listKeyHealth(workspaceId)).map((h) => [h.keyHint, h]));
-  for (const row of rows) {
-    if (!isKeyUsable(healthByHint.get(row.keyHint))) continue;
-    try {
-      return await decryptSecret(row.ciphertext);
-    } catch {
-      continue;
-    }
-  }
-  const platform = platformApiKey(provider);
-  if (platform && isKeyUsable(await platformKeyHealth(provider))) return platform;
-  return null;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms),
-    ),
-  ]);
-}
-
-/** Best-effort LLM summary of the older messages, using the selected provider. */
+/**
+ * Best-effort LLM summary of the older messages, using the selected provider.
+ * Metered like any other call (D4): the workspace's own key pays through its
+ * budget, a platform key through the plan and global caps.
+ */
 export async function summarizeOlderMessages(input: {
   workspaceId: string;
   sessionId: string;
@@ -183,32 +150,25 @@ export async function summarizeOlderMessages(input: {
   provider: Provider;
   model: string;
 }): Promise<string | null> {
-  const apiKey = await resolveFirstChatKey(input.workspaceId, input.provider);
-  if (!apiKey) return null;
-  const adapter = resolveAdapter(input.provider);
   const body = input.older.map((m) => `${m.role}: ${m.content}`).join("\n\n");
   if (body.length === 0) return null;
-  try {
-    const result = await withTimeout(
-      adapter.chatCompletion({
-        model: input.model,
-        messages: [
-          { role: "system", content: SUMMARY_SYSTEM_PROMPT },
-          { role: "user", content: body },
-        ],
-        apiKey,
-        maxTokens: SUMMARY_MAX_TOKENS,
-        temperature: 0.3,
-      }),
-      6_000,
-    );
-    const summary = result.content.trim();
-    if (summary.length < 20) return null;
-    return `[Earlier conversation: ${summary}]`;
-  } catch {
-    // Summarization is optional — never fail the chat because of it.
-    return null;
-  }
+  const result = await meteredCompletion({
+    workspaceId: input.workspaceId,
+    provider: input.provider,
+    model: input.model,
+    messages: [
+      { role: "system", content: SUMMARY_SYSTEM_PROMPT },
+      { role: "user", content: body },
+    ],
+    maxTokens: SUMMARY_MAX_TOKENS,
+    temperature: 0.3,
+    source: "chat_summary",
+    timeoutMs: 6_000,
+  });
+  // Summarization is optional — never fail the chat because of it.
+  const summary = result?.content.trim() ?? "";
+  if (summary.length < 20) return null;
+  return `[Earlier conversation: ${summary}]`;
 }
 
 /**
@@ -344,8 +304,7 @@ export async function buildMessages(
   deps: BuildMessagesDeps = {},
 ): Promise<ChatMessage[]> {
   const { workspaceId, sessionId, model } = input;
-  const info = getModel(model);
-  const provider = (info?.provider ?? resolveProvider(model) ?? "openai") as Provider;
+  const provider = ((await resolveModelProvider(model)) ?? "openai") as Provider;
 
   const rows = await db.query.aiChatMessages.findMany({
     where: eq(aiChatMessages.sessionId, sessionId),

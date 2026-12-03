@@ -6,7 +6,7 @@ import { db } from "../../db/client";
 import { providerKeys } from "../../db/schema/gateway";
 import { AppError } from "../../middleware/app-error";
 import { canUseManagedProvider } from "../../middleware/plan-limits";
-import { platformApiKey } from "../ai/providers";
+import { resolvePlatformKey } from "../platform/providers";
 import { writeAuditLog } from "../audit/log";
 import { decryptSecret, encryptSecret } from "../crypto";
 
@@ -221,7 +221,7 @@ export async function listConfiguredProviders(workspaceId: string): Promise<stri
 
   for (const provider of PROVIDERS as readonly Provider[]) {
     if (byok.has(provider)) continue;
-    if (!platformApiKey(provider)) continue;
+    if (!(await resolvePlatformKey(provider))) continue;
     const access = await canUseManagedProvider(workspaceId, provider, false);
     if (access.allowed) byok.add(provider);
   }

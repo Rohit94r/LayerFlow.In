@@ -10,16 +10,17 @@ import { openaiAdapter } from "./openai";
 import { openrouterAdapter } from "./openrouter";
 import { xaiAdapter } from "./xai";
 import type { ProviderAdapter } from "./types";
+import { getPlatformModel } from "../../platform/models";
 
 export type { ChatMessage, ChatCompletionRequest, ChatCompletionResult, ProviderAdapter } from "./types";
 export {
-  hasProviderKey,
+  hasWorkspaceByokKey,
   loadProviderApiKey,
-  platformApiKey,
-  platformDefaultModel,
+  type KeySource,
   type ResolvedProviderKey,
   resolveProviderApiKey,
 } from "./keys";
+export { resolvePlatformKey, type PlatformKey } from "../../platform/providers";
 export {
   createProviderWatchdog,
   createNonStreamingWatchdog,
@@ -49,9 +50,15 @@ export function resolveAdapter(provider: Provider): ProviderAdapter {
   return adapter;
 }
 
-/** Resolve provider from a model ID via the model-registry, then return its adapter. */
-export function resolveProviderFromModel(model: string): { provider: Provider; adapter: ProviderAdapter } {
-  const provider = resolveProvider(model);
+/**
+ * Resolve the provider for a model id, then return its adapter. Admin models
+ * route through the provider on their row (any OpenRouter id, a custom id on
+ * an OpenAI-compatible slot), then the registry catalog and prefix rules.
+ */
+export async function resolveProviderFromModel(
+  model: string,
+): Promise<{ provider: Provider; adapter: ProviderAdapter }> {
+  const provider = (await getPlatformModel(model))?.provider ?? resolveProvider(model);
   if (!provider) {
     throw new AppError(
       400,

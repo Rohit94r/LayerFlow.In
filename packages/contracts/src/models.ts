@@ -2,8 +2,9 @@ import { z } from "zod";
 
 /**
  * Model catalog contracts.
- * The registry @layerflow/model-registry is the single source of truth;
- * this endpoint exposes it filtered by live provider availability.
+ * The registry @layerflow/model-registry plus admin overrides/additions is the
+ * catalog; GET /api/models returns only the models the caller can use now:
+ * enabled, entitled managed models and the models of its own (BYOK) keys.
  * Uses Catalog* prefix to avoid collision with gateway's OpenAI-compatible model list.
  */
 
@@ -28,6 +29,10 @@ export const modelCatalogEntrySchema = z.object({
   capabilities: modelCatalogCapabilitiesSchema,
   /** Whether this model is available for the current workspace. */
   available: z.boolean(),
+  /** The operator's default model (used when a request names none). */
+  isDefault: z.boolean().optional(),
+  /** How the workspace reaches it: its own key, or LayerFlow's managed key. */
+  via: z.enum(["byok", "platform"]).optional(),
 });
 
 export type ModelCatalogEntry = z.infer<typeof modelCatalogEntrySchema>;
