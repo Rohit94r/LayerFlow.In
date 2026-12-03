@@ -454,20 +454,14 @@ export default function SignInForm({
               </button>
             </form>
 
-            {/* Divider */}
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-border" />
-              <span className="text-xs text-faint">or</span>
-              <div className="h-px flex-1 bg-border" />
-            </div>
-
-            {/* Google */}
-            {googleEnabled === false ? (
-              <div className="flex w-full cursor-not-allowed select-none items-center justify-center gap-2.5 rounded-xl border border-border bg-surface/50 px-4 py-3 text-sm text-muted opacity-60">
-                <GoogleIcon />
-                Google sign-in not available
+            {/* Google: hidden entirely when the install has no Google OAuth configured. */}
+            {googleEnabled === false ? null : (
+              <>
+              <div className="my-5 flex items-center gap-3">
+                <div className="h-px flex-1 bg-border" />
+                <span className="text-xs text-faint">or</span>
+                <div className="h-px flex-1 bg-border" />
               </div>
-            ) : (
               <button
                 type="button"
                 onClick={() => void handleGoogle()}
@@ -477,11 +471,12 @@ export default function SignInForm({
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
                 {loading ? "Redirecting to Google…" : "Continue with Google"}
               </button>
+              </>
             )}
 
             {/* Local dev only: the redirect URI sent to Google is the localhost
                 one, which is usually not registered in Google Cloud Console. */}
-            {!productionSite && localDev && googleRedirectUri ? (
+            {googleEnabled && !productionSite && localDev && googleRedirectUri ? (
               <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-[11px] leading-4 text-amber-700 dark:text-amber-400">
                 <p className="font-medium">Local sign-in with Google needs one setup step</p>
                 <p className="mt-1">
