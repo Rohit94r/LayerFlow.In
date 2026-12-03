@@ -45,3 +45,24 @@ describe("parseEnv", () => {
     expect(env.SENTRY_DSN).toBeUndefined();
   });
 });
+
+describe("parseEnv — V1 SEC flags", () => {
+  it("defaults to email verification on and the remote terminal off", () => {
+    const env = parseEnv(validEnv);
+    expect(env.REQUIRE_EMAIL_VERIFICATION).toBe(true);
+    expect(env.REMOTE_TERMINAL_ENABLED).toBe(false);
+    expect(env.SMTP_URL).toBeUndefined();
+  });
+
+  it("reads explicit values", () => {
+    const env = parseEnv({ ...validEnv, REQUIRE_EMAIL_VERIFICATION: "false", REMOTE_TERMINAL_ENABLED: "1" });
+    expect(env.REQUIRE_EMAIL_VERIFICATION).toBe(false);
+    expect(env.REMOTE_TERMINAL_ENABLED).toBe(true);
+  });
+
+  it("rejects a misspelled flag instead of guessing", () => {
+    expect(() => parseEnv({ ...validEnv, REMOTE_TERMINAL_ENABLED: "yes please" })).toThrow(
+      /REMOTE_TERMINAL_ENABLED/,
+    );
+  });
+});

@@ -167,6 +167,31 @@ export const envSchema = z.object({
   RUNAWAY_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
   /** How long a paused key stays kill-switched before it resumes. */
   RUNAWAY_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(300),
+
+  // V1 SEC
+  /**
+   * Email/password accounts must verify their email before they can sign in.
+   * Default true. Production refuses to boot when this is on and no email
+   * transport (RESEND_API_KEY or SMTP_URL) is configured.
+   */
+  REQUIRE_EMAIL_VERIFICATION: z
+    .enum(["true", "false", "1", "0"])
+    .default("true")
+    .transform((v) => v === "true" || v === "1"),
+  /**
+   * SMTP transport for outgoing email when RESEND_API_KEY is unset, e.g.
+   * smtp://user:pass@smtp.example.com:587 (smtps:// for implicit TLS).
+   */
+  SMTP_URL: z.string().optional(),
+  /**
+   * Dashboard → device remote terminal. Off by default: the routes answer 404.
+   * When on: session-only, owner's own devices only, explicit device_id,
+   * 10-minute expiry, and the device confirms each command locally.
+   */
+  REMOTE_TERMINAL_ENABLED: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
 });
 
 export type Env = z.infer<typeof envSchema>;
