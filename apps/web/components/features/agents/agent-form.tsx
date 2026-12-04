@@ -36,6 +36,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { agentsService } from "@/lib/services/agents";
+import { ApiClientError } from "@/lib/api/client";
 import { filesService } from "@/lib/services/files";
 import { cn } from "@/lib/utils";
 import { BASE_TOOLS } from "./tool-defaults";
@@ -359,7 +360,12 @@ export function AgentForm({
       setError("Nothing to save.");
       setSaving(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save this agent.");
+      if (err instanceof ApiClientError && err.code === "scheduled_agent_limit") {
+        // The plan's scheduled-agent limit: say what to do, not just "403".
+        setError(`${err.message} You can still save it with scheduling off and run it on demand. Plans: /billing.`);
+      } else {
+        setError(err instanceof Error ? err.message : "Could not save this agent.");
+      }
       setSaving(false);
     }
   }

@@ -33,6 +33,7 @@ import { AGENTS_PAUSED_MESSAGE, isAgentsPaused } from "../../jobs/platform-flags
 import { enqueue } from "../../jobs/queues";
 import { AppError } from "../../middleware/app-error";
 import { recordActivity } from "../workspace/activity";
+import { assertScheduledAgentSlot, countsAsScheduled, schedulingPlan } from "./limits";
 import { cleanMonitorUrls } from "./monitor-urls";
 import { isServerAgentTool } from "./spec";
 import { AGENT_MARKETPLACE_TEMPLATES } from "./templates";
@@ -169,7 +170,11 @@ export async function createAgent(
   if (input.projectId) await assertProjectInWorkspace(workspaceId, input.projectId);
   const monitorUrls = cleanMonitorUrls(input.monitorUrls);
 
+  const wantsScheduled = countsAsScheduled({ schedulingEnabled: input.schedulingEnabled, scheduleCron: input.scheduleCron });
+  const plan = wantsScheduled ? await schedulingPlan(workspaceId) : null;
   const agent = await db.transaction(async (tx) => {
+    // Plan limit on scheduled agents, checked under a per-workspace lock.
+    if (plan) await assertScheduledAgentSlot(tx, workspaceId, plan);
     const [row] = await tx
       .insert(agents)
       .values({
@@ -297,11 +302,19 @@ export async function updateAgent(
   if (input.projectId !== undefined) patch.projectId = input.projectId;
   if (input.monitorUrls !== undefined) patch.monitorUrls = cleanMonitorUrls(input.monitorUrls);
 
-  const rows = await db
-    .update(agents)
-    .set(patch)
-    .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
-    .returning();
+  // Becoming scheduled (enable, add a cron, or resume a scheduled agent)
+  // takes a slot from the plan's limit; staying scheduled does not.
+  const next = { ...current, ...patch };
+  const takesSlot = countsAsScheduled(next) && !countsAsScheduled(current);
+  const plan = takesSlot ? await schedulingPlan(workspaceId) : null;
+  const rows = await db.transaction(async (tx) => {
+    if (plan) await assertScheduledAgentSlot(tx, workspaceId, plan, id);
+    return tx
+      .update(agents)
+      .set(patch)
+      .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
+      .returning();
+  });
   const updated = rows[0] ?? null;
   // Keep the BullMQ scheduler in sync: schedule edits, and pause/resume (a
   // paused agent has no scheduler; resuming registers it again).
@@ -797,15 +810,23 @@ export async function setAgentSchedule(workspaceId: string, id: string, input: S
   if (!input.cron) throw new AppError(400, "invalid_cron", "schedule.cron is required.");
   assertValidSchedule(input.cron, input.timezone);
   const enabled = input.enabled ?? true;
-  const [agent] = await db
-    .update(agents)
-    .set({
-      scheduleCron: input.cron,
-      scheduleTz: input.timezone,
-      schedulingEnabled: enabled,
-    })
-    .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
-    .returning();
+  const current = await getAgent(workspaceId, id);
+  if (!current) throw new AppError(404, "not_found", "Agent not found");
+  const takesSlot =
+    countsAsScheduled({ ...current, scheduleCron: input.cron, schedulingEnabled: enabled }) && !countsAsScheduled(current);
+  const plan = takesSlot ? await schedulingPlan(workspaceId) : null;
+  const [agent] = await db.transaction(async (tx) => {
+    if (plan) await assertScheduledAgentSlot(tx, workspaceId, plan, id);
+    return tx
+      .update(agents)
+      .set({
+        scheduleCron: input.cron,
+        scheduleTz: input.timezone,
+        schedulingEnabled: enabled,
+      })
+      .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
+      .returning();
+  });
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
 
   await syncAgentSchedule(agent);
