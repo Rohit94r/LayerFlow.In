@@ -62,6 +62,13 @@ type State struct {
 	// ContextWindow is the model's context window in tokens (0: the
 	// default). Above agent.CompactThreshold of it, a run first compacts.
 	ContextWindow int
+	// TestCommand verifies Build-mode runs that changed files ("": off);
+	// TestMaxAttempts bounds the repairs (0: agent.DefaultMaxAttempts).
+	TestCommand     string
+	TestMaxAttempts int
+	// TestRunner replaces running TestCommand through the approval path
+	// (tests only).
+	TestRunner func(ctx context.Context, command string) agent.TestRun
 	// Recorder journals sessions and messages for cloud sync (nil: off).
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
@@ -748,6 +755,12 @@ func (a *agentService) askUser(ctx context.Context, req tools.ApprovalRequest) t
 		Description: req.Description,
 		Path:        req.Path,
 	}
+	if req.Warning != "" {
+		opts.Description = "WARNING — " + req.Warning + ". " + req.Description
+	}
+	if req.Risk == tools.RiskDestructive {
+		opts.Description = "DESTRUCTIVE — " + opts.Description
+	}
 	switch {
 	case req.Command != "":
 		opts.Params = uitools.BashPermissionsParams{Command: req.Command}
@@ -819,7 +832,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 				a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeSummarize, SessionID: sessionID, Done: true, Progress: "Session compacted automatically"})
 			}
 		}
-		final := a.run(runCtx, sessionID, newID(), model, mode, msgs)
+		final, _ := a.run(runCtx, sessionID, newID(), model, mode, msgs)
 		cancel()
 		a.active.Delete(sessionID)
 		a.busy.Add(-1)
@@ -842,7 +855,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 }
 
 // run drives one agent run and returns the last assistant message.
-func (a *agentService) run(ctx context.Context, sessionID, runID, model string, mode tools.Mode, msgs []cloud.Message) uimsg.Message {
+func (a *agentService) run(ctx context.Context, sessionID, runID, model string, mode tools.Mode, msgs []cloud.Message) (uimsg.Message, agent.Outcome) {
 	// Persistence uses its own context: a cancel must not lose what happened.
 	bg := context.Background()
 	var cur, toolMsg *uimsg.Message
@@ -871,7 +884,7 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 		m.Parts = append(m.Parts, uimsg.ErrorPart{Message: "Not logged in. Run `lf login` or set LF_API_KEY."})
 		m.AddFinish(uimsg.FinishReasonError)
 		flush()
-		return *m
+		return *m, agent.Outcome{Status: agent.StatusBlocked, Detail: "not logged in"}
 	}
 
 	ag := &agent.Agent{
@@ -886,7 +899,28 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 	if a.st.Checkpoints != nil {
 		ag.Checkpoints = a.st.Checkpoints.Recorder(a.st.Project, sessionID, runID)
 	}
-	_, err := ag.Run(ctx, msgs, agent.Handlers{
+	if mode == tools.ModeBuild && a.st.TestCommand != "" {
+		ag.Verify = &agent.Verifier{Command: a.st.TestCommand, MaxAttempts: a.st.TestMaxAttempts, Run: a.st.TestRunner}
+	}
+	_, outcome, err := ag.RunTask(ctx, msgs, agent.Handlers{
+		OnVerify: func(ev agent.VerifyEvent) {
+			cur, toolMsg = nil, nil
+			if ev.Repair != "" {
+				// The repair request is part of the conversation the model sees.
+				if _, err := a.messages.Create(bg, sessionID, uimsg.CreateMessageParams{
+					Role: uimsg.User, Parts: []uimsg.ContentPart{uimsg.TextContent{Text: ev.Repair}}, Model: uimodels.ModelID(model),
+				}); err != nil {
+					slog.Error("save repair message", "err", err)
+				}
+				return
+			}
+			switch {
+			case ev.Run.Passed:
+				a.notice(sessionID, fmt.Sprintf("Tests pass: `%s` (run %d).", ev.Command, ev.Attempt))
+			case ev.Run.Blocked:
+				a.notice(sessionID, fmt.Sprintf("Tests could not run: `%s` was not approved.", ev.Command))
+			}
+		},
 		OnDelta: func(d string) {
 			ensure().AppendContent(d)
 			if time.Since(lastFlush) >= deltaFlushInterval {
@@ -940,8 +974,11 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 			}
 		},
 	})
+	if outcome.TestRuns > 0 || outcome.Status != agent.StatusCompleted {
+		a.notice(sessionID, "Run "+outcome.String()+".")
+	}
 	if err == nil {
-		return last
+		return last, outcome
 	}
 
 	m := ensure()
@@ -957,7 +994,18 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 		m.AddFinish(uimsg.FinishReasonError)
 	}
 	flush()
-	return *m
+	return *m, outcome
+}
+
+// notice stores a status line for the user (never sent to the model) and
+// shows it in the conversation.
+func (a *agentService) notice(sessionID, text string) {
+	m := &session.Message{SessionID: sessionID, Role: "assistant", Kind: session.KindNotice, Content: text}
+	if err := a.sessions.store.AddMessage(context.Background(), m); err != nil {
+		slog.Warn("save notice", "err", err)
+		return
+	}
+	a.messages.broker.Publish(uipub.CreatedEvent, toUIMessage(m))
 }
 
 // setText replaces the message's text with the final turn text.

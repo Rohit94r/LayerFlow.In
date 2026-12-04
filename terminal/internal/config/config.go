@@ -7,7 +7,10 @@
 // preferences (model, provider, scope, memory) and may only tighten tool
 // permissions. Anything that decides where keys are sent or what runs on the
 // machine (api_url, api_key, sync.remote_url, providers, mcp_servers, daemon)
-// is read from the user layer or the environment only.
+// is read from the user layer or the environment only. The one exception is
+// test_command: it decides what runs, but it never runs without the same
+// approval as any command the model proposes (or an explicit --yes) — the
+// same trust as the package.json test script lf would detect anyway.
 package config
 
 import (
@@ -52,6 +55,12 @@ type Config struct {
 	Providers map[string]ProviderConfig `yaml:"providers"`
 	// MCPServers holds MCP server configurations.
 	MCPServers map[string]MCPServerConfig `yaml:"mcp_servers"`
+	// TestCommand verifies Build-mode changes (e.g. "go test ./..."). Empty:
+	// detected from the project's manifests.
+	TestCommand string `yaml:"test_command"`
+	// TestMaxAttempts bounds the repair attempts after failing tests
+	// (0: the default, 3).
+	TestMaxAttempts int `yaml:"test_max_attempts"`
 }
 
 // EditorConfig holds editor settings.
@@ -214,6 +223,13 @@ func applyProjectOverride(base, override *Config) {
 			base.Permissions[k] = v
 		}
 	}
+	// Runs only through the approval path; see the package comment.
+	if override.TestCommand != "" {
+		base.TestCommand = override.TestCommand
+	}
+	if override.TestMaxAttempts > 0 {
+		base.TestMaxAttempts = override.TestMaxAttempts
+	}
 }
 
 // applyOverride applies non-zero values from override into base.
@@ -286,6 +302,12 @@ func applyOverride(base, override *Config) {
 			base.MCPServers = map[string]MCPServerConfig{}
 		}
 		base.MCPServers[k] = v
+	}
+	if override.TestCommand != "" {
+		base.TestCommand = override.TestCommand
+	}
+	if override.TestMaxAttempts > 0 {
+		base.TestMaxAttempts = override.TestMaxAttempts
 	}
 }
 

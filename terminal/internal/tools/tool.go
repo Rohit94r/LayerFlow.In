@@ -80,6 +80,11 @@ type Plan struct {
 	Before     string
 	After      string
 	absPath    string
+
+	// WeakensTests explains how this call weakens the test suite (deletes
+	// tests, removes test cases, adds skips). Such calls are never
+	// auto-approved: see Approver.Allow.
+	WeakensTests string
 }
 
 // Request carries the inputs for a single tool invocation.

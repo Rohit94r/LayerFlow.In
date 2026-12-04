@@ -73,6 +73,9 @@ type ApprovalRequest struct {
 	Path        string // file tools: target relative to the project root
 	Command     string // run_command: the exact command line
 	Diff        string // write tools: unified diff of the change
+	// Warning is shown prominently, e.g. "weakens tests: removes 2 test
+	// function(s) in a_test.go". Such calls are never auto-approved.
+	Warning string
 }
 
 // Approver decides whether a planned tool call may run.
@@ -112,7 +115,7 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 	if plan.Risk == RiskRead && policy != PolicyAsk {
 		return true
 	}
-	if plan.Risk == RiskDestructive {
+	if plan.Risk == RiskDestructive || plan.WeakensTests != "" {
 		return a.allowDestructive(ctx, spec, plan)
 	}
 
@@ -148,12 +151,14 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 	}
 }
 
-// allowDestructive approves a destructive action: interactively only by an
-// answer to this very prompt ("allow for session" counts once and is not
-// remembered); non-interactively only under an explicit --yes.
+// allowDestructive approves a destructive action or one that weakens the
+// tests: interactively only by an answer to this very prompt ("allow for
+// session" counts once and is not remembered); non-interactively a
+// destructive action only under an explicit --yes, and a test-weakening one
+// never.
 func (a *Approver) allowDestructive(ctx context.Context, spec Spec, plan *Plan) bool {
 	if a.Prompt == nil {
-		return a.AutoYes
+		return a.AutoYes && plan.WeakensTests == ""
 	}
 	d := a.ask(ctx, spec, plan)
 	return d == AllowOnce || d == AllowSession
@@ -167,6 +172,7 @@ func (a *Approver) ask(ctx context.Context, spec Spec, plan *Plan) Decision {
 		Path:        plan.Path,
 		Command:     plan.Command,
 		Diff:        plan.Diff,
+		Warning:     plan.WeakensTests,
 	})
 }
 
@@ -222,6 +228,15 @@ func ExecuteWith(ctx context.Context, name, rawArgs, root string, approver *Appr
 		return res
 	}
 	if !approver.Allow(ctx, tool.Spec(), plan) {
+		if plan.WeakensTests != "" {
+			return CallResult{
+				Content: fmt.Sprintf("Refused (%s): %s. Changes that delete tests, remove test cases or skip tests are never approved automatically. "+
+					"Fix the code so the existing tests pass; if a test is genuinely wrong, explain why and ask the user.", plan.Description, plan.WeakensTests),
+				IsError: true,
+				Denied:  true,
+				Path:    plan.Path,
+			}
+		}
 		return CallResult{
 			Content: fmt.Sprintf("The user denied this tool call (%s). Do not retry it; ask the user how to proceed if it is needed.", plan.Description),
 			IsError: true,

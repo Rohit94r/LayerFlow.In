@@ -34,6 +34,8 @@ type chatOptions struct {
 	nonInteractive bool
 	yes            bool       // --yes: approve every write and command without asking
 	mode           tools.Mode // --plan: read-only Plan mode
+	noVerify       bool       // --no-verify: do not run the tests after changes
+	forceVerify    bool       // --verify given explicitly
 }
 
 // runTUI opens the coding agent TUI in the current project.
@@ -45,6 +47,9 @@ func runTUI(opts chatOptions) error {
 	defer env.close()
 	st := env.backendState()
 	st.Mode = opts.mode
+	if opts.noVerify {
+		st.TestCommand = ""
+	}
 	return ui.Run(buildVersion, st)
 }
 
@@ -75,7 +80,15 @@ func runChat(opts chatOptions) error {
 	if !opts.nonInteractive && isTerminal(os.Stdin) {
 		approver.Prompt = terminalApproval(os.Stdin, os.Stderr)
 	}
-	return runHeadless(ctx, env, approver, headlessRun{sessionID: opts.sessionID, query: query, mode: opts.mode}, os.Stdout, os.Stderr)
+	run := headlessRun{sessionID: opts.sessionID, query: query, mode: opts.mode}
+	if !opts.noVerify && opts.mode == tools.ModeBuild {
+		if env.testCommand != "" {
+			run.verify = &agent.Verifier{Command: env.testCommand, MaxAttempts: env.cfg.TestMaxAttempts}
+		} else if opts.forceVerify {
+			fmt.Fprintln(os.Stderr, "  (--verify: no test command found — set test_command in .layerflow/config.yaml)")
+		}
+	}
+	return runHeadless(ctx, env, approver, run, os.Stdout, os.Stderr)
 }
 
 // headlessRun is one `lf chat "message"` request.
@@ -83,6 +96,7 @@ type headlessRun struct {
 	sessionID string // continue this session ("" = new)
 	query     string
 	mode      tools.Mode
+	verify    *agent.Verifier // nil: do not run the tests
 }
 
 // runHeadless runs one agent request, streams the answer to out and
@@ -140,6 +154,7 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		ProjectID: env.projectID(),
 		JobID:     env.jobID,
 		Mode:      run.mode,
+		Verify:    run.verify,
 		// One run per lf chat invocation: lf undo reverts exactly this.
 		Checkpoints: checkpoints.New(env.db).Recorder(env.root, sess.ID, uuid.New().String()),
 	}
@@ -147,7 +162,19 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		fmt.Fprintln(info, "  (plan mode: read-only — the agent proposes a plan and changes nothing)")
 	}
 	var usage cloud.Usage
-	added, runErr := ag.Run(ctx, msgs, agent.Handlers{
+	added, outcome, runErr := ag.RunTask(ctx, msgs, agent.Handlers{
+		OnVerify: func(ev agent.VerifyEvent) {
+			switch {
+			case ev.Run.Passed:
+				fmt.Fprintf(info, "  ✓ tests pass: %s\n", ev.Command)
+			case ev.Run.Blocked:
+				fmt.Fprintf(info, "  ⊘ tests not run: %s (not approved)\n", ev.Command)
+			case ev.Repair != "":
+				fmt.Fprintf(info, "  ✗ tests failed: %s — asking the agent to repair (run %d of at most %d)\n", ev.Command, ev.Attempt, ev.MaxAttempts)
+			default:
+				fmt.Fprintf(info, "  ✗ tests failed: %s\n", ev.Command)
+			}
+		},
 		OnDelta: func(d string) { fmt.Fprint(out, d) },
 		OnTurn: func(m cloud.Message, u cloud.Usage) {
 			if m.Content != "" && !strings.HasSuffix(m.Content, "\n") {
@@ -201,6 +228,10 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		return runErr
 	}
 	fmt.Fprintf(info, "\n  [%s · %d in / %d out tokens · session %s]\n", env.model, usage.PromptTokens, usage.CompletionTokens, sess.ID)
+	fmt.Fprintf(info, "  [status: %s]\n", outcome)
+	if outcome.Status == agent.StatusFailed || outcome.Status == agent.StatusBlocked {
+		return fmt.Errorf("run %s", outcome)
+	}
 	return nil
 }
 
@@ -240,6 +271,12 @@ func terminalApproval(in io.Reader, out io.Writer) func(context.Context, tools.A
 	r := bufio.NewReader(in)
 	return func(_ context.Context, req tools.ApprovalRequest) tools.Decision {
 		fmt.Fprintf(out, "\n  %s: %s\n", req.Tool, req.Description)
+		if req.Warning != "" {
+			fmt.Fprintf(out, "  ⚠ WARNING: %s\n", req.Warning)
+		}
+		if req.Risk == tools.RiskDestructive {
+			fmt.Fprintln(out, "  ⚠ DESTRUCTIVE: this cannot be undone with lf undo")
+		}
 		if req.Command != "" {
 			fmt.Fprintf(out, "    $ %s\n", req.Command)
 		}

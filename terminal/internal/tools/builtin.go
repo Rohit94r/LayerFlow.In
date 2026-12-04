@@ -540,7 +540,14 @@ func (t *RunCommandTool) Plan(req Request) (*Plan, error) {
 	if _, err := optionalDir(req, "cwd"); err != nil {
 		return nil, err
 	}
-	return &Plan{Description: "Run: " + command, Risk: RiskExec, Args: req.Args, Command: command, GrantKey: "run_command:" + command}, nil
+	return &Plan{
+		Description:  "Run: " + command,
+		Risk:         RiskExec,
+		Args:         req.Args,
+		Command:      command,
+		GrantKey:     "run_command:" + command,
+		WeakensTests: commandDeletesTests(command),
+	}, nil
 }
 
 func (t *RunCommandTool) Execute(ctx context.Context, req Request) (*Result, error) {
@@ -577,6 +584,33 @@ func (t *RunCommandTool) Execute(ctx context.Context, req Request) (*Result, err
 		res.Data = data
 	}
 	return res, nil
+}
+
+// commandDeletesTests flags a command line that removes or empties a test
+// file (rm, git rm, mv away, truncate, > redirect). A heuristic: it only
+// sees test files named on the command line.
+func commandDeletesTests(command string) string {
+	fields := strings.Fields(command)
+	deleting := false
+	for i, f := range fields {
+		switch f {
+		case "rm", "unlink", "del", "rmdir", "truncate", "mv":
+			deleting = true
+		case ">":
+			if i+1 < len(fields) && IsTestFile(fields[i+1]) {
+				return "weakens tests: the command overwrites test file " + fields[i+1]
+			}
+		}
+	}
+	if !deleting {
+		return ""
+	}
+	for _, f := range fields {
+		if IsTestFile(strings.Trim(f, `"'`)) {
+			return "weakens tests: the command deletes or moves test file " + strings.Trim(f, `"'`)
+		}
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -659,6 +693,8 @@ func writePlan(root, path, before, after string) *Plan {
 		Before:      before,
 		After:       after,
 		absPath:     path,
+
+		WeakensTests: WeakensTests(rel, statErr == nil, before, after),
 	}
 }
 

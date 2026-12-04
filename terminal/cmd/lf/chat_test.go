@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/layerflow/terminal/internal/agent"
 	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
@@ -128,6 +129,27 @@ func TestHeadlessNonInteractiveRefusesCommands(t *testing.T) {
 	}
 	if entities["session"] != 1 || entities["message"] != 2 {
 		t.Errorf("pushed = %v, want 1 session and 2 messages", entities)
+	}
+}
+
+// lf chat --yes runs the tests after changes; still-failing tests end the
+// command with a failed status and an error (non-zero exit).
+func TestHeadlessVerifyReportsFailedStatus(t *testing.T) {
+	f := &fakeLayerFlow{t: t, turns: [][]string{
+		{callChunk("c1", "write_file", `{"path":"a.go","content":"1"}`)},
+		{chunk(map[string]any{"content": "Done."})},
+		{chunk(map[string]any{"content": "I cannot fix it."})},
+	}}
+	env := testEnv(t, f)
+	var out, info bytes.Buffer
+	run := headlessRun{query: "write a.go", verify: &agent.Verifier{Command: "go test ./...",
+		Run: func(context.Context, string) agent.TestRun { return agent.TestRun{Output: "FAIL"} }}}
+	err := runHeadless(context.Background(), env, &tools.Approver{AutoYes: true}, run, &out, &info)
+	if err == nil || !strings.Contains(err.Error(), "failed") {
+		t.Fatalf("err = %v, want a failed run", err)
+	}
+	if !strings.Contains(info.String(), "tests failed: go test ./...") || !strings.Contains(info.String(), "[status: failed") {
+		t.Errorf("info = %q", info.String())
 	}
 }
 

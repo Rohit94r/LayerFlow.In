@@ -47,6 +47,7 @@ the web app and cloud agents.`,
 		if plan, _ := cmd.Flags().GetBool("plan"); plan {
 			opts.mode = tools.ModePlan
 		}
+		opts.noVerify, _ = cmd.Flags().GetBool("no-verify")
 		return runTUI(opts)
 	},
 }
@@ -58,6 +59,7 @@ func Execute() error {
 
 func init() {
 	rootCmd.Flags().Bool("plan", false, "Start in Plan mode: read-only, the agent proposes a plan (shift+tab switches to Build)")
+	rootCmd.Flags().Bool("no-verify", false, "Do not run the tests after Build-mode changes")
 	rootCmd.AddCommand(
 		newChatCmd(),
 		newConfigCmd(),
@@ -110,6 +112,11 @@ Build mode (the default) applies approved changes.`,
 			if plan, _ := cmd.Flags().GetBool("plan"); plan {
 				opts.mode = tools.ModePlan
 			}
+			opts.noVerify, _ = cmd.Flags().GetBool("no-verify")
+			opts.forceVerify, _ = cmd.Flags().GetBool("verify")
+			if opts.noVerify && opts.forceVerify {
+				return errors.New("--verify and --no-verify contradict each other")
+			}
 			if len(args) > 0 {
 				opts.query = args[0]
 			}
@@ -123,6 +130,8 @@ Build mode (the default) applies approved changes.`,
 	cmd.Flags().BoolP("non-interactive", "n", false, "Never prompt; refuse writes and commands unless --yes")
 	cmd.Flags().Bool("yes", false, "Approve every write and command without asking (use with care)")
 	cmd.Flags().Bool("plan", false, "Plan mode: read-only tools only; the agent answers with a plan (affected files, steps, acceptance checks) and changes nothing")
+	cmd.Flags().Bool("verify", false, "Run the tests after the agent changes files and let it repair failures (the default in Build mode when a test command is found)")
+	cmd.Flags().Bool("no-verify", false, "Do not run the tests after changes")
 
 	return cmd
 }

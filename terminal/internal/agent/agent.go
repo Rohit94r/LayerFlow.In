@@ -36,6 +36,8 @@ type Handlers struct {
 	OnTurn func(msg cloud.Message, usage cloud.Usage)
 	// OnToolResult fires after each tool call finished (or was refused).
 	OnToolResult func(call cloud.ToolCall, res tools.CallResult)
+	// OnVerify fires after each test run of RunTask's verification.
+	OnVerify func(ev VerifyEvent)
 }
 
 // Agent runs the model <-> tools loop for one project.
@@ -54,6 +56,9 @@ type Agent struct {
 	// Checkpoints, when set, saves each file's previous state before an
 	// approved write so the run can be undone (internal/checkpoints).
 	Checkpoints tools.Checkpointer
+	// Verify, when set, makes RunTask run the tests after a Build-mode run
+	// that changed files and let the model repair failures (bounded).
+	Verify *Verifier
 }
 
 // Tools returns the function definitions sent to the model in Build mode.
@@ -75,10 +80,19 @@ func ToolsFor(mode tools.Mode) []cloud.Tool {
 // persist them; on error the returned slice is still a valid transcript
 // (every tool call has a result).
 func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cloud.Message, error) {
-	maxSteps := a.MaxSteps
-	if maxSteps <= 0 {
-		maxSteps = DefaultMaxSteps
+	added, _, err := a.run(ctx, msgs, h, a.maxSteps())
+	return added, err
+}
+
+func (a *Agent) maxSteps() int {
+	if a.MaxSteps <= 0 {
+		return DefaultMaxSteps
 	}
+	return a.MaxSteps
+}
+
+// run is Run with an explicit step budget; it also returns the steps used.
+func (a *Agent) run(ctx context.Context, msgs []cloud.Message, h Handlers, maxSteps int) ([]cloud.Message, int, error) {
 	toolDefs := ToolsFor(a.Mode)
 	prompt := WithModePrompt(msgs, a.Mode)
 	var added []cloud.Message
@@ -92,7 +106,7 @@ func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cl
 			JobID:     a.JobID,
 		}, cloud.StreamHandlers{OnDelta: h.OnDelta, OnToolCall: h.OnToolCall})
 		if err != nil {
-			return added, err
+			return added, step, err
 		}
 
 		reply := cloud.Message{Role: "assistant"}
@@ -106,7 +120,7 @@ func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cl
 		prompt = append(prompt, reply)
 		added = append(added, reply)
 		if len(reply.ToolCalls) == 0 {
-			return added, nil
+			return added, step + 1, nil
 		}
 
 		for _, call := range reply.ToolCalls {
@@ -124,8 +138,8 @@ func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cl
 			added = append(added, result)
 		}
 		if ctx.Err() != nil {
-			return added, ctx.Err()
+			return added, step + 1, ctx.Err()
 		}
 	}
-	return added, fmt.Errorf("%w (%d)", ErrMaxSteps, maxSteps)
+	return added, maxSteps, fmt.Errorf("%w (%d)", ErrMaxSteps, maxSteps)
 }

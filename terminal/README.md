@@ -18,6 +18,17 @@ A coding agent for your terminal, connected to your LayerFlow projects.
   wrote it is reported as a conflict and never overwritten. If a file changes
   while its diff waits for approval, the write is refused and the agent
   re-reads it. Changes made by shell commands (`run_command`) are not tracked.
+- **Test and repair** — after a Build-mode run that changed files, the agent
+  runs the project's tests (`test_command` in `.layerflow/config.yaml`, else
+  detected: `npm`/`pnpm`/`yarn test` from package.json, `go test ./...`,
+  `cargo test`, `pytest`). The test command is approved like any command
+  (`--yes` lets it run). Failures go back to the model for up to 3 repair
+  attempts (`test_max_attempts`), within the step budget. The run ends as
+  `completed` (tests pass, or nothing to verify), `failed` (still failing),
+  `blocked` (the tests could not run) or `cancelled`. Edits that delete test
+  functions/cases or add skips to test files are flagged "weakens tests" in
+  the approval prompt and are never auto-approved, not even with `--yes`.
+  `--no-verify` turns the test run off.
 - **Context compaction** — `/compact` (TUI) or `lf compact` asks the model for
   a structured summary (goal, decisions, constraints, files touched, open
   questions, next steps); later turns send the summary plus newer messages.
@@ -127,8 +138,8 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 
 | Command | Description |
 |---------|-------------|
-| `lf` | Coding agent TUI in the current project (`--plan` starts in Plan mode) |
-| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands; `--plan` read-only plan) |
+| `lf` | Coding agent TUI in the current project (`--plan` starts in Plan mode; `--no-verify` skips the test run) |
+| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands; `--plan` read-only plan; `--verify`/`--no-verify` test-and-repair, on by default when a test command is found). Exits non-zero when the run ends `failed` or `blocked` |
 | `lf link [projectId]` | Link this folder to a LayerFlow project (`.layerflow/project.json`) |
 | `lf init [name]` | Create a project for this folder and link it |
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
@@ -287,6 +298,10 @@ Commands can also be typed in the message box: `/plan`, `/build`, `/mode`
 - **Project**: `.layerflow/config.yaml` — may only choose the model and make
   tool permissions stricter. It cannot set the API URL or key, or allow a
   tool, because it comes with the repository you cloned.
+
+`.layerflow/config.yaml` may also set `test_command` (e.g. `make test`) and
+`test_max_attempts`. The test command never runs without approval (or
+`--yes`), like any command the agent proposes.
 
 Permissions (`permissions:` in the user config) map a tool name, or `all`, to
 `allow`, `ask` or `deny`. `allow` only skips the prompt in an interactive

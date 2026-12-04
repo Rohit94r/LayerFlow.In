@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/layerflow/terminal/internal/agent"
 	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/session"
@@ -458,6 +459,50 @@ func TestAutoCompactionAtThreshold(t *testing.T) {
 	e.run(t, "thanks")
 	if _, ok := e.gw.requests[2]["tools"]; !ok {
 		t.Error("compacted again below the threshold")
+	}
+}
+
+// TUI verification: failing tests become a repair request in the
+// conversation (and in the model's history); passing tests and the final
+// status are notices the user sees but the model never gets.
+func TestRunVerifiesAndRepairs(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "write_file", `{"path":"a.go","content":"1"}`), usage},
+		[]string{text("Done."), usage},
+		[]string{toolCall("c2", "write_file", `{"path":"a.go","content":"2"}`), usage},
+		[]string{text("Fixed."), usage},
+	)
+	e.answer(t, permission.ActionAllowSession)
+	runs := 0
+	svc := e.app.CoderAgent.(*agentService)
+	svc.st.TestCommand = "go test ./..."
+	svc.st.TestRunner = func(context.Context, string) agent.TestRun {
+		runs++
+		return agent.TestRun{Passed: runs > 1, Output: "--- FAIL: TestA"}
+	}
+	ev := e.run(t, "write a")
+	if ev.Message.Content().String() != "Fixed." || runs != 2 {
+		t.Fatalf("final = %q, test runs = %d", ev.Message.Content().String(), runs)
+	}
+	rows, _ := e.store.GetMessages(context.Background(), e.session, 0)
+	var notices []string
+	repair := false
+	for _, r := range rows {
+		if r.Kind == session.KindNotice {
+			notices = append(notices, r.Content)
+		}
+		if r.Role == "user" && strings.Contains(r.Content, "--- FAIL: TestA") {
+			repair = true
+		}
+	}
+	if !repair || len(notices) != 2 || !strings.Contains(notices[1], "completed — tests pass") {
+		t.Errorf("repair stored = %v, notices = %q", repair, notices)
+	}
+	hist, _ := History(context.Background(), e.store, e.session)
+	for _, m := range hist {
+		if strings.Contains(m.Content, "Tests pass") {
+			t.Error("a notice reached the model's history")
+		}
 	}
 }
 

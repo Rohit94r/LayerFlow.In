@@ -47,6 +47,9 @@ type agentEnv struct {
 	// contextWindow is the model's context window in tokens (0: default);
 	// history above agent.CompactThreshold of it is compacted first.
 	contextWindow int
+	// testCommand verifies Build-mode changes: test_command from config,
+	// else detected from the project's manifests ("" when none).
+	testCommand string
 
 	pushMu gosync.Mutex
 }
@@ -82,6 +85,7 @@ func openAgentEnv(ctx context.Context, modelFlag, providerFlag string, warn io.W
 	if l != nil {
 		e.projectName = l.Name
 	}
+	e.testCommand = agent.ResolveTestCommand(cfg.TestCommand, root)
 
 	if key, keyErr := cloud.ResolveAPIKey(cfg); keyErr == nil {
 		e.baseURL, e.key = cloud.ResolveBaseURL(cfg), key
@@ -197,5 +201,8 @@ func (e *agentEnv) backendState() *backend.State {
 		AfterTurn:     e.push,
 		Checkpoints:   checkpoints.New(e.db),
 		ContextWindow: e.contextWindow,
+
+		TestCommand:     e.testCommand,
+		TestMaxAttempts: e.cfg.TestMaxAttempts,
 	}
 }
