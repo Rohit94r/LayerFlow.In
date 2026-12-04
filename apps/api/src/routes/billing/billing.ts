@@ -9,6 +9,7 @@ import { db } from "../../db/client";
 import {
   changeSubscriptionPlan,
   createCheckoutSession,
+  createPortalSession,
   getCurrentSubscription,
   getBillingInvoices,
   getBillingPlansDisplay,
@@ -23,6 +24,7 @@ const planSchema = z.object({ plan: paidPlanIdSchema });
  *
  *   POST /api/billing/checkout    — hosted checkout for Pro or Max (owner/admin)
  *   POST /api/billing/change-plan — switch a paying workspace between Pro and Max (owner/admin)
+ *   POST /api/billing/portal      — one-time link to Dodo's customer portal (owner/admin)
  *   GET  /api/billing/status      — current plan + subscription state (auth)
  *   GET  /api/billing/plans       — paid-plan catalog with features (auth)
  *   GET  /api/billing/invoices    — payment history (auth)
@@ -73,6 +75,12 @@ billingRouter.post("/change-plan", requireAuth, requireRole("admin"), async (c) 
     effective_at: result.effectiveAt,
     payment_url: result.paymentUrl,
   });
+});
+
+// POST /api/billing/portal — Dodo customer portal (card, cancel, invoices).
+billingRouter.post("/portal", requireAuth, requireRole("admin"), async (c) => {
+  const { url } = await createPortalSession(c.get("workspaceId"));
+  return c.json({ url });
 });
 
 billingRouter.post("/webhook", async (c) => {

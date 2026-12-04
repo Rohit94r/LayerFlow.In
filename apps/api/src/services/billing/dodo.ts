@@ -197,6 +197,28 @@ export async function changeSubscriptionPlan(
 }
 
 /**
+ * A one-time link to Dodo's hosted customer portal (change card, cancel,
+ * invoices) for the workspace's Dodo customer.
+ */
+export async function createPortalSession(workspaceId: string): Promise<{ url: string }> {
+  const env = getEnv();
+  const sub = await db.query.subscriptions.findFirst({
+    where: (s, { eq }) => eq(s.workspaceId, workspaceId),
+  });
+  if (!sub?.dodoCustomerId) {
+    throw new AppError(404, "no_billing_customer", "This workspace has no billing account yet.");
+  }
+  const returnUrl = (env.DODO_PAYMENTS_RETURN_URL ?? `${env.WEB_URL}/billing`).replace(/\/+$/, "");
+  const session = await getDodoClient().customers.customerPortal.create(sub.dodoCustomerId, {
+    return_url: returnUrl,
+  });
+  if (!session?.link) {
+    throw new AppError(502, "portal_failed", "The billing portal did not return a link.");
+  }
+  return { url: session.link };
+}
+
+/**
  * A paid subscription stays usable this long past `current_period_end` while
  * still "active": covers a renewal webhook that is late or lost.
  */
