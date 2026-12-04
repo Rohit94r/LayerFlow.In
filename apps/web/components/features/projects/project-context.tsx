@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ProjectContextResponse } from "@layerflow/contracts";
-import { AiChat, ArrowLeft, Bot, Brain, Plus, TerminalSquare } from "@/components/ui/icons";
+import { AiChat, ArrowLeft, Bot, Plus, TerminalSquare } from "@/components/ui/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -18,6 +18,7 @@ import { timeAgo } from "@/lib/data/providers";
 import { chatService } from "@/lib/services/chat";
 import { projectsService } from "@/lib/services/projects";
 import { CliConnect } from "./cli-connect";
+import { ProjectMemoryPanel } from "./project-memory";
 
 const BRIEF_MAX = 20_000;
 
@@ -275,24 +276,7 @@ function ProjectContextBody({ ctx, onReload }: { ctx: ProjectContextResponse; on
             </PanelBody>
           </Panel>
 
-          {ctx.memories.length > 0 ? (
-            <Panel>
-              <PanelHeader
-                title={
-                  <span className="inline-flex items-center gap-2">
-                    <Brain className="h-4 w-4 text-muted" /> Memory
-                  </span>
-                }
-              />
-              <PanelBody className="space-y-2">
-                {ctx.memories.slice(0, 6).map((m) => (
-                  <p key={m.id} className="line-clamp-3 rounded-lg bg-surface-2/50 px-3 py-2 text-xs leading-relaxed text-ink/90">
-                    {m.content}
-                  </p>
-                ))}
-              </PanelBody>
-            </Panel>
-          ) : null}
+          <ProjectMemoryPanel projectId={project.id} />
         </div>
       </div>
     </div>

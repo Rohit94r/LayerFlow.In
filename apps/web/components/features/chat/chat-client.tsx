@@ -436,6 +436,8 @@ export function ChatClient() {
         body: lastReply.text,
         sourceType: "session",
         sourceId: active?.id,
+        // A project chat's memory is that project's: other projects never retrieve it.
+        ...(active?.projectId ? { projectId: active.projectId } : {}),
       });
       setToast("Saved to memory.");
     } catch (err) {

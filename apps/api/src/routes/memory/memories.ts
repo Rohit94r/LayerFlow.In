@@ -25,6 +25,8 @@ memoryRouter.use(requireAuth);
 const searchQuerySchema = z.object({
   q: z.string().min(1).max(500),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  /** V1: search as a chat in this project would (its memories + workspace-level). */
+  projectId: z.string().min(1).optional(),
 });
 
 // GET /api/memory/search?q=  (registered before /:id so "search" isn't captured)
@@ -35,6 +37,7 @@ memoryRouter.get("/search", async (c) => {
     workspaceId,
     query.q,
     query.limit,
+    { projectId: query.projectId },
   );
   const response: MemorySearchResponse = {
     query: query.q,

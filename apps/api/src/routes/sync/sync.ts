@@ -24,7 +24,7 @@ import { materializeOp, syncRowOwner, type MaterializeContext } from "./material
  *
  * Push stores each op once (op_id is the idempotency key; a replay is a no-op)
  * and, in the same transaction, mirrors CLI session/message ops into the chat
- * tables with origin = 'cli' (see ./materialize.ts).
+ * tables with origin = 'cli' and memory ops into `memories` (see ./materialize.ts).
  *
  * Plus dashboard endpoints (session-authenticated):
  *   GET  /api/v1/sync/operations → recent synced operations
@@ -158,7 +158,7 @@ syncRouter.post("/push", async (c) => {
 
   const owner = await syncRowOwner(workspaceId, c.get("userId"));
   const ctx: MaterializeContext | null = owner
-    ? { workspaceId, userId: owner, projectCache: new Map() }
+    ? { workspaceId, userId: owner, projectCache: new Map(), afterCommit: [] }
     : null;
 
   const accepted: string[] = [];
@@ -200,7 +200,14 @@ syncRouter.post("/push", async (c) => {
       } else {
         accepted.push(op.op_id);
       }
+      // Post-commit work (memory embeddings) is best-effort: the reconcile
+      // sweep re-embeds anything this misses.
+      for (const task of ctx?.afterCommit?.splice(0) ?? []) {
+        await task().catch(() => undefined);
+      }
     } catch (err) {
+      // Rolled back: nothing to do after it.
+      ctx?.afterCommit?.splice(0);
       rejected.push({ op_id: op.op_id, reason: err instanceof Error ? err.message : "insert failed" });
     }
   }

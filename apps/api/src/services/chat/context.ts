@@ -293,7 +293,7 @@ export async function retrieveMemoryContext(input: {
 
   let text: string | null = null;
   try {
-    const { results } = await searchMemories(workspaceId, query, MEMORY_LIMIT);
+    const { results } = await searchMemories(workspaceId, query, MEMORY_LIMIT, { projectId });
     if (results.length > 0) text = formatMemoryContext(results);
   } catch {
     text = null;

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db, type Db } from "../../db/client";
 import { aiChatMessages, aiChatSessions } from "../../db/schema/chat";
+import { memories } from "../../db/schema/memory";
 import { projects } from "../../db/schema/workspace";
 
 /**
@@ -13,12 +14,18 @@ import { projects } from "../../db/schema/workspace";
  *     { title, model?, project_id?, created_at, updated_at }
  *   entity "message", entity_id = CLI message id
  *     { session_id, role: user|assistant|tool|system, content, model?, created_at, project_id? }
+ *   entity "memory", entity_id = CLI memory id
+ *     { title?, body (or content), project_id?, deleted?: true, created_at?, updated_at? }
+ *     → a `memories` row (source_type 'cli', source_id = CLI memory id), scoped
+ *       to project_id when that project is in the workspace, else workspace-level.
+ *       `deleted: true` removes it.
  * Timestamps are unix ms; values < 1e12 are read as seconds.
  *
  * Idempotent: the CLI session id lives in `ai_chat_sessions.external_id`
  * (unique per workspace) and a synced message's row id is derived from (chat
  * session id, CLI message id), so a replayed or re-sent op upserts the same
- * rows. Every lookup is scoped by the pushing workspace, and a
+ * rows; a synced memory's row id is derived from (workspace, CLI memory id)
+ * the same way. Every lookup is scoped by the pushing workspace, and a
  * project_id that is not in that workspace is ignored. Malformed payloads are
  * skipped (the op itself is still stored in the sync log).
  */
@@ -31,6 +38,11 @@ export interface MaterializeContext {
   userId: string;
   /** Per-push cache: project id → valid in this workspace. */
   projectCache: Map<string, boolean>;
+  /**
+   * Work that must see the committed rows (memory embedding reads through the
+   * pool, not the transaction). The push route runs it after each commit.
+   */
+  afterCommit?: Array<() => Promise<unknown>>;
 }
 
 export interface SyncOpInput {
@@ -181,10 +193,64 @@ async function upsertMessage(tx: Tx, ctx: MaterializeContext, externalId: string
     .where(eq(aiChatSessions.id, session.id));
 }
 
-/** Apply one newly stored op. Only session/message ops have a chat mirror. */
+/** Stable row id for a synced memory: same workspace + CLI id → same row. */
+export function cliMemoryRowId(workspaceId: string, cliMemoryId: string): string {
+  const hash = createHash("sha256").update(`${workspaceId}:${cliMemoryId}`).digest("hex");
+  return `mem_cli_${hash.slice(0, 32)}`;
+}
+
+const MEMORY_TITLE_MAX = 200;
+const MEMORY_BODY_MAX = 20_000;
+
+async function upsertMemory(tx: Tx, ctx: MaterializeContext, externalId: string, p: Record<string, unknown>) {
+  const id = cliMemoryRowId(ctx.workspaceId, externalId);
+  if (p.deleted === true) {
+    await tx.delete(memories).where(and(eq(memories.id, id), eq(memories.workspaceId, ctx.workspaceId)));
+    return;
+  }
+  const rawBody = str(p.body) ?? str(p.content);
+  if (!rawBody) return;
+  const body = clean(rawBody).slice(0, MEMORY_BODY_MAX);
+  const title = clean(str(p.title) ?? body.split("\n")[0] ?? "").slice(0, MEMORY_TITLE_MAX).trim() || "CLI memory";
+  const projectId = await validProjectId(tx, ctx, p.project_id);
+  const now = new Date();
+  const createdAt = cliTime(p.created_at, now);
+  const updatedAt = cliTime(p.updated_at, now);
+
+  await tx
+    .insert(memories)
+    .values({
+      id,
+      workspaceId: ctx.workspaceId,
+      userId: ctx.userId,
+      projectId,
+      sourceType: "cli",
+      sourceId: externalId,
+      title,
+      body,
+      meta: { syncedFrom: "cli" },
+      createdAt,
+      updatedAt,
+    })
+    .onConflictDoUpdate({
+      target: memories.id,
+      // Only this workspace's row: the id is derived from the workspace, so a
+      // conflict from elsewhere cannot happen, but the guard keeps it explicit.
+      setWhere: eq(memories.workspaceId, ctx.workspaceId),
+      set: { title, body, projectId, updatedAt },
+    });
+
+  ctx.afterCommit?.push(async () => {
+    const { scheduleMemoryEmbedding } = await import("../../services/memory/embed");
+    await scheduleMemoryEmbedding(id, ctx.workspaceId);
+  });
+}
+
+/** Apply one newly stored op: session/message ops mirror into chat, memory ops into memories. */
 export async function materializeOp(tx: Tx, ctx: MaterializeContext, op: SyncOpInput): Promise<void> {
   if (op.entity === "session") return upsertSession(tx, ctx, op.entity_id, op.payload);
   if (op.entity === "message") return upsertMessage(tx, ctx, op.entity_id, op.payload);
+  if (op.entity === "memory") return upsertMemory(tx, ctx, op.entity_id, op.payload);
 }
 
 /** Who owns chat rows created by this push: the signed-in user, else the workspace owner. */

@@ -10,6 +10,7 @@ import { aiChatMessages, aiChatSessions } from "../../db/schema/chat";
 import { usageLedger } from "../../db/schema/cost";
 import { memories } from "../../db/schema/memory";
 import { AppError } from "../../middleware/app-error";
+import { projectMemoryCondition, workspaceLevelMemoryCondition } from "../memory/scope";
 import { sessionExtras } from "../chat/store";
 import { findWorkspaceProject, projectCounts, toProjectWithBriefDto } from "../workspace/projects";
 
@@ -35,57 +36,30 @@ const AGENT_LIMIT = 50;
 type ProjectMemory = ProjectContextResponse["memories"][number];
 
 /**
- * Project memories first: memories tagged `meta.projectId`, plus memories the
- * extractor wrote from this project's chats (source_type 'chat'). Remaining
- * slots go to the newest workspace-wide memories that belong to no other
- * project (file chunks excluded: they are RAG material, not facts).
+ * Project memories first: memories scoped to this project (project_id, or
+ * the older meta.projectId / project-chat conventions). Remaining slots go to
+ * the newest workspace-level memories, which belong to no project (file
+ * chunks excluded: they are RAG material, not facts). Same rules as chat
+ * retrieval, see services/memory/scope.ts.
  */
 async function loadMemories(workspaceId: string, projectId: string): Promise<ProjectMemory[]> {
-  const projectChats = db
-    .select({ id: aiChatSessions.id })
-    .from(aiChatSessions)
-    .where(and(eq(aiChatSessions.workspaceId, workspaceId), eq(aiChatSessions.projectId, projectId)));
-
   const scoped = await db
     .select()
     .from(memories)
-    .where(
-      and(
-        eq(memories.workspaceId, workspaceId),
-        or(
-          sql`${memories.meta}->>'projectId' = ${projectId}`,
-          and(eq(memories.sourceType, "chat"), inArray(memories.sourceId, projectChats)),
-        ),
-      ),
-    )
+    .where(and(eq(memories.workspaceId, workspaceId), projectMemoryCondition(workspaceId, projectId)))
     .orderBy(desc(memories.updatedAt))
     .limit(MEMORY_LIMIT);
 
   let rows = scoped;
   if (rows.length < MEMORY_LIMIT) {
-    const otherProjectChats = db
-      .select({ id: aiChatSessions.id })
-      .from(aiChatSessions)
-      .where(
-        and(
-          eq(aiChatSessions.workspaceId, workspaceId),
-          isNotNull(aiChatSessions.projectId),
-          ne(aiChatSessions.projectId, projectId),
-        ),
-      );
     const topUp = await db
       .select()
       .from(memories)
       .where(
         and(
           eq(memories.workspaceId, workspaceId),
-          sql`${memories.meta}->>'projectId' IS NULL`,
+          workspaceLevelMemoryCondition(workspaceId),
           ne(memories.sourceType, "file"),
-          or(
-            ne(memories.sourceType, "chat"),
-            sql`${memories.sourceId} IS NULL`,
-            notInArray(memories.sourceId, otherProjectChats),
-          ),
           scoped.length > 0 ? notInArray(memories.id, scoped.map((m) => m.id)) : undefined,
         ),
       )

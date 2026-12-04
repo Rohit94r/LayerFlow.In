@@ -2,13 +2,15 @@ import { z } from "zod";
 import { idSchema, timestampSchema } from "./common";
 
 /** Where a memory came from. "manual" = typed in by the user. */
-export const memorySourceTypeSchema = z.enum(["prompt", "session", "run", "manual", "chat", "file"]);
+export const memorySourceTypeSchema = z.enum(["prompt", "session", "run", "manual", "chat", "file", "cli"]);
 export type MemorySourceType = z.infer<typeof memorySourceTypeSchema>;
 
 export const memorySchema = z.object({
   id: idSchema,
   workspaceId: idSchema,
   userId: idSchema.nullish(),
+  /** V1: null = workspace-level memory; set = only that project's chats retrieve it. */
+  projectId: idSchema.nullish(),
   sourceType: memorySourceTypeSchema,
   sourceId: idSchema.nullish(),
   title: z.string(),
@@ -28,6 +30,8 @@ export const createMemoryRequestSchema = z.object({
   promptId: idSchema.optional(),
   sourceType: memorySourceTypeSchema.optional(),
   sourceId: idSchema.optional(),
+  /** V1: scope the memory to a project in the caller's workspace. */
+  projectId: idSchema.optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -37,6 +41,8 @@ export type CreateMemoryRequest = z.infer<typeof createMemoryRequestSchema>;
 export const updateMemoryRequestSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   body: z.string().min(1).max(20_000).optional(),
+  /** Move the memory to a project, or null to make it workspace-level. */
+  projectId: idSchema.nullable().optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -57,6 +63,8 @@ export const listMemoriesQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
   sourceType: memorySourceTypeSchema.optional(),
   sourceId: idSchema.optional(),
+  /** V1: only memories scoped to this project. */
+  projectId: idSchema.optional(),
 });
 export type ListMemoriesQuery = z.infer<typeof listMemoriesQuerySchema>;
 

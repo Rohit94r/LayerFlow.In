@@ -7,9 +7,11 @@ import type {
   UpdateMemoryRequest,
 } from "@layerflow/contracts";
 import { db } from "../../db/client";
-import { memories } from "../../db/schema/memory";
+import { memories, memoryEmbeddings } from "../../db/schema/memory";
 import { AppError } from "../../middleware/app-error";
 import { embedText } from "../search/embeddings";
+import { findWorkspaceProject } from "../workspace/projects";
+import { memoryScopeCondition } from "./scope";
 import {
   findSimilarMemories,
   memoriesByIds,
@@ -21,6 +23,7 @@ export function toMemoryDto(row: typeof memories.$inferSelect): Memory {
     id: row.id,
     workspaceId: row.workspaceId,
     userId: row.userId,
+    projectId: row.projectId ?? null,
     sourceType: row.sourceType,
     sourceId: row.sourceId,
     title: row.title,
@@ -32,13 +35,14 @@ export function toMemoryDto(row: typeof memories.$inferSelect): Memory {
 }
 
 export async function listMemories(workspaceId: string, query: Partial<ListMemoriesQuery> = {}) {
-  const { limit = 50, offset = 0, sourceType, sourceId } = query;
+  const { limit = 50, offset = 0, sourceType, sourceId, projectId } = query;
   const rows = await db.query.memories.findMany({
     where: (m, { and, eq }) =>
       and(
         eq(m.workspaceId, workspaceId),
         sourceType ? eq(m.sourceType, sourceType) : undefined,
         sourceId ? eq(m.sourceId, sourceId) : undefined,
+        projectId ? eq(m.projectId, projectId) : undefined,
       ),
     orderBy: (m, { desc }) => [desc(m.updatedAt)],
     limit,
@@ -55,6 +59,14 @@ export async function getMemory(workspaceId: string, id: string) {
   return toMemoryDto(row);
 }
 
+/** A project id the caller may scope a memory to: one in their workspace, else 404. */
+async function assertProject(workspaceId: string, projectId: string): Promise<string> {
+  if (!(await findWorkspaceProject(workspaceId, projectId))) {
+    throw new AppError(404, "not_found", "Project not found");
+  }
+  return projectId;
+}
+
 export async function createMemory(
   workspaceId: string,
   userId: string,
@@ -64,12 +76,15 @@ export async function createMemory(
     ? ("prompt" as const)
     : (input.sourceType ?? "manual");
   const sourceId = input.promptId ?? input.sourceId ?? null;
+  const projectId = input.projectId ? await assertProject(workspaceId, input.projectId) : null;
 
   const [row] = await db
     .insert(memories)
     .values({
       workspaceId,
-      userId,
+      // API-key callers have no user: the row then has no author.
+      userId: userId || null,
+      projectId,
       sourceType,
       sourceId,
       title: input.title,
@@ -91,6 +106,12 @@ export async function updateMemory(
     where: (m, { and, eq }) => and(eq(m.id, id), eq(m.workspaceId, workspaceId)),
   });
   if (!existing) throw new AppError(404, "not_found", "Memory not found");
+  const projectId =
+    input.projectId === undefined
+      ? undefined
+      : input.projectId === null
+        ? null
+        : await assertProject(workspaceId, input.projectId);
 
   const [row] = await db
     .update(memories)
@@ -98,9 +119,18 @@ export async function updateMemory(
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.body !== undefined ? { body: input.body } : {}),
       ...(input.meta !== undefined ? { meta: input.meta } : {}),
+      ...(projectId !== undefined ? { projectId } : {}),
     })
     .where(and(eq(memories.id, id), eq(memories.workspaceId, workspaceId)))
     .returning();
+
+  // The vector copy of the scope follows the memory.
+  if (projectId !== undefined && projectId !== existing.projectId) {
+    await db
+      .update(memoryEmbeddings)
+      .set({ projectId })
+      .where(and(eq(memoryEmbeddings.memoryId, id), eq(memoryEmbeddings.workspaceId, workspaceId)));
+  }
 
   // Re-embed when the searchable text changes.
   if (input.title !== undefined || input.body !== undefined) {
@@ -120,11 +150,15 @@ export async function deleteMemory(workspaceId: string, id: string) {
 /**
  * Hybrid search: keyword ILIKE + semantic cosine similarity.
  * Semantic half is best-effort — if pgvector fails we still return keyword hits.
+ *
+ * `opts.projectId` scopes the search to one project: its memories plus
+ * workspace-level ones, never another project's (see ./scope.ts).
  */
 export async function searchMemories(
   workspaceId: string,
   query: string,
   limit = 20,
+  opts: { projectId?: string | null } = {},
 ): Promise<{
   results: MemorySearchHit[];
   semanticUsed: boolean;
@@ -139,6 +173,7 @@ export async function searchMemories(
       and(
         eq(memories.workspaceId, workspaceId),
         or(ilike(memories.title, pattern), ilike(memories.body, pattern)),
+        memoryScopeCondition(workspaceId, opts.projectId),
       ),
     )
     .orderBy(desc(memories.updatedAt))
@@ -155,6 +190,7 @@ export async function searchMemories(
     vector,
     model,
     limit,
+    projectId: opts.projectId ?? null,
   });
   semanticUsed = lookup.ok;
   semanticHits = lookup.hits;

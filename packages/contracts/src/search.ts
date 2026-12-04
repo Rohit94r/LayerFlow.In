@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema, timestampSchema } from "./common";
+import { memorySourceTypeSchema } from "./memory";
 
 /** What kinds of entities /api/search looks through. */
 export const searchTypeSchema = z.enum(["prompt", "session", "all"]);
@@ -101,7 +102,7 @@ export const similarHitSchema = z.object({
   memoryId: idSchema,
   title: z.string(),
   body: z.string(),
-  sourceType: z.enum(["prompt", "session", "run", "manual", "chat", "file"]),
+  sourceType: memorySourceTypeSchema,
   /** For sourceType "prompt" this is the prompt ID to link back to. */
   sourceId: idSchema.nullish(),
   /** Cosine similarity, 1 = identical direction, 0 = unrelated. */

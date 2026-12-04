@@ -1,10 +1,32 @@
-import { and, asc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
 import { cosineDistance } from "drizzle-orm/sql/functions/vector";
 import { logger } from "../../config/logger";
 import { db } from "../../db/client";
+import { aiChatSessions } from "../../db/schema/chat";
 import { memories, memoryEmbeddings } from "../../db/schema/memory";
 import { enqueue } from "../../jobs/queues";
 import { embedText } from "../search/embeddings";
+import { memoryScopeCondition } from "./scope";
+
+/**
+ * A chat memory (extracted from, or saved in, a chat) belongs to the chat's
+ * project. Writers that do not know the project (the extraction job) leave
+ * project_id empty; it is stamped here, on the way into the vector index.
+ */
+async function stampProjectFromSource(memory: typeof memories.$inferSelect): Promise<string | null> {
+  if (memory.projectId) return memory.projectId;
+  if ((memory.sourceType !== "chat" && memory.sourceType !== "session") || !memory.sourceId) return null;
+  const chat = await db.query.aiChatSessions.findFirst({
+    where: and(eq(aiChatSessions.id, memory.sourceId), eq(aiChatSessions.workspaceId, memory.workspaceId)),
+    columns: { projectId: true },
+  });
+  if (!chat?.projectId) return null;
+  await db
+    .update(memories)
+    .set({ projectId: chat.projectId })
+    .where(and(eq(memories.id, memory.id), isNull(memories.projectId)));
+  return chat.projectId;
+}
 
 export interface EmbedMemoryPayload {
   memoryId: string;
@@ -24,6 +46,7 @@ export async function embedMemory(memoryId: string, workspaceId: string): Promis
     return;
   }
 
+  const projectId = await stampProjectFromSource(memory);
   const text = `${memory.title}\n\n${memory.body}`;
   const { vector, model } = await embedText(workspaceId, text);
 
@@ -42,6 +65,7 @@ export async function embedMemory(memoryId: string, workspaceId: string): Promis
   await db.insert(memoryEmbeddings).values({
     memoryId,
     workspaceId,
+    projectId,
     embedding: vector,
     model,
   });
@@ -98,23 +122,33 @@ export async function findSimilarMemories(opts: {
   limit: number;
   /** Exclude a specific memory (e.g. the source of a "similar to this" query). */
   excludeMemoryId?: string;
+  /** Only this project's memories plus workspace-level ones (see ./scope.ts). */
+  projectId?: string | null;
 }): Promise<SimilarLookup> {
   try {
     // cosineDistance returns 0 for identical vectors; convert to a 0..1 score.
     const distance = cosineDistance(memoryEmbeddings.embedding, opts.vector);
+    const scope = memoryScopeCondition(opts.workspaceId, opts.projectId);
     const rows = await db
       .select({
         memoryId: memoryEmbeddings.memoryId,
         distance,
       })
       .from(memoryEmbeddings)
+      .innerJoin(memories, eq(memories.id, memoryEmbeddings.memoryId))
       .where(
         and(
           eq(memoryEmbeddings.workspaceId, opts.workspaceId),
+          eq(memories.workspaceId, opts.workspaceId),
           eq(memoryEmbeddings.model, opts.model),
           opts.excludeMemoryId
             ? ne(memoryEmbeddings.memoryId, opts.excludeMemoryId)
             : undefined,
+          // Fast pre-filter on the copied column; `scope` is the authority.
+          opts.projectId
+            ? or(eq(memoryEmbeddings.projectId, opts.projectId), isNull(memoryEmbeddings.projectId))
+            : undefined,
+          scope,
         ),
       )
       .orderBy(asc(distance))
