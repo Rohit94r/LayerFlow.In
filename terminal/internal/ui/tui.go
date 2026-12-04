@@ -352,7 +352,7 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if payload.Done && payload.Type == agent.AgentEventTypeSummarize {
 			a.isCompacting = false
-			return a, util.ReportInfo("Session summarization complete")
+			return a, util.ReportInfo("Session compacted: the agent continues from the summary")
 		} else if payload.Done && payload.Type == agent.AgentEventTypeResponse && a.selectedSession.ID != "" {
 			model := a.app.CoderAgent.Model()
 			contextWindow := model.ContextWindow
@@ -1076,7 +1076,7 @@ If there are Cursor rules (in .cursor/rules/ or .cursorrules) or Copilot rules (
 	model.RegisterCommand(dialog.Command{
 		ID:          "compact",
 		Title:       "Compact Session",
-		Description: "Summarize the current session and create a new one with the summary",
+		Description: "Summarize the session (goal, decisions, files, next steps); the agent continues from the summary with less context",
 		Handler: func(cmd dialog.Command) tea.Cmd {
 			return func() tea.Msg {
 				return startCompactSessionMsg{}

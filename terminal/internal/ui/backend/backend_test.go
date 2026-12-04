@@ -349,6 +349,118 @@ func TestUndoRevertsLastRun(t *testing.T) {
 	}
 }
 
+// seedConversation stores a finished exchange that touched app.go.
+func (e *testEnv) seedConversation(t *testing.T, goal string, padding int) {
+	t.Helper()
+	ctx := context.Background()
+	tc := cloud.ToolCall{ID: "w1", Type: "function"}
+	tc.Function.Name = "write_file"
+	tc.Function.Arguments = `{"path":"app.go","content":"package app"}`
+	for i, m := range []*session.Message{
+		{Role: "user", Content: goal},
+		{Role: "assistant", Content: "", ToolCalls: []cloud.ToolCall{tc}},
+		{Role: "tool", Content: "wrote app.go", ToolCallID: "w1"},
+		{Role: "assistant", Content: "Done. " + strings.Repeat("detail ", padding)},
+	} {
+		m.SessionID, m.CreatedAt = e.session, int64(1000+i)
+		if err := e.store.AddMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// /compact: the summary is stored as a marked message, History restarts from
+// it (keeping the goal and file paths), the next run sends only system +
+// summary + the new prompt, and the user still sees the old messages.
+func TestSummarizeReplacesHistory(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{text("## Goal\nGreeter.\n## Next steps\nAdd tests."), usage},
+		[]string{text("Continuing."), usage},
+	)
+	e.seedConversation(t, "Build a greeter in app.go", 0)
+	ctx := context.Background()
+	events := e.app.CoderAgent.Subscribe(ctx)
+
+	if err := e.app.CoderAgent.Summarize(ctx, e.session); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if ev.Payload.Type != uiagent.AgentEventTypeSummarize || !ev.Payload.Done {
+			t.Errorf("event = %+v", ev.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no summarize event")
+	}
+	if _, ok := e.gw.requests[0]["tools"]; ok {
+		t.Error("compaction request offered tools")
+	}
+
+	hist, err := History(ctx, e.store, e.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 1 || hist[0].Role != "user" || !strings.HasPrefix(hist[0].Content, "Summary of the earlier part") {
+		t.Fatalf("history after compaction = %+v", hist)
+	}
+	for _, want := range []string{"Build a greeter in app.go", "- app.go", "## Next steps"} {
+		if !strings.Contains(hist[0].Content, want) {
+			t.Errorf("summary lost %q: %s", want, hist[0].Content)
+		}
+	}
+
+	e.run(t, "add a farewell too")
+	msgs := e.gw.requests[1]["messages"].([]any)
+	if len(msgs) != 3 {
+		t.Fatalf("run after compaction sent %d messages, want system+summary+prompt", len(msgs))
+	}
+	if c := msgs[1].(map[string]any)["content"].(string); !strings.Contains(c, "Greeter.") {
+		t.Errorf("second message = %q", c)
+	}
+	list, _ := e.app.Messages.List(ctx, e.session)
+	if len(list) < 6 || !strings.Contains(list[4].Content().String(), "Session compacted") {
+		t.Errorf("UI messages = %d (summary shown: %v)", len(list), len(list) > 4 && strings.Contains(list[4].Content().String(), "compacted"))
+	}
+}
+
+// A run whose history passes 70% of the context window compacts first: the
+// first request is the (tool-less) summary, the agent then runs from it, and
+// the stored history keeps the new exchange after the summary.
+func TestAutoCompactionAtThreshold(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{text("## Goal\nGreeter."), usage},
+		[]string{text("Here you go."), usage},
+		[]string{text("Still here."), usage},
+	)
+	e.app.CoderAgent.(*agentService).st.ContextWindow = 1000 // ~2800 chars
+	e.seedConversation(t, "Build a greeter in app.go", 500)  // ~3500 chars
+
+	ev := e.run(t, "next step")
+	if ev.Message.Content().String() != "Here you go." {
+		t.Fatalf("final = %+v", ev.Message)
+	}
+	if _, ok := e.gw.requests[0]["tools"]; ok {
+		t.Fatal("first request was not the compaction")
+	}
+	msgs := e.gw.requests[1]["messages"].([]any)
+	if len(msgs) != 3 || !strings.Contains(msgs[1].(map[string]any)["content"].(string), "Build a greeter in app.go") {
+		t.Fatalf("agent request after auto-compaction = %v", msgs)
+	}
+	if last := msgs[2].(map[string]any); last["role"] != "user" || last["content"] != "next step" {
+		t.Errorf("last message = %v", last)
+	}
+
+	hist, _ := History(context.Background(), e.store, e.session)
+	if len(hist) != 3 || hist[1].Content != "next step" || hist[2].Content != "Here you go." {
+		t.Fatalf("history after auto-compaction = %+v", hist)
+	}
+	// Now well under the threshold: the next run does not compact again.
+	e.run(t, "thanks")
+	if _, ok := e.gw.requests[2]["tools"]; !ok {
+		t.Error("compacted again below the threshold")
+	}
+}
+
 func TestRunWithoutClientExplainsLogin(t *testing.T) {
 	e := newTestEnv(t)
 	e.app.CoderAgent.(*agentService).st.Client = nil

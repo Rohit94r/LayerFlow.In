@@ -20,6 +20,7 @@ import (
 	"github.com/layerflow/terminal/internal/session"
 	"github.com/layerflow/terminal/internal/storage"
 	"github.com/layerflow/terminal/internal/tools"
+	"github.com/layerflow/terminal/internal/ui/backend"
 )
 
 // fakeLayerFlow serves scripted chat turns and records sync pushes.
@@ -127,6 +128,55 @@ func TestHeadlessNonInteractiveRefusesCommands(t *testing.T) {
 	}
 	if entities["session"] != 1 || entities["message"] != 2 {
 		t.Errorf("pushed = %v, want 1 session and 2 messages", entities)
+	}
+}
+
+// A continued session past 70% of the context window is compacted before the
+// run; lf compact compacts on demand.
+func TestHeadlessCompactsLongSessions(t *testing.T) {
+	f := &fakeLayerFlow{t: t, turns: [][]string{
+		{chunk(map[string]any{"content": "## Goal\nA CLI."})},
+		{chunk(map[string]any{"content": "Next."})},
+		{chunk(map[string]any{"content": "## Goal\nA CLI, again."})},
+	}}
+	env := testEnv(t, f)
+	env.contextWindow = 1000
+	ctx := context.Background()
+	sess := &session.Session{Title: "long", ProjectPath: env.root}
+	if err := env.store.Create(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []*session.Message{
+		{Role: "user", Content: "Write a CLI in main.go"},
+		{Role: "assistant", Content: strings.Repeat("words ", 700)},
+	} {
+		m.SessionID, m.CreatedAt = sess.ID, int64(1000+i)
+		if err := env.store.AddMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out, info bytes.Buffer
+	if err := runHeadless(ctx, env, &tools.Approver{}, headlessRun{sessionID: sess.ID, query: "continue"}, &out, &info); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(info.String(), "compacting") || !strings.Contains(out.String(), "Next.") {
+		t.Errorf("out = %q, info = %q", out.String(), info.String())
+	}
+	hist, err := backend.History(ctx, env.store, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 3 || !strings.Contains(hist[0].Content, "Write a CLI in main.go") || hist[1].Content != "continue" {
+		t.Fatalf("history = %+v", hist)
+	}
+
+	var report bytes.Buffer
+	if err := runCompact(ctx, env, sess.ID, &report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.String(), "A CLI, again.") || !strings.Contains(report.String(), "Write a CLI in main.go") {
+		t.Errorf("lf compact output = %q", report.String())
 	}
 }
 

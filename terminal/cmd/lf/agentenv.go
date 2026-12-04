@@ -44,6 +44,9 @@ type agentEnv struct {
 	model       string
 	models      []string // gateway models available to this workspace
 	jobID       string
+	// contextWindow is the model's context window in tokens (0: default);
+	// history above agent.CompactThreshold of it is compacted first.
+	contextWindow int
 
 	pushMu gosync.Mutex
 }
@@ -150,6 +153,11 @@ func (e *agentEnv) systemPrompt() string {
 	})
 }
 
+// compactor summarizes sessions with the agent's model client.
+func (e *agentEnv) compactor() *agent.Compactor {
+	return &agent.Compactor{Client: e.client, Model: e.model, ProjectID: e.projectID(), JobID: e.jobID}
+}
+
 // recorder journals sessions and messages for sync. Only gateway sessions
 // sync; direct mode has no LayerFlow account to sync to.
 func (e *agentEnv) recorder() *lfsync.Recorder {
@@ -175,18 +183,19 @@ func (e *agentEnv) push(ctx context.Context) {
 // backendState prepares the TUI backend.
 func (e *agentEnv) backendState() *backend.State {
 	return &backend.State{
-		Client:       e.client,
-		Sessions:     e.store,
-		Project:      e.root,
-		Model:        e.model,
-		Models:       e.models,
-		ProjectID:    e.projectID(),
-		ProjectName:  e.projectName,
-		SystemPrompt: e.systemPrompt(),
-		JobID:        e.jobID,
-		Policy:       tools.PolicyFromConfig(e.cfg.Permissions),
-		Recorder:     e.recorder(),
-		AfterTurn:    e.push,
-		Checkpoints:  checkpoints.New(e.db),
+		Client:        e.client,
+		Sessions:      e.store,
+		Project:       e.root,
+		Model:         e.model,
+		Models:        e.models,
+		ProjectID:     e.projectID(),
+		ProjectName:   e.projectName,
+		SystemPrompt:  e.systemPrompt(),
+		JobID:         e.jobID,
+		Policy:        tools.PolicyFromConfig(e.cfg.Permissions),
+		Recorder:      e.recorder(),
+		AfterTurn:     e.push,
+		Checkpoints:   checkpoints.New(e.db),
+		ContextWindow: e.contextWindow,
 	}
 }

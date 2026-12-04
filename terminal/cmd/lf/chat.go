@@ -106,9 +106,22 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 	if err != nil {
 		return fmt.Errorf("load session: %w", err)
 	}
+	userAt := time.Now().UnixMilli()
+	probe := append([]cloud.Message{{Role: "system", Content: env.systemPrompt()}}, history...)
+	probe = append(probe, cloud.Message{Role: "user", Content: query})
+	if agent.NeedsCompaction(probe, env.contextWindow) {
+		fmt.Fprintln(info, "  (the session is long — compacting it into a summary first)")
+		sum, err := backend.CompactHistory(ctx, store, env.compactor(), sess.ID, history, 0)
+		if err != nil {
+			fmt.Fprintf(info, "  (compaction failed, continuing with the full history: %v)\n", err)
+		} else {
+			history = []cloud.Message{backend.SummaryMessage(sum)}
+			userAt = max(time.Now().UnixMilli(), sum.CreatedAt+1) // the new message sorts after the summary
+		}
+	}
 
 	rec := env.recorder()
-	userMsg := &session.Message{SessionID: sess.ID, Role: "user", Content: query, Model: env.model}
+	userMsg := &session.Message{SessionID: sess.ID, Role: "user", Content: query, Model: env.model, CreatedAt: userAt}
 	if err := store.AddMessage(ctx, userMsg); err != nil {
 		return fmt.Errorf("save message: %w", err)
 	}
@@ -153,7 +166,7 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 	// is valid (every tool call has a result). The session's own context may
 	// be cancelled by now.
 	bg := context.Background()
-	ts := time.Now().UnixMilli()
+	ts := max(time.Now().UnixMilli(), userMsg.CreatedAt+1)
 	for i, m := range added {
 		row := &session.Message{
 			SessionID:  sess.ID,

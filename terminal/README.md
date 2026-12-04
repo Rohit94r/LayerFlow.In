@@ -18,6 +18,12 @@ A coding agent for your terminal, connected to your LayerFlow projects.
   wrote it is reported as a conflict and never overwritten. If a file changes
   while its diff waits for approval, the write is refused and the agent
   re-reads it. Changes made by shell commands (`run_command`) are not tracked.
+- **Context compaction** — `/compact` (TUI) or `lf compact` asks the model for
+  a structured summary (goal, decisions, constraints, files touched, open
+  questions, next steps); later turns send the summary plus newer messages.
+  The original request and every file path the tools touched are kept
+  verbatim. Runs compact automatically once the history passes 70% of the
+  model's context window (estimated at ~4 characters per token).
 - **Confined to the project** — no tool can read or write outside the project
   folder (symlinks, `..`, absolute and Windows drive/UNC paths are rejected)
 - **Project context** — `lf link` / `lf init` connect a folder to a LayerFlow
@@ -130,6 +136,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf sync` | Force push/pull sync |
 | `lf doctor` | Diagnostics |
 | `lf cost` | Token & cost usage |
+| `lf compact [--session id]` | Summarize a long session; later turns continue from the summary |
 | `lf undo [--session id] [--all] [--dry-run] [--yes]` | Revert the agent's file changes from the last run (or the whole session); lists the files and asks first; refuses files you changed since |
 | `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |
 | `lf approve [id]` | Approve a step waiting on you and continue the run |

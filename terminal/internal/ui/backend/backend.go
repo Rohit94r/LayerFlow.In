@@ -59,6 +59,9 @@ type State struct {
 	Mode tools.Mode
 	// Checkpoints records file writes for undo (nil: no checkpoints).
 	Checkpoints *checkpoints.Store
+	// ContextWindow is the model's context window in tokens (0: the
+	// default). Above agent.CompactThreshold of it, a run first compacts.
+	ContextWindow int
 	// Recorder journals sessions and messages for cloud sync (nil: off).
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
@@ -124,7 +127,7 @@ func registerModels(current string, ids []string) {
 			Name:                prettifyModelID(mid),
 			Provider:            uimodels.ProviderLayerFlow,
 			APIModel:            id,
-			ContextWindow:       128000,
+			ContextWindow:       agent.DefaultContextWindow,
 			DefaultMaxTokens:    4096,
 			SupportsAttachments: true,
 		}
@@ -375,6 +378,9 @@ func toUIMessage(m *session.Message) uimsg.Message {
 			parts = parsed
 		}
 	}
+	if parts == nil && m.Kind == session.KindSummary {
+		parts = []uimsg.ContentPart{uimsg.TextContent{Text: "**Session compacted.** Earlier messages stay here for you, but the agent now continues from this summary:\n\n" + m.Content}}
+	}
 	if parts == nil {
 		if role == uimsg.Tool && m.ToolCallID != "" {
 			parts = []uimsg.ContentPart{uimsg.ToolResult{ToolCallID: m.ToolCallID, Content: m.Content}}
@@ -414,8 +420,22 @@ func History(ctx context.Context, store *session.SQLStore, sessionID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	var out []cloud.Message
+	// The model's history restarts at the latest compaction summary.
+	start := 0
 	for i := range rows {
+		if rows[i].Kind == session.KindSummary {
+			start = i
+		}
+	}
+	var out []cloud.Message
+	for i := start; i < len(rows); i++ {
+		switch rows[i].Kind {
+		case session.KindSummary:
+			out = append(out, cloud.Message{Role: "user", Content: agent.SummaryPreamble + rows[i].Content})
+			continue
+		case session.KindNotice:
+			continue // shown to the user only
+		}
 		m := toUIMessage(&rows[i])
 		switch m.Role {
 		case uimsg.User:
@@ -647,13 +667,77 @@ func (a *agentService) Subscribe(ctx context.Context) <-chan uipub.Event[uiagent
 	return a.broker.Subscribe(ctx)
 }
 
-func (a *agentService) Summarize(_ context.Context, sessionID string) error {
-	a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{
-		Type:      uiagent.AgentEventTypeError,
-		SessionID: sessionID,
-		Error:     errors.New("summarizing a session is not supported yet"),
-	})
+// Summarize compacts a session (/compact): the model writes a structured
+// summary (goal, decisions, constraints, files, open questions, next steps),
+// it is saved as a summary message, and later runs start from it.
+func (a *agentService) Summarize(ctx context.Context, sessionID string) error {
+	fail := func(err error) error {
+		a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeError, SessionID: sessionID, Error: err})
+		return err
+	}
+	if a.st.Client == nil {
+		return fail(errors.New("not logged in: run `lf login` or set LF_API_KEY"))
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, busy := a.active.LoadOrStore(sessionID, context.CancelFunc(cancel)); busy {
+		return fail(errors.New("the agent is still working on this session; wait or cancel (esc) before compacting"))
+	}
+	a.busy.Add(1)
+	defer func() {
+		a.active.Delete(sessionID)
+		a.busy.Add(-1)
+	}()
+
+	history, err := History(runCtx, a.sessions.store, sessionID)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := a.compact(runCtx, sessionID, a.modelID(), history, 0); err != nil {
+		return fail(err)
+	}
+	a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeSummarize, SessionID: sessionID, Done: true, Progress: "Session compacted"})
 	return nil
+}
+
+// compact summarizes history and stores the summary (created at createdAt,
+// or now), showing it in the conversation.
+func (a *agentService) compact(ctx context.Context, sessionID, model string, history []cloud.Message, createdAt int64) (*session.Message, error) {
+	c := &agent.Compactor{Client: a.st.Client, Model: model, ProjectID: a.st.ProjectID, JobID: a.st.JobID}
+	m, err := CompactHistory(ctx, a.sessions.store, c, sessionID, history, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	a.messages.broker.Publish(uipub.CreatedEvent, toUIMessage(m))
+	return m, nil
+}
+
+// CompactHistory summarizes history with c and saves the summary as a
+// KindSummary message of the session. createdAt (0: now) places it in the
+// session; it must sort after every message it replaces. Shared by the TUI
+// and headless lf chat / lf compact.
+func CompactHistory(ctx context.Context, store *session.SQLStore, c *agent.Compactor, sessionID string, history []cloud.Message, createdAt int64) (*session.Message, error) {
+	summary, err := c.Summarize(ctx, history)
+	if err != nil {
+		return nil, err
+	}
+	m := &session.Message{
+		SessionID: sessionID,
+		Role:      "assistant",
+		Kind:      session.KindSummary,
+		Content:   summary,
+		Model:     c.Model,
+		CreatedAt: createdAt,
+	}
+	if err := store.AddMessage(context.Background(), m); err != nil {
+		return nil, fmt.Errorf("save summary: %w", err)
+	}
+	return m, nil
+}
+
+// SummaryMessage is the model message that stands in for a stored summary.
+func SummaryMessage(m *session.Message) cloud.Message {
+	return cloud.Message{Role: "user", Content: agent.SummaryPreamble + m.Content}
 }
 
 // askUser shows the approval dialog: the diff for writes, the exact command
@@ -721,6 +805,20 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 	out := make(chan uiagent.AgentEvent, 1)
 	go func() {
 		defer close(out)
+		if a.st.Client != nil && agent.NeedsCompaction(msgs, a.st.ContextWindow) {
+			// Compact the history before the new message, then run from the
+			// summary. The summary sorts just before the new user message.
+			if sum, err := a.compact(runCtx, sessionID, model, history, userMsg.CreatedAt-1); err != nil {
+				slog.Warn("auto-compact", "session", sessionID, "err", err)
+			} else {
+				var rebuilt []cloud.Message
+				if a.st.SystemPrompt != "" {
+					rebuilt = append(rebuilt, cloud.Message{Role: "system", Content: a.st.SystemPrompt})
+				}
+				msgs = append(rebuilt, SummaryMessage(sum), cloud.Message{Role: "user", Content: prompt})
+				a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeSummarize, SessionID: sessionID, Done: true, Progress: "Session compacted automatically"})
+			}
+		}
 		final := a.run(runCtx, sessionID, newID(), model, mode, msgs)
 		cancel()
 		a.active.Delete(sessionID)

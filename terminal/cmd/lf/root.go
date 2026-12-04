@@ -70,6 +70,7 @@ func init() {
 		newDoctorCmd(),
 		newCostCmd(),
 		newUndoCmd(),
+		newCompactCmd(),
 		newVersionCmd(),
 		newUpgradeCmd(),
 		newMcpCmd(),

@@ -50,7 +50,19 @@ type Message struct {
 	DeviceID     string
 	OpTick       int64
 	SyncState    string
+	// Kind marks special messages: KindSummary or KindNotice ("" = ordinary).
+	Kind string
 }
+
+// Message kinds.
+const (
+	// KindSummary is a context-compaction summary: the model's history
+	// restarts from the latest one.
+	KindSummary = "summary"
+	// KindNotice is a status line for the user (e.g. test results); it is
+	// never sent to the model.
+	KindNotice = "notice"
+)
 
 // Store defines the interface for session persistence.
 type Store interface {
@@ -247,7 +259,7 @@ func (s *SQLStore) Branch(ctx context.Context, sessionID string, title string) (
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, role, content, tool_call_id, tool_calls, model, provider,
 			input_tokens, output_tokens, created_at, edited_at, hidden,
-			op_id, device_id, op_tick, sync_state
+			op_id, device_id, op_tick, sync_state, kind
 		FROM messages WHERE session_id = ?
 		ORDER BY created_at ASC`, sessionID,
 	)
@@ -262,7 +274,7 @@ func (s *SQLStore) Branch(ctx context.Context, sessionID string, title string) (
 		if err := rows.Scan(
 			&m.ID, &m.Role, &m.Content, &m.ToolCallID, &toolCallsJSON, &m.Model, &m.Provider,
 			&m.InputTokens, &m.OutputTokens, &m.CreatedAt, &m.EditedAt, &m.Hidden,
-			&m.OpID, &m.DeviceID, &m.OpTick, &m.SyncState,
+			&m.OpID, &m.DeviceID, &m.OpTick, &m.SyncState, &m.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -273,12 +285,12 @@ func (s *SQLStore) Branch(ctx context.Context, sessionID string, title string) (
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO messages (id, session_id, role, content, tool_call_id, tool_calls, model, provider,
 				input_tokens, output_tokens, created_at, edited_at, hidden,
-				op_id, device_id, op_tick, sync_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				op_id, device_id, op_tick, sync_state, kind)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			m.ID, m.SessionID, m.Role, m.Content, m.ToolCallID, encodeToolCalls(m.ToolCalls),
 			m.Model, m.Provider,
 			m.InputTokens, m.OutputTokens, m.CreatedAt, m.EditedAt, m.Hidden,
-			m.OpID, m.DeviceID, m.OpTick, m.SyncState,
+			m.OpID, m.DeviceID, m.OpTick, m.SyncState, m.Kind,
 		)
 		if err != nil {
 			return nil, err
@@ -340,12 +352,12 @@ func (s *SQLStore) AddMessage(ctx context.Context, m *Message) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO messages (id, session_id, role, content, tool_call_id, tool_calls, model, provider,
 			input_tokens, output_tokens, created_at, edited_at, hidden,
-			op_id, device_id, op_tick, sync_state)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			op_id, device_id, op_tick, sync_state, kind)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.SessionID, m.Role, m.Content, m.ToolCallID, encodeToolCalls(m.ToolCalls),
 		m.Model, m.Provider,
 		m.InputTokens, m.OutputTokens, m.CreatedAt, m.EditedAt, m.Hidden,
-		m.OpID, m.DeviceID, m.OpTick, m.SyncState,
+		m.OpID, m.DeviceID, m.OpTick, m.SyncState, m.Kind,
 	)
 	return err
 }
@@ -359,7 +371,7 @@ func (s *SQLStore) GetMessages(ctx context.Context, sessionID string, limit int)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, session_id, role, content, tool_call_id, tool_calls, model, provider,
 			input_tokens, output_tokens, created_at, edited_at, hidden,
-			op_id, device_id, op_tick, sync_state
+			op_id, device_id, op_tick, sync_state, kind
 		FROM messages WHERE session_id = ? AND hidden = 0
 		ORDER BY created_at ASC LIMIT ?`, sessionID, limit,
 	)
@@ -376,7 +388,7 @@ func (s *SQLStore) GetMessages(ctx context.Context, sessionID string, limit int)
 			&m.ID, &m.SessionID, &m.Role, &m.Content, &m.ToolCallID, &toolCallsJSON,
 			&m.Model, &m.Provider,
 			&m.InputTokens, &m.OutputTokens, &m.CreatedAt, &m.EditedAt, &m.Hidden,
-			&m.OpID, &m.DeviceID, &m.OpTick, &m.SyncState,
+			&m.OpID, &m.DeviceID, &m.OpTick, &m.SyncState, &m.Kind,
 		); err != nil {
 			return nil, err
 		}
