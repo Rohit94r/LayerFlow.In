@@ -60,8 +60,6 @@ export const envSchema = z.object({
   OPENROUTER_API_KEY: z.string().optional(),
   /** Anthropic (Claude) platform key. */
   ANTHROPIC_API_KEY: z.string().optional(),
-  /** OpenCode (opencode.ai zen) platform key. */
-  OPENCODE_API_KEY: z.string().optional(),
   /**
    * Demo mode — the daily cap on free managed (platform-key) usage so the
    * "free first month" can't be drained. Set 0 to disable.

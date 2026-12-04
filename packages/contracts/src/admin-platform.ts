@@ -23,7 +23,6 @@ export const PLATFORM_PROVIDER_IDS = [
   "xai",
   "kimi",
   "openrouter",
-  "opencode",
 ] as const;
 export const platformProviderIdSchema = z.enum(PLATFORM_PROVIDER_IDS);
 export type PlatformProviderId = z.infer<typeof platformProviderIdSchema>;

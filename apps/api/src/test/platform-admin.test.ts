@@ -123,21 +123,92 @@ describe("admin platform API", () => {
   });
 
   describe("providers", () => {
-    it("lists all 9 slots with their key source; OpenCode is off with a resale notice", async () => {
+    it("lists the 8 slots with their key source; OpenCode Zen is not one of them", async () => {
       const res = await call(admin, "/api/admin/platform/providers");
       expect(res.status).toBe(200);
       const { providers } = (await res.json()) as ListPlatformProvidersResponse;
       expect(providers.map((p) => p.provider).sort()).toEqual(
-        ["anthropic", "deepseek", "google", "groq", "kimi", "openai", "opencode", "openrouter", "xai"],
+        ["anthropic", "deepseek", "google", "groq", "kimi", "openai", "openrouter", "xai"],
       );
       const deepseek = providers.find((p) => p.provider === "deepseek")!;
       expect(deepseek).toMatchObject({ source: "env", enabled: true, keyHint: "9876" });
       expect(JSON.stringify(providers)).not.toContain(DEEPSEEK_ENV_KEY);
-      const opencode = providers.find((p) => p.provider === "opencode")!;
-      expect(opencode.enabled).toBe(false);
-      expect(opencode.notice).toMatch(/internal use only/i);
-      expect(opencode.notice).toMatch(/resale/i);
+      expect(JSON.stringify(providers)).not.toMatch(/opencode|zen/i);
       expect(providers.find((p) => p.provider === "openai")!.source).toBe("none");
+    });
+
+    it("OpenCode Zen cannot be enabled, and stored Zen rows are ignored", async () => {
+      const { db } = await import("../db/client");
+      const { platformModels, platformProviders } = await import("../db/schema/platform");
+      const { encryptSecret } = await import("../services/crypto");
+      const { resolvePlatformKey, invalidatePlatformProvidersCache } = await import("../services/platform/providers");
+      const { getPlatformModel, invalidatePlatformModelsCache } = await import("../services/platform/models");
+      const { MODELS, PROVIDERS, resolveProvider } = await import("@layerflow/model-registry");
+
+      // No slot, no catalog models, no prefix routing.
+      expect(PROVIDERS as readonly string[]).not.toContain("opencode");
+      expect(MODELS.some((m) => (m.provider as string) === "opencode")).toBe(false);
+      expect(resolveProvider("big-pickle")).toBeUndefined();
+
+      // The admin API refuses the slot outright.
+      for (const method of ["PUT", "DELETE"] as const) {
+        const res = await call(admin, "/api/admin/platform/providers/opencode", {
+          method,
+          ...(method === "PUT" ? { body: JSON.stringify({ apiKey: "zen-key-1234567", enabled: true }) } : {}),
+        });
+        expect(res.status).toBe(404);
+      }
+      const model = await call(admin, "/api/admin/platform/models", {
+        method: "POST",
+        body: JSON.stringify({
+          id: "big-pickle",
+          provider: "opencode",
+          displayName: "Big Pickle",
+          inputPricePerMTokMicro: 1,
+          outputPricePerMTokMicro: 1,
+          cachedInputPricePerMTokMicro: null,
+          contextWindow: 1000,
+          maxOutputTokens: null,
+          toolCalling: true,
+          vision: false,
+          enabled: true,
+          minPlan: "free",
+          isDefault: false,
+        }),
+      });
+      expect(model.status).toBe(400);
+
+      // Rows written before the removal are ignored, not crashed on.
+      await db.insert(platformProviders).values({
+        provider: "opencode",
+        ciphertext: encryptSecret("zen-legacy-key-0001"),
+        keyHint: "0001",
+        enabled: true,
+      });
+      await db.insert(platformModels).values({
+        id: "legacy-zen-model",
+        provider: "opencode",
+        displayName: "Legacy Zen",
+        inputPricePerMTokMicro: 1,
+        outputPricePerMTokMicro: 1,
+        contextWindow: 1000,
+        enabled: true,
+      });
+      invalidatePlatformProvidersCache();
+      invalidatePlatformModelsCache();
+      expect(await resolvePlatformKey("opencode")).toBeNull();
+      expect(await getPlatformModel("legacy-zen-model")).toBeUndefined();
+      const list = (await (await call(admin, "/api/admin/platform/providers")).json()) as ListPlatformProvidersResponse;
+      expect(list.providers.some((p) => (p.provider as string) === "opencode")).toBe(false);
+      const models = await call(admin, "/api/admin/platform/models");
+      expect(models.status).toBe(200);
+      expect(JSON.stringify(await models.json())).not.toContain("legacy-zen-model");
+
+      const { eq } = await import("drizzle-orm");
+      await db.delete(platformProviders).where(eq(platformProviders.provider, "opencode"));
+      await db.delete(platformModels).where(eq(platformModels.id, "legacy-zen-model"));
+      invalidatePlatformProvidersCache();
+      invalidatePlatformModelsCache();
     });
 
     it("stores a key encrypted, never returns it, and DELETE falls back to env", async () => {
@@ -193,16 +264,7 @@ describe("admin platform API", () => {
       await call(admin, "/api/admin/platform/providers/openrouter", { method: "DELETE" });
     });
 
-    it("a new OpenCode key does not enable the slot; non-https and native base URLs are refused", async () => {
-      const { resolvePlatformKey } = await import("../services/platform/providers");
-      const put = await call(admin, "/api/admin/platform/providers/opencode", {
-        method: "PUT",
-        body: JSON.stringify({ apiKey: "zen-key-should-stay-off-1" }),
-      });
-      expect(((await put.json()) as PlatformProvider).enabled).toBe(false);
-      expect(await resolvePlatformKey("opencode")).toBeNull();
-      await call(admin, "/api/admin/platform/providers/opencode", { method: "DELETE" });
-
+    it("non-https and native base URLs are refused", async () => {
       const http = await call(admin, "/api/admin/platform/providers/openai", {
         method: "PUT",
         body: JSON.stringify({ baseUrl: "http://insecure.example.com/v1" }),
@@ -270,8 +332,8 @@ describe("admin platform API", () => {
         cachedInputPricePerMTokMicro: 6_000,
       });
       expect(models.filter((m) => m.isDefault)).toHaveLength(1);
-      // OpenCode models are never on by default.
-      expect(models.filter((m) => m.provider === "opencode" && m.enabled)).toHaveLength(0);
+      // No OpenCode Zen models exist at all.
+      expect(models.some((m) => (m.provider as string) === "opencode")).toBe(false);
     });
 
     it("adds an admin model, overrides a catalog price, and keeps at most one default", async () => {
@@ -541,7 +603,7 @@ describe("admin platform API", () => {
       expect(body.spend.todayMicro).toBeGreaterThanOrEqual(0);
       expect(Object.keys(body.queue).sort()).toEqual(["active", "delayed", "failed", "waiting"]);
       expect(body.agents).toMatchObject({ runningNow: 0 });
-      expect(body.providers).toHaveLength(9);
+      expect(body.providers).toHaveLength(8);
       expect(body.providers.find((p) => p.provider === "deepseek")).toEqual({
         provider: "deepseek",
         configured: true,
