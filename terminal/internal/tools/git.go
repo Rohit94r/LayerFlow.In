@@ -63,6 +63,134 @@ func (t *GitStatusTool) Execute(ctx context.Context, req Request) (*Result, erro
 }
 
 // ---------------------------------------------------------------------------
+// git_diff
+// ---------------------------------------------------------------------------
+
+type GitDiffTool struct{}
+
+func (t *GitDiffTool) Spec() Spec {
+	return Spec{
+		Name:        "git_diff",
+		Description: "Show uncommitted changes as a unified diff (working tree by default, or staged changes), optionally for one file.",
+		Args: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{
+					"type":        "string",
+					"description": "Repository directory relative to the project root (default \".\")",
+				},
+				"file": map[string]any{
+					"type":        "string",
+					"description": "Only this file, relative to the project root",
+				},
+				"staged": map[string]any{
+					"type":        "boolean",
+					"description": "Show staged changes (git diff --cached)",
+				},
+			},
+		},
+		Risk:       RiskRead,
+		Permission: "fs.read",
+		Audit:      []string{"path", "file"},
+	}
+}
+
+func (t *GitDiffTool) Plan(req Request) (*Plan, error) {
+	path, file, err := gitDiffArgs(req)
+	if err != nil {
+		return nil, err
+	}
+	desc := "git diff in " + relToRoot(req.Root, path)
+	if file != "" {
+		desc += " for " + relToRoot(req.Root, file)
+	}
+	return &Plan{Description: desc, Risk: RiskRead, Args: req.Args}, nil
+}
+
+func (t *GitDiffTool) Execute(ctx context.Context, req Request) (*Result, error) {
+	path, file, err := gitDiffArgs(req)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}
+	if staged, _ := req.Args["staged"].(bool); staged {
+		args = append(args, "--cached")
+	}
+	if file != "" {
+		args = append(args, "--", file)
+	}
+	out, err := gitOutputErr(ctx, path, args...)
+	if err == nil && strings.TrimSpace(out) == "" {
+		out = "no changes"
+	}
+	return &Result{OK: err == nil, Stdout: headCap(out), Stderr: stderrOf(err)}, nil
+}
+
+func gitDiffArgs(req Request) (path, file string, err error) {
+	if path, err = gitPath(req); err != nil {
+		return "", "", err
+	}
+	if f, _ := req.Args["file"].(string); strings.TrimSpace(f) != "" {
+		if file, err = Confine(req.Root, f); err != nil {
+			return "", "", err
+		}
+	}
+	return path, file, nil
+}
+
+// ---------------------------------------------------------------------------
+// git_log
+// ---------------------------------------------------------------------------
+
+type GitLogTool struct{}
+
+const maxGitLogEntries = 100
+
+func (t *GitLogTool) Spec() Spec {
+	return Spec{
+		Name:        "git_log",
+		Description: "Show recent commits (hash, date, author, subject), newest first.",
+		Args: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{
+					"type":        "string",
+					"description": "Repository directory relative to the project root (default \".\")",
+				},
+				"limit": map[string]any{
+					"type":        "integer",
+					"description": "Number of commits (default 20, max 100)",
+				},
+			},
+		},
+		Risk:       RiskRead,
+		Permission: "fs.read",
+		Audit:      []string{"path"},
+	}
+}
+
+func (t *GitLogTool) Plan(req Request) (*Plan, error) {
+	path, err := gitPath(req)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{Description: "git log in " + relToRoot(req.Root, path), Risk: RiskRead, Args: req.Args}, nil
+}
+
+func (t *GitLogTool) Execute(ctx context.Context, req Request) (*Result, error) {
+	path, err := gitPath(req)
+	if err != nil {
+		return nil, err
+	}
+	n := 20
+	if v, ok := req.Args["limit"].(float64); ok && v > 0 {
+		n = min(int(v), maxGitLogEntries)
+	}
+	out, err := gitOutputErr(ctx, path, "log", "--no-color", fmt.Sprintf("-n%d", n), "--date=short", "--pretty=format:%h %ad %an %s")
+	return &Result{OK: err == nil, Stdout: headCap(out), Stderr: stderrOf(err)}, nil
+}
+
+// ---------------------------------------------------------------------------
 // git_pull
 // ---------------------------------------------------------------------------
 

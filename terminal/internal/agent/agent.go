@@ -47,11 +47,18 @@ type Agent struct {
 	MaxSteps  int
 	ProjectID string // attributes spend to the linked project
 	JobID     string
+	// Mode is Build (default: approved writes and commands) or Plan
+	// (read-only: only read tools are offered, mutations are refused and the
+	// model is asked for a plan instead of edits).
+	Mode tools.Mode
 }
 
-// Tools returns the function definitions sent to the model.
-func Tools() []cloud.Tool {
-	specs := tools.DescribeAll()
+// Tools returns the function definitions sent to the model in Build mode.
+func Tools() []cloud.Tool { return ToolsFor(tools.ModeBuild) }
+
+// ToolsFor returns the function definitions offered to the model in mode.
+func ToolsFor(mode tools.Mode) []cloud.Tool {
+	specs := tools.DescribeFor(mode)
 	out := make([]cloud.Tool, 0, len(specs))
 	for _, s := range specs {
 		out = append(out, cloud.NewFunctionTool(s.Name, s.Description, s.Parameters))
@@ -69,8 +76,8 @@ func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cl
 	if maxSteps <= 0 {
 		maxSteps = DefaultMaxSteps
 	}
-	toolDefs := Tools()
-	prompt := append([]cloud.Message{}, msgs...)
+	toolDefs := ToolsFor(a.Mode)
+	prompt := WithModePrompt(msgs, a.Mode)
 	var added []cloud.Message
 
 	for step := 0; step < maxSteps; step++ {
@@ -104,7 +111,7 @@ func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cl
 			// transcript stays valid for the next turn.
 			res := tools.CallResult{Content: "error: cancelled by the user", IsError: true}
 			if ctx.Err() == nil {
-				res = tools.Execute(ctx, call.Function.Name, call.Function.Arguments, a.Root, a.Approver)
+				res = tools.ExecuteWith(ctx, call.Function.Name, call.Function.Arguments, a.Root, a.Approver, tools.Options{Mode: a.Mode})
 			}
 			if h.OnToolResult != nil {
 				h.OnToolResult(call, res)

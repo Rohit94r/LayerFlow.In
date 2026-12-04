@@ -7,6 +7,11 @@ A coding agent for your terminal, connected to your LayerFlow projects.
 - **Coding agent TUI** — streaming answers, tool-call cards, diffs for every edit
 - **Approval before action** — reads inside the project run freely; every write
   (shown as a diff) and every command needs Allow / Allow for session / Deny
+- **Plan and Build modes** — Plan mode is read-only: the agent only gets read
+  tools (files, grep, `git_status` / `git_diff` / `git_log`) and answers with a
+  plan (goal, affected files, steps, acceptance checks). Build mode (the
+  default) applies approved edits. `shift+tab`, `/plan`, `/build` or
+  `lf --plan` / `lf chat --plan`
 - **Confined to the project** — no tool can read or write outside the project
   folder (symlinks, `..`, absolute and Windows drive/UNC paths are rejected)
 - **Project context** — `lf link` / `lf init` connect a folder to a LayerFlow
@@ -110,8 +115,8 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 
 | Command | Description |
 |---------|-------------|
-| `lf` | Coding agent TUI in the current project |
-| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands) |
+| `lf` | Coding agent TUI in the current project (`--plan` starts in Plan mode) |
+| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands; `--plan` read-only plan) |
 | `lf link [projectId]` | Link this folder to a LayerFlow project (`.layerflow/project.json`) |
 | `lf init [name]` | Create a project for this folder and link it |
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
@@ -249,12 +254,16 @@ volume gets a site deindexed.
 | `Ctrl+N` | New session |
 | `Ctrl+S` | Switch session |
 | `Ctrl+K` | Commands |
+| `Shift+Tab` | Toggle Plan (read-only) / Build mode — shown in the status bar |
 | `Ctrl+O` | Switch model |
 | `Ctrl+T` | Switch theme |
 | `Ctrl+E` | Write the message in `$EDITOR` |
 | `PgUp` / `PgDn`, `End` | Scroll the conversation / jump to the bottom |
 | `Ctrl+?` | All key bindings |
 | `Ctrl+C` | Quit |
+
+Commands can also be typed in the message box: `/plan`, `/build`, `/mode`
+(toggle) and `/compact`.
 
 ## Configuration
 

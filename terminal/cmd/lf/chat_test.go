@@ -105,7 +105,7 @@ func TestHeadlessNonInteractiveRefusesCommands(t *testing.T) {
 	env := testEnv(t, f)
 	var out, info bytes.Buffer
 
-	err := runHeadless(context.Background(), env, &tools.Approver{}, "", "make a marker", &out, &info)
+	err := runHeadless(context.Background(), env, &tools.Approver{}, headlessRun{sessionID: "", query: "make a marker"}, &out, &info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestHeadlessYesApprovesAndContinuesSession(t *testing.T) {
 	env := testEnv(t, f)
 	var out, info bytes.Buffer
 
-	if err := runHeadless(context.Background(), env, &tools.Approver{AutoYes: true}, "", "write out.txt", &out, &info); err != nil {
+	if err := runHeadless(context.Background(), env, &tools.Approver{AutoYes: true}, headlessRun{sessionID: "", query: "write out.txt"}, &out, &info); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(env.root, "out.txt")); err != nil || string(data) != "hi\n" {
@@ -151,7 +151,7 @@ func TestHeadlessYesApprovesAndContinuesSession(t *testing.T) {
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("sessions = %v, %v", sessions, err)
 	}
-	if err := runHeadless(context.Background(), env, &tools.Approver{}, sessions[0].ID, "still there?", &out, &info); err != nil {
+	if err := runHeadless(context.Background(), env, &tools.Approver{}, headlessRun{sessionID: sessions[0].ID, query: "still there?"}, &out, &info); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Still there.") {

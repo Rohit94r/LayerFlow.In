@@ -26,6 +26,8 @@ func init() {
 	_ = Register(&EditFileTool{})
 	_ = Register(&RunCommandTool{})
 	_ = Register(&GitStatusTool{})
+	_ = Register(&GitDiffTool{})
+	_ = Register(&GitLogTool{})
 	_ = Register(&GitPullTool{})
 	_ = Register(&GitPushTool{})
 }
@@ -660,6 +662,14 @@ func capList(items []string, n int) []string {
 	}
 	out := append([]string{}, items[:n]...)
 	return append(out, fmt.Sprintf("[truncated: %d more]", len(items)-n))
+}
+
+// headCap keeps the start of long output (diffs, logs).
+func headCap(s string) string {
+	if len(s) <= maxOutputBytes {
+		return s
+	}
+	return s[:maxOutputBytes] + fmt.Sprintf("\n[truncated: showing the first %d of %d bytes]", maxOutputBytes, len(s))
 }
 
 // tailCap keeps the end of long command output, where errors usually are.

@@ -17,6 +17,7 @@ import (
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/session"
 	"github.com/layerflow/terminal/internal/storage"
+	"github.com/layerflow/terminal/internal/tools"
 )
 
 var (
@@ -42,7 +43,11 @@ commands, each write and command only after you approve it. Link the folder to
 a LayerFlow project (lf link / lf init) to share its brief and memories with
 the web app and cloud agents.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runTUI("", "")
+		opts := chatOptions{}
+		if plan, _ := cmd.Flags().GetBool("plan"); plan {
+			opts.mode = tools.ModePlan
+		}
+		return runTUI(opts)
 	},
 }
 
@@ -52,6 +57,7 @@ func Execute() error {
 }
 
 func init() {
+	rootCmd.Flags().Bool("plan", false, "Start in Plan mode: read-only, the agent proposes a plan (shift+tab switches to Build)")
 	rootCmd.AddCommand(
 		newChatCmd(),
 		newConfigCmd(),
@@ -86,7 +92,11 @@ func newChatCmd() *cobra.Command {
 
 With a message, run the agent once and print the answer. Writes and commands
 are confirmed on the terminal. With -n (non-interactive) nothing is ever
-confirmed: writes and commands are refused unless you pass --yes.`,
+confirmed: writes and commands are refused unless you pass --yes.
+
+With --plan the agent works read-only: it only gets read tools and answers
+with a plan (affected files, steps, acceptance checks) instead of edits.
+Build mode (the default) applies approved changes.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts := chatOptions{}
@@ -95,6 +105,9 @@ confirmed: writes and commands are refused unless you pass --yes.`,
 			opts.sessionID, _ = cmd.Flags().GetString("id")
 			opts.nonInteractive, _ = cmd.Flags().GetBool("non-interactive")
 			opts.yes, _ = cmd.Flags().GetBool("yes")
+			if plan, _ := cmd.Flags().GetBool("plan"); plan {
+				opts.mode = tools.ModePlan
+			}
 			if len(args) > 0 {
 				opts.query = args[0]
 			}
@@ -107,6 +120,7 @@ confirmed: writes and commands are refused unless you pass --yes.`,
 	cmd.Flags().String("id", "", "Session ID to continue (with a message)")
 	cmd.Flags().BoolP("non-interactive", "n", false, "Never prompt; refuse writes and commands unless --yes")
 	cmd.Flags().Bool("yes", false, "Approve every write and command without asking (use with care)")
+	cmd.Flags().Bool("plan", false, "Plan mode: read-only tools only; the agent answers with a plan (affected files, steps, acceptance checks) and changes nothing")
 
 	return cmd
 }

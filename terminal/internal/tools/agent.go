@@ -178,10 +178,21 @@ type CallResult struct {
 	Path    string // file tools: target relative to the project root
 }
 
+// Options tune one Execute call.
+type Options struct {
+	// Mode ModePlan refuses everything but reads, without asking.
+	Mode Mode
+}
+
 // Execute plans, approves and runs one tool call from the model. Failures are
 // reported in the result (the model needs to see them), never as a Go error.
 // root is the project root every path is confined to.
 func Execute(ctx context.Context, name, rawArgs, root string, approver *Approver) CallResult {
+	return ExecuteWith(ctx, name, rawArgs, root, approver, Options{})
+}
+
+// ExecuteWith is Execute with options (mode, checkpoints).
+func ExecuteWith(ctx context.Context, name, rawArgs, root string, approver *Approver, opts Options) CallResult {
 	tool, err := Get(name)
 	if err != nil {
 		return CallResult{Content: "error: unknown tool " + name, IsError: true}
@@ -198,6 +209,11 @@ func Execute(ctx context.Context, name, rawArgs, root string, approver *Approver
 	plan, err := tool.Plan(req)
 	if err != nil {
 		return CallResult{Content: "error: " + err.Error(), IsError: true}
+	}
+	if opts.Mode == ModePlan && (!AllowedIn(opts.Mode, tool.Spec()) || plan.Risk != RiskRead) {
+		res := planModeRefusal(plan.Description)
+		res.Path = plan.Path
+		return res
 	}
 	if !approver.Allow(ctx, tool.Spec(), plan) {
 		return CallResult{

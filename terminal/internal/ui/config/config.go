@@ -64,6 +64,8 @@ type Config struct {
 	JobID string `json:"jobId,omitempty"`
 	// ProjectName is the linked LayerFlow project shown in the status bar.
 	ProjectName string `json:"projectName,omitempty"`
+	// Mode is the agent mode shown in the status bar: "plan" or "build".
+	Mode string `json:"mode,omitempty"`
 }
 
 var current *Config

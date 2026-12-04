@@ -54,6 +54,8 @@ type State struct {
 	SystemPrompt string
 	JobID        string
 	Policy       tools.PolicyMap
+	// Mode is the starting mode (Build unless lf --plan).
+	Mode tools.Mode
 	// Recorder journals sessions and messages for cloud sync (nil: off).
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
@@ -79,6 +81,7 @@ func NewApp(st *State) *uiapp.App {
 		},
 		JobID:       st.JobID,
 		ProjectName: st.ProjectName,
+		Mode:        st.Mode.String(),
 	}
 	uiconfig.Set(cfg)
 
@@ -95,6 +98,7 @@ func NewApp(st *State) *uiapp.App {
 		permissions: perms,
 	}
 	svc.approver = &tools.Approver{Policy: st.Policy, Prompt: svc.askUser}
+	svc.mode.Store(int32(st.Mode))
 
 	return &uiapp.App{
 		Sessions:    sessA,
@@ -572,6 +576,7 @@ type agentService struct {
 
 	active sync.Map // sessionID → context.CancelFunc
 	busy   atomic.Int32
+	mode   atomic.Int32 // tools.Mode for the next run
 }
 
 func (a *agentService) modelID() string {
@@ -591,6 +596,18 @@ func (a *agentService) Update(name uiconfig.AgentName, modelID uimodels.ModelID)
 	ag.Model = modelID
 	a.cfg.Agents[name] = ag
 	return uimodels.KnownModel(modelID), nil
+}
+
+func (a *agentService) Mode() string { return tools.Mode(a.mode.Load()).String() }
+
+func (a *agentService) SetMode(mode string) error {
+	m, err := tools.ParseMode(mode)
+	if err != nil {
+		return err
+	}
+	a.mode.Store(int32(m))
+	a.cfg.Mode = m.String()
+	return nil
 }
 
 func (a *agentService) IsBusy() bool {
@@ -678,6 +695,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 	msgs = append(msgs, history...)
 	msgs = append(msgs, cloud.Message{Role: "user", Content: prompt})
 
+	mode := tools.Mode(a.mode.Load())
 	runCtx, cancel := context.WithCancel(context.Background())
 	a.active.Store(sessionID, cancel)
 	a.busy.Add(1)
@@ -685,7 +703,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 	out := make(chan uiagent.AgentEvent, 1)
 	go func() {
 		defer close(out)
-		final := a.run(runCtx, sessionID, model, msgs)
+		final := a.run(runCtx, sessionID, model, mode, msgs)
 		cancel()
 		a.active.Delete(sessionID)
 		a.busy.Add(-1)
@@ -708,7 +726,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 }
 
 // run drives one agent run and returns the last assistant message.
-func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []cloud.Message) uimsg.Message {
+func (a *agentService) run(ctx context.Context, sessionID, model string, mode tools.Mode, msgs []cloud.Message) uimsg.Message {
 	// Persistence uses its own context: a cancel must not lose what happened.
 	bg := context.Background()
 	var cur, toolMsg *uimsg.Message
@@ -747,6 +765,7 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []
 		Approver:  a.approver,
 		ProjectID: a.st.ProjectID,
 		JobID:     a.st.JobID,
+		Mode:      mode,
 	}
 	_, err := ag.Run(ctx, msgs, agent.Handlers{
 		OnDelta: func(d string) {

@@ -271,6 +271,52 @@ func TestReadsInsideRootDoNotAsk(t *testing.T) {
 	}
 }
 
+// SetMode("plan") makes the next run read-only: only read tools are sent and
+// a write is refused without asking; "build" restores the full tool set.
+func TestPlanModeAppliesToNextRun(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "write_file", `{"path":"x.txt","content":"x"}`), usage},
+		[]string{text("Plan: …"), usage},
+		[]string{text("ok"), usage},
+	)
+	asked := e.answer(t, permission.ActionAllow)
+	svc := e.app.CoderAgent
+	if svc.Mode() != "build" {
+		t.Fatalf("default mode = %q", svc.Mode())
+	}
+	if err := svc.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t, "plan x")
+	if _, err := os.Stat(filepath.Join(e.root, "x.txt")); !os.IsNotExist(err) {
+		t.Fatal("plan mode wrote a file")
+	}
+	if len(*asked) != 0 {
+		t.Errorf("plan mode asked %d time(s)", len(*asked))
+	}
+	toolNames := func(req map[string]any) string {
+		var names []string
+		for _, raw := range req["tools"].([]any) {
+			names = append(names, raw.(map[string]any)["function"].(map[string]any)["name"].(string))
+		}
+		return strings.Join(names, ",")
+	}
+	if got := toolNames(e.gw.requests[0]); strings.Contains(got, "write_file") || strings.Contains(got, "run_command") {
+		t.Errorf("plan run offered %s", got)
+	}
+
+	if err := svc.SetMode("build"); err != nil || svc.Mode() != "build" {
+		t.Fatalf("SetMode(build): %v", err)
+	}
+	e.run(t, "now build")
+	if got := toolNames(e.gw.requests[2]); !strings.Contains(got, "write_file") {
+		t.Errorf("build run tools = %s", got)
+	}
+	if err := svc.SetMode("nonsense"); err == nil {
+		t.Error("SetMode accepted an unknown mode")
+	}
+}
+
 func TestRunWithoutClientExplainsLogin(t *testing.T) {
 	e := newTestEnv(t)
 	e.app.CoderAgent.(*agentService).st.Client = nil

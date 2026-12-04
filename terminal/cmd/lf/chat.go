@@ -29,17 +29,20 @@ type chatOptions struct {
 	provider       string
 	sessionID      string
 	nonInteractive bool
-	yes            bool // --yes: approve every write and command without asking
+	yes            bool       // --yes: approve every write and command without asking
+	mode           tools.Mode // --plan: read-only Plan mode
 }
 
 // runTUI opens the coding agent TUI in the current project.
-func runTUI(model, provider string) error {
-	env, err := openAgentEnv(context.Background(), model, provider, os.Stderr)
+func runTUI(opts chatOptions) error {
+	env, err := openAgentEnv(context.Background(), opts.model, opts.provider, os.Stderr)
 	if err != nil {
 		return err
 	}
 	defer env.close()
-	return ui.Run(buildVersion, env.backendState())
+	st := env.backendState()
+	st.Mode = opts.mode
+	return ui.Run(buildVersion, st)
 }
 
 // runChat runs `lf chat`. Without a message it opens the TUI. With one it
@@ -51,7 +54,7 @@ func runChat(opts chatOptions) error {
 		if opts.nonInteractive {
 			return errors.New("non-interactive chat needs a message: lf chat -n \"your message\"")
 		}
-		return runTUI(opts.model, opts.provider)
+		return runTUI(opts)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -69,12 +72,20 @@ func runChat(opts chatOptions) error {
 	if !opts.nonInteractive && isTerminal(os.Stdin) {
 		approver.Prompt = terminalApproval(os.Stdin, os.Stderr)
 	}
-	return runHeadless(ctx, env, approver, opts.sessionID, query, os.Stdout, os.Stderr)
+	return runHeadless(ctx, env, approver, headlessRun{sessionID: opts.sessionID, query: query, mode: opts.mode}, os.Stdout, os.Stderr)
+}
+
+// headlessRun is one `lf chat "message"` request.
+type headlessRun struct {
+	sessionID string // continue this session ("" = new)
+	query     string
+	mode      tools.Mode
 }
 
 // runHeadless runs one agent request, streams the answer to out and
 // persists (and syncs) the exchange.
-func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, sessionID, query string, out, info io.Writer) error {
+func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, run headlessRun, out, info io.Writer) error {
+	sessionID, query := run.sessionID, run.query
 	store := env.store
 	var sess *session.Session
 	var err error
@@ -112,6 +123,10 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, s
 		Approver:  approver,
 		ProjectID: env.projectID(),
 		JobID:     env.jobID,
+		Mode:      run.mode,
+	}
+	if run.mode == tools.ModePlan {
+		fmt.Fprintln(info, "  (plan mode: read-only — the agent proposes a plan and changes nothing)")
 	}
 	var usage cloud.Usage
 	added, runErr := ag.Run(ctx, msgs, agent.Handlers{

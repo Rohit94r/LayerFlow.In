@@ -17,6 +17,8 @@ type Command struct {
 	Title       string
 	Description string
 	Handler     func(cmd Command) tea.Cmd
+	// Args holds the words after a slash command ("/undo all" → ["all"]).
+	Args []string
 }
 
 func (ci Command) Render(selected bool, width int) string {

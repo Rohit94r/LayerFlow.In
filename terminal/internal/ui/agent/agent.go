@@ -45,4 +45,10 @@ type Service interface {
 	IsBusy() bool
 	Update(agentName config.AgentName, modelID models.ModelID) (models.Model, error)
 	Summarize(ctx context.Context, sessionID string) error
+	// Mode is the working mode for the next run: "plan" (read-only) or
+	// "build" (approved writes and commands).
+	Mode() string
+	// SetMode switches the mode for later runs; a running turn keeps the
+	// mode it started with.
+	SetMode(mode string) error
 }
