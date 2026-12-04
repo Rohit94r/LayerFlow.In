@@ -122,6 +122,7 @@ function toAgentDto(row: AgentRow): Agent {
     metrics: safeAgentMetrics(row.metrics),
     isDemo: row.isDemo,
     projectId: row.projectId ?? null,
+    monitorUrls: row.monitorUrls ?? [],
     lastRunAt: iso(row.lastRunAt),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -370,6 +371,7 @@ agentsRouter.post("/", async (c) => {
     metrics: body.metrics,
     permissions: body.permissions ?? [],
     projectId: body.projectId,
+    monitorUrls: body.monitorUrls,
   });
   const response: CreateAgentResponse = { agent: toAgentDto(agent) };
   return c.json(response, 201);

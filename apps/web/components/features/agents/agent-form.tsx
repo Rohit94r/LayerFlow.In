@@ -39,6 +39,7 @@ import { agentsService } from "@/lib/services/agents";
 import { filesService } from "@/lib/services/files";
 import { cn } from "@/lib/utils";
 import { BASE_TOOLS } from "./tool-defaults";
+import { GithubRepoPicker } from "./github-repo-picker";
 
 type Tool = AgentToolCatalogResponse["tools"][number];
 
@@ -138,6 +139,8 @@ export type AgentFormValues = {
   cron: string;
   timezone: string;
   schedulingEnabled: boolean;
+  projectId: string;
+  monitorUrls: string[];
 };
 
 type Props = {
@@ -152,6 +155,8 @@ type Props = {
   defaultTemplateKey?: string;
   /** Create only — attach the new agent to this project (from ?projectId=). */
   project?: { id: string; name: string } | null;
+  /** Workspace projects, for attaching the agent (GitHub monitors need one). */
+  projects?: Array<{ id: string; name: string }>;
 };
 
 export function AgentForm({
@@ -163,6 +168,7 @@ export function AgentForm({
   initial,
   defaultTemplateKey = "common_assistant",
   project = null,
+  projects = [],
 }: Props) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -183,6 +189,8 @@ export function AgentForm({
       Intl.DateTimeFormat().resolvedOptions().timeZone ??
       "UTC",
   );
+  const [projectId, setProjectId] = useState(project?.id ?? initial.projectId ?? "");
+  const [monitorUrlsText, setMonitorUrlsText] = useState((initial.monitorUrls ?? []).join("\n"));
   const [schedulingEnabled, setSchedulingEnabled] = useState(
     initial.schedulingEnabled ?? false,
   );
@@ -195,6 +203,9 @@ export function AgentForm({
     () => templates.find((t) => t.key === templateKey) ?? templates[0] ?? null,
     [templates, templateKey],
   );
+  const needsRepo =
+    Boolean(template?.requires?.includes("github_repo")) || selectedTools.some((t) => t.startsWith("github_"));
+  const needsUrls = Boolean(template?.requires?.includes("monitor_urls")) || selectedTools.includes("website_check");
 
   /**
    * Tools that write, execute, or delegate. Shown as a warning because this
@@ -258,6 +269,19 @@ export function AgentForm({
       return;
     }
 
+    const monitorUrls = monitorUrlsText
+      .split(/\s+/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (needsUrls && monitorUrls.length === 0) {
+      setError("List at least one URL for the Website Monitor to check.");
+      return;
+    }
+    if (needsRepo && !projectId) {
+      setError("Attach this agent to a project: its GitHub repository is bound to the project.");
+      return;
+    }
+
     setSaving(true);
     setError(null);
 
@@ -287,7 +311,8 @@ export function AgentForm({
             extraContext: context,
           },
           permissions: template?.permissions ?? [],
-          ...(project ? { projectId: project.id } : {}),
+          ...(projectId ? { projectId } : {}),
+          ...(monitorUrls.length ? { monitorUrls } : {}),
         } satisfies CreateAgentRequest & { projectId?: string });
 
         if (resume) {
@@ -323,6 +348,8 @@ export function AgentForm({
           scheduleCron: schedulingEnabled ? cron.trim() : null,
           scheduleTz: schedulingEnabled ? timezone : null,
           schedulingEnabled,
+          projectId: projectId || null,
+          monitorUrls,
         };
         await agentsService.update(agentId, body);
         router.push(`/agents/${agentId}`);
@@ -467,6 +494,46 @@ export function AgentForm({
           </Field>
         </div>
       </section>
+
+      {/* ── What it watches: project / repository / URLs ─────────────── */}
+      {needsRepo || needsUrls || projects.length > 0 ? (
+        <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm md:p-6">
+          <h2 className="text-sm font-semibold tracking-tight text-ink">What it watches</h2>
+          <div className="mt-4 space-y-4">
+            {projects.length > 0 || needsRepo ? (
+              <Field
+                label="Project"
+                hint={needsRepo ? "Required: the agent reads the GitHub repository bound to this project." : "Optional: its runs show up on the project page."}
+              >
+                <Select aria-label="Project" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                  <option value="">No project</option>
+                  {[...(project && !projects.some((p) => p.id === project.id) ? [project] : []), ...projects].map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
+            {needsRepo && projectId ? <GithubRepoPicker projectId={projectId} /> : null}
+            {needsUrls ? (
+              <Field
+                label="Permitted URLs"
+                hint="One per line, at most 10. The agent can check only these; private and internal addresses are refused."
+              >
+                <Textarea
+                  aria-label="Permitted URLs"
+                  rows={3}
+                  value={monitorUrlsText}
+                  onChange={(e) => setMonitorUrlsText(e.target.value)}
+                  placeholder={"https://example.com/\nhttps://status.example.com/health"}
+                  className="font-mono"
+                />
+              </Field>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {/* ── Capabilities ─────────────────────────────────────────────── */}
       <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm md:p-6">

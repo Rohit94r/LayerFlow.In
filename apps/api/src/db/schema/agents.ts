@@ -91,6 +91,11 @@ export const agents = pgTable(
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     /** V1 shared context: the project this agent works for (null = workspace-wide). */
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /**
+     * Website Monitor: the only URLs `website_check` may fetch for this agent
+     * (at most 10, http/https, still SSRF-guarded on every request).
+     */
+    monitorUrls: text("monitor_urls").array().notNull().default([]),
     ...timestamps,
   },
   (t) => [
@@ -436,6 +441,35 @@ export const agentNotifications = pgTable(
     index("agent_notifications_agent_idx").on(t.agentId),
     index("agent_notifications_workspace_status_idx").on(t.workspaceId, t.status),
   ],
+);
+
+/**
+ * One `website_check` result: what a permitted URL answered and a hash of its
+ * body, so the next check can say "changed" and the report can show uptime.
+ */
+export const agentWebsiteSnapshots = pgTable(
+  "agent_website_snapshots",
+  {
+    id: idColumn("aws"),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    runId: text("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
+    url: text("url").notNull(),
+    /** null when the request failed before a response (DNS, timeout, refused). */
+    statusCode: integer("status_code"),
+    up: boolean("up").notNull(),
+    responseMs: integer("response_ms"),
+    /** sha256 of the response body; null when there was no body to hash. */
+    contentHash: text("content_hash"),
+    bytes: integer("bytes"),
+    error: text("error"),
+    ...createdAtOnly,
+  },
+  (t) => [index("agent_website_snapshots_agent_url_idx").on(t.agentId, t.url, t.createdAt)],
 );
 
 export type AgentRow = typeof agents.$inferSelect;

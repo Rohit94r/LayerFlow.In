@@ -33,6 +33,7 @@ import { AGENTS_PAUSED_MESSAGE, isAgentsPaused } from "../../jobs/platform-flags
 import { enqueue } from "../../jobs/queues";
 import { AppError } from "../../middleware/app-error";
 import { recordActivity } from "../workspace/activity";
+import { cleanMonitorUrls } from "./monitor-urls";
 import { isServerAgentTool } from "./spec";
 import { AGENT_MARKETPLACE_TEMPLATES } from "./templates";
 
@@ -159,12 +160,14 @@ export async function createAgent(
     metrics?: Partial<AgentMetrics>;
     permissions?: AgentPermissionDefinition[];
     projectId?: string | null;
+    monitorUrls?: string[];
   },
 ): Promise<AgentRow> {
   // Validate before writing anything: a bad cron used to leave an orphan
   // agent behind a 500.
   assertValidSchedule(input.scheduleCron, input.scheduleTz);
   if (input.projectId) await assertProjectInWorkspace(workspaceId, input.projectId);
+  const monitorUrls = cleanMonitorUrls(input.monitorUrls);
 
   const agent = await db.transaction(async (tx) => {
     const [row] = await tx
@@ -188,6 +191,7 @@ export async function createAgent(
         onboarding: input.onboarding ?? {},
         metrics: normalizeMetrics(input.metrics),
         projectId: input.projectId ?? null,
+        monitorUrls,
       })
       .returning();
 
@@ -256,6 +260,7 @@ export async function updateAgent(
     metrics: Partial<AgentMetrics>;
     status: "active" | "paused";
     projectId: string | null;
+    monitorUrls: string[];
   }>,
 ): Promise<AgentRow | null> {
   const current = await getAgent(workspaceId, id);
@@ -290,6 +295,7 @@ export async function updateAgent(
   if (input.metrics !== undefined) patch.metrics = normalizeMetrics(input.metrics);
   if (input.status !== undefined) patch.status = input.status;
   if (input.projectId !== undefined) patch.projectId = input.projectId;
+  if (input.monitorUrls !== undefined) patch.monitorUrls = cleanMonitorUrls(input.monitorUrls);
 
   const rows = await db
     .update(agents)

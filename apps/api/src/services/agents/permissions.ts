@@ -42,6 +42,18 @@ const PERMISSION_CATALOG: Record<string, { label: string; category: string; defa
   // Measured page audits: read-only network reads through the SSRF guard.
   audit_page:    { label: "Audit a page",      category: "Read",        defaultLevel: "allow_always" },
   compare_sites: { label: "Compare sites",     category: "Read",        defaultLevel: "allow_always" },
+  // V1 developer monitors. Read-only by construction: GitHub tools read the
+  // project's bound repository with a read-only token; the rest are fixed-host
+  // or SSRF-guarded GETs (OSV's query is a POST that changes nothing).
+  github_list_issues:        { label: "Read GitHub issues",        category: "GitHub",     defaultLevel: "allow_always" },
+  github_list_pull_requests: { label: "Read GitHub pull requests", category: "GitHub",     defaultLevel: "allow_always" },
+  github_list_workflow_runs: { label: "Read GitHub Actions runs",  category: "GitHub",     defaultLevel: "allow_always" },
+  github_get_file:           { label: "Read a repository file",    category: "GitHub",     defaultLevel: "allow_always" },
+  github_dependabot_alerts:  { label: "Read Dependabot alerts",    category: "GitHub",     defaultLevel: "allow_always" },
+  npm_latest_version:        { label: "Check npm versions",        category: "Read",       defaultLevel: "allow_always" },
+  osv_query:                 { label: "Check OSV advisories",      category: "Read",       defaultLevel: "allow_always" },
+  rss_feed:                  { label: "Read RSS/Atom feeds",       category: "Read",       defaultLevel: "allow_always" },
+  website_check:             { label: "Check permitted URLs",      category: "Monitoring", defaultLevel: "allow_always" },
 
   // Network side effects -- explicit approval required
   deploy:        { label: "Deploy code",       category: "Network",     defaultLevel: "blocked" },

@@ -117,6 +117,8 @@ export const agentSchema = z.object({
   lastRunAt: timestampSchema.nullish(),
   /** V1: the project this agent works for (null = workspace-wide). */
   projectId: idSchema.nullish(),
+  /** Website Monitor: the only URLs `website_check` may fetch. */
+  monitorUrls: z.array(z.string()).default([]),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
 });
@@ -331,6 +333,8 @@ export const createAgentRequestSchema = z.object({
   permissions: z.array(agentPermissionDefinitionSchema).max(24).optional(),
   /** V1: attach the agent to a project in the caller's workspace (null detaches on PATCH). */
   projectId: idSchema.nullish(),
+  /** V1 Website Monitor: permitted http(s) URLs, at most 10. */
+  monitorUrls: z.array(z.string().url().max(2_000)).max(10).optional(),
 });
 export type CreateAgentRequest = z.infer<typeof createAgentRequestSchema>;
 
@@ -543,3 +547,56 @@ export const setAgentScheduleResponseSchema = z.object({
 export type SetAgentScheduleResponse = z.infer<
   typeof setAgentScheduleResponseSchema
 >;
+
+// ── Read-only GitHub integration (V1, PRODUCT-V1 §2 P1) ────────────────────
+//
+// Lives with the agent contracts because cloud agents are its only consumer:
+// a workspace saves one fine-grained, read-only token, and a project binds one
+// repository that its agents may read.
+
+/** GET/PUT /api/integrations/github — never carries the token itself. */
+export const githubIntegrationStatusSchema = z.object({
+  connected: z.boolean(),
+  login: z.string().nullable(),
+  /** Last 4 characters of the token, for recognising it. */
+  tokenHint: z.string().nullable(),
+  /** What the token could read on `testedRepo` when it was saved. */
+  permissions: z.record(z.string(), z.boolean()),
+  testedRepo: z.string().nullable(),
+  tokenExpiresAt: timestampSchema.nullable(),
+  lastValidatedAt: timestampSchema.nullable(),
+  /** The read-only permissions to create the token with. */
+  requiredPermissions: z.array(z.object({ key: z.string(), label: z.string() })),
+});
+export type GithubIntegrationStatus = z.infer<typeof githubIntegrationStatusSchema>;
+
+/** PUT /api/integrations/github */
+export const saveGithubTokenRequestSchema = z.object({
+  token: z.string().min(20).max(300),
+  /** owner/name to test read access against; defaults to the first repo the token can see. */
+  testRepo: z.string().max(140).nullish(),
+});
+export type SaveGithubTokenRequest = z.infer<typeof saveGithubTokenRequestSchema>;
+
+/** GET /api/integrations/github/repos — the repo picker. */
+export const githubRepoListResponseSchema = z.object({
+  repos: z.array(
+    z.object({ fullName: z.string(), defaultBranch: z.string().nullable(), private: z.boolean() }),
+  ),
+});
+export type GithubRepoListResponse = z.infer<typeof githubRepoListResponseSchema>;
+
+/** GET/PUT /api/projects/:id/github-repo */
+export const projectGithubRepoSchema = z.object({
+  projectId: idSchema,
+  githubRepo: z.string().nullable(),
+  defaultBranch: z.string().nullable(),
+});
+export type ProjectGithubRepo = z.infer<typeof projectGithubRepoSchema>;
+
+export const setProjectGithubRepoRequestSchema = z.object({
+  /** "owner/name", or null to unbind. */
+  repo: z.string().max(140).nullable(),
+  defaultBranch: z.string().max(200).nullish(),
+});
+export type SetProjectGithubRepoRequest = z.infer<typeof setProjectGithubRepoRequestSchema>;

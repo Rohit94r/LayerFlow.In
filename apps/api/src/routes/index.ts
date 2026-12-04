@@ -32,6 +32,7 @@ import { activityRouter } from "./workspace/activity";
 import { domainsRouter } from "./workspace/domains";
 import { foldersRouter } from "./workspace/folders";
 import { projectsRouter } from "./workspace/projects";
+import { githubIntegrationRouter, projectGithubRepoRouter } from "./integrations/github";
 import { workspacesRouter } from "./workspace/workspaces";
 import { syncRouter } from "./sync/sync";
 import { terminalRouter } from "./terminal/terminal";
@@ -88,6 +89,9 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/workspaces", workspacesRouter);
   app.route("/api/domains", domainsRouter);
   app.route("/api/projects", projectsRouter);
+  // V1 read-only GitHub: /api/integrations/github and /api/projects/:id/github-repo.
+  app.route("/api/projects", projectGithubRepoRouter);
+  app.route("/api/integrations/github", githubIntegrationRouter);
   app.route("/api/folders", foldersRouter);
   app.route("/api/activity", activityRouter);
   app.route("/api/prompts", promptsRouter);
