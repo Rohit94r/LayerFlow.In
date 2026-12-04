@@ -28,6 +28,7 @@ import { runsRouter } from "./runs/runs";
 import { searchRouter, similarRouter } from "./search/search";
 import { sessionsRouter } from "./sessions/sessions";
 import { billingRouter } from "./billing/billing";
+import { accountRouter } from "./account/account";
 import { activityRouter } from "./workspace/activity";
 import { domainsRouter } from "./workspace/domains";
 import { foldersRouter } from "./workspace/folders";
@@ -108,6 +109,7 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/files", filesRouter);
   app.route("/api/runs", runsRouter);
   app.route("/api/billing", billingRouter);
+  app.route("/api/account", accountRouter);
   app.route("/api/intelligence", intelligenceRouter);
   app.route("/api/workspace/settings", settingsRouter);
   app.route("/api/routing-rules", routingRulesRouter);
