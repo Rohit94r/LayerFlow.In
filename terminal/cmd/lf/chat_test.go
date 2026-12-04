@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/link"
@@ -126,6 +127,43 @@ func TestHeadlessNonInteractiveRefusesCommands(t *testing.T) {
 	}
 	if entities["session"] != 1 || entities["message"] != 2 {
 		t.Errorf("pushed = %v, want 1 session and 2 messages", entities)
+	}
+}
+
+// lf chat writes a file, lf undo (after confirming) reverts it and says that
+// shell-command changes are not tracked; declining changes nothing.
+func TestUndoAfterHeadlessRun(t *testing.T) {
+	f := &fakeLayerFlow{t: t, turns: [][]string{
+		{callChunk("c1", "write_file", `{"path":"out.txt","content":"hi\n"}`)},
+		{chunk(map[string]any{"content": "Wrote it."})},
+	}}
+	env := testEnv(t, f)
+	var out, info bytes.Buffer
+	if err := runHeadless(context.Background(), env, &tools.Approver{AutoYes: true}, headlessRun{query: "write out.txt"}, &out, &info); err != nil {
+		t.Fatal(err)
+	}
+	cps := checkpoints.New(env.db)
+	no := func() bool { return false }
+	var report bytes.Buffer
+	if err := runUndo(context.Background(), env.store, cps, undoRequest{root: env.root, confirm: no}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(env.root, "out.txt")); err != nil {
+		t.Fatal("declined undo removed the file")
+	}
+	if !strings.Contains(report.String(), "removed   out.txt") || !strings.Contains(report.String(), "Nothing changed") {
+		t.Errorf("preview = %q", report.String())
+	}
+
+	report.Reset()
+	if err := runUndo(context.Background(), env.store, cps, undoRequest{root: env.root}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(env.root, "out.txt")); !os.IsNotExist(err) {
+		t.Error("undo did not remove the file the agent created")
+	}
+	if !strings.Contains(report.String(), "1 file reverted") || !strings.Contains(report.String(), "run_command") {
+		t.Errorf("report = %q", report.String())
 	}
 }
 

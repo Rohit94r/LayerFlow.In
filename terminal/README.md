@@ -12,6 +12,12 @@ A coding agent for your terminal, connected to your LayerFlow projects.
   plan (goal, affected files, steps, acceptance checks). Build mode (the
   default) applies approved edits. `shift+tab`, `/plan`, `/build` or
   `lf --plan` / `lf chat --plan`
+- **Checkpoints and undo** — before every approved write the previous content
+  is saved locally. `lf undo` (or `/undo` in the TUI) reverts the last run's
+  file changes, `--all` the whole session. A file you edited since the agent
+  wrote it is reported as a conflict and never overwritten. If a file changes
+  while its diff waits for approval, the write is refused and the agent
+  re-reads it. Changes made by shell commands (`run_command`) are not tracked.
 - **Confined to the project** — no tool can read or write outside the project
   folder (symlinks, `..`, absolute and Windows drive/UNC paths are rejected)
 - **Project context** — `lf link` / `lf init` connect a folder to a LayerFlow
@@ -124,6 +130,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf sync` | Force push/pull sync |
 | `lf doctor` | Diagnostics |
 | `lf cost` | Token & cost usage |
+| `lf undo [--session id] [--all] [--dry-run] [--yes]` | Revert the agent's file changes from the last run (or the whole session); lists the files and asks first; refuses files you changed since |
 | `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |
 | `lf approve [id]` | Approve a step waiting on you and continue the run |
 | `lf reject [id] --note "…"` | Reject a step (a note is required) |
@@ -263,7 +270,7 @@ volume gets a site deindexed.
 | `Ctrl+C` | Quit |
 
 Commands can also be typed in the message box: `/plan`, `/build`, `/mode`
-(toggle) and `/compact`.
+(toggle), `/undo` (`/undo all` for the whole session) and `/compact`.
 
 ## Configuration
 

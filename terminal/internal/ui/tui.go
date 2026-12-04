@@ -39,6 +39,10 @@ type keyMap struct {
 
 type startCompactSessionMsg struct{}
 
+// undoMsg asks the app to undo the agent's file changes in the current
+// session (handled in Update, where the selected session is current).
+type undoMsg struct{ all bool }
+
 const (
 	quitKey = "q"
 )
@@ -316,6 +320,9 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dialog.CloseCommandDialogMsg:
 		a.showCommandDialog = false
 		return a, nil
+
+	case undoMsg:
+		return a, a.undo(msg.all)
 
 	case startCompactSessionMsg:
 		// Start compacting the current session
@@ -701,6 +708,7 @@ var slashCommands = map[string]string{
 	"/build":   "mode-build",
 	"/mode":    "mode",
 	"/compact": "compact",
+	"/undo":    "undo",
 }
 
 // slashCommand runs a registered command typed as "/name". Anything else
@@ -739,6 +747,22 @@ func (a *appModel) setMode(mode string) tea.Cmd {
 		return util.ReportInfo("Plan mode: read-only — the agent investigates and proposes a plan (shift+tab for Build)")
 	}
 	return util.ReportInfo("Build mode: the agent may edit files and run commands, each with your approval")
+}
+
+// undo reverts the agent's file changes in the current session.
+func (a *appModel) undo(all bool) tea.Cmd {
+	id := a.selectedSession.ID
+	if id == "" {
+		return util.ReportWarn("No active session to undo")
+	}
+	summary, err := a.app.CoderAgent.Undo(context.Background(), id, all)
+	if err != nil {
+		return util.ReportError(err)
+	}
+	if strings.Contains(summary, "conflict") {
+		return util.ReportWarn(summary)
+	}
+	return util.ReportInfo(summary)
 }
 
 func (a *appModel) findCommand(id string) (dialog.Command, bool) {
@@ -1036,6 +1060,16 @@ If there are Cursor rules (in .cursor/rules/ or .cursorrules) or Copilot rules (
 		Description: "The agent may edit files and run commands, each with your approval",
 		Handler: func(cmd dialog.Command) tea.Cmd {
 			return model.setMode("build")
+		},
+	})
+
+	model.RegisterCommand(dialog.Command{
+		ID:          "undo",
+		Title:       "Undo Last Run",
+		Description: "Revert the files the agent changed in its last run (/undo all: the whole session); your later edits are kept",
+		Handler: func(cmd dialog.Command) tea.Cmd {
+			all := len(cmd.Args) > 0 && strings.EqualFold(cmd.Args[0], "all")
+			return util.CmdHandler(undoMsg{all: all})
 		},
 	})
 

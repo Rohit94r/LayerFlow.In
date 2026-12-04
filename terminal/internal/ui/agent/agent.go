@@ -51,4 +51,8 @@ type Service interface {
 	// SetMode switches the mode for later runs; a running turn keeps the
 	// mode it started with.
 	SetMode(mode string) error
+	// Undo reverts the file changes of the session's last run (or, with
+	// all, of the whole session) and returns a one-line summary. Files
+	// changed since the agent wrote them are left alone.
+	Undo(ctx context.Context, sessionID string, all bool) (string, error)
 }

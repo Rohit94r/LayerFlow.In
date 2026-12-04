@@ -69,6 +69,7 @@ func init() {
 		newModelsCmd(),
 		newDoctorCmd(),
 		newCostCmd(),
+		newUndoCmd(),
 		newVersionCmd(),
 		newUpgradeCmd(),
 		newMcpCmd(),

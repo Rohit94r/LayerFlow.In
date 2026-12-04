@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/session"
@@ -124,6 +127,8 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		ProjectID: env.projectID(),
 		JobID:     env.jobID,
 		Mode:      run.mode,
+		// One run per lf chat invocation: lf undo reverts exactly this.
+		Checkpoints: checkpoints.New(env.db).Recorder(env.root, sess.ID, uuid.New().String()),
 	}
 	if run.mode == tools.ModePlan {
 		fmt.Fprintln(info, "  (plan mode: read-only — the agent proposes a plan and changes nothing)")

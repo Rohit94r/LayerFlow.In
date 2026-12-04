@@ -643,7 +643,8 @@ func snapshotPre(path string) *Snapshot {
 func writePlan(root, path, before, after string) *Plan {
 	rel := relToRoot(root, path)
 	verb := "Edit "
-	if _, err := os.Stat(path); err != nil {
+	_, statErr := os.Stat(path)
+	if statErr != nil {
 		verb = "Create "
 	}
 	return &Plan{
@@ -653,6 +654,11 @@ func writePlan(root, path, before, after string) *Plan {
 		Diff:        udiff.Unified("a/"+rel, "b/"+rel, before, after),
 		Snapshots:   []*Snapshot{snapshotPre(path)},
 		GrantKey:    "fs.write",
+		WritesFile:  true,
+		Existed:     statErr == nil,
+		Before:      before,
+		After:       after,
+		absPath:     path,
 	}
 }
 

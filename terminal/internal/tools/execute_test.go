@@ -196,6 +196,95 @@ func TestExecuteReportsBadInput(t *testing.T) {
 	}
 }
 
+// fakeCheckpoints records the changes Execute checkpoints.
+type fakeCheckpoints struct {
+	changes []FileChange
+	err     error
+}
+
+func (f *fakeCheckpoints) Checkpoint(_ context.Context, ch FileChange) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.changes = append(f.changes, ch)
+	return nil
+}
+
+// If the file changes while the approval prompt is open, the approved diff is
+// stale: nothing is written, no checkpoint is saved, and the model is told to
+// re-read the file.
+func TestExecuteRefusesWriteWhenFileChangedDuringApproval(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	mustWrite(t, path, "one\n")
+	cps := &fakeCheckpoints{}
+	ap := &Approver{Prompt: func(context.Context, ApprovalRequest) Decision {
+		mustWrite(t, path, "one\nuser edit\n") // the user saves while the dialog is open
+		return AllowOnce
+	}}
+	res := ExecuteWith(context.Background(), "edit_file", `{"path":"a.txt","edits":[{"old":"one","new":"two"}]}`, dir, ap, Options{Checkpoint: cps})
+	if !res.IsError || !strings.Contains(res.Content, "changed on disk") || !strings.Contains(res.Content, "Read the file again") {
+		t.Fatalf("result = %+v, want a changed-on-disk refusal", res)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "one\nuser edit\n" {
+		t.Errorf("the user's edit was overwritten: %q", data)
+	}
+	if len(cps.changes) != 0 || res.Change != nil {
+		t.Errorf("a checkpoint was saved for a refused write: %+v", cps.changes)
+	}
+
+	// A new file that appears during approval is not clobbered either.
+	ap.Prompt = func(context.Context, ApprovalRequest) Decision {
+		mustWrite(t, filepath.Join(dir, "new.txt"), "theirs\n")
+		return AllowOnce
+	}
+	res = ExecuteWith(context.Background(), "write_file", `{"path":"new.txt","content":"mine\n"}`, dir, ap, Options{Checkpoint: cps})
+	if !res.IsError || !strings.Contains(res.Content, "changed on disk") {
+		t.Fatalf("write over a file created meanwhile: %+v", res)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "new.txt")); string(data) != "theirs\n" {
+		t.Errorf("new.txt = %q", data)
+	}
+}
+
+// An approved write is checkpointed (previous content, or "did not exist")
+// before it happens; if the checkpoint cannot be saved, nothing is written.
+func TestExecuteCheckpointsBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.txt"), "one\n")
+	cps := &fakeCheckpoints{}
+	ap := &Approver{AutoYes: true}
+	ctx := context.Background()
+
+	res := ExecuteWith(ctx, "edit_file", `{"path":"a.txt","edits":[{"old":"one","new":"two"}]}`, dir, ap, Options{Checkpoint: cps})
+	if res.IsError {
+		t.Fatal(res.Content)
+	}
+	res2 := ExecuteWith(ctx, "write_file", `{"path":"sub/b.txt","content":"b\n"}`, dir, ap, Options{Checkpoint: cps})
+	if res2.IsError {
+		t.Fatal(res2.Content)
+	}
+	want := []FileChange{
+		{Path: "a.txt", Existed: true, Before: "one\n", After: "two\n"},
+		{Path: "sub/b.txt", Existed: false, Before: "", After: "b\n"},
+	}
+	if len(cps.changes) != 2 || cps.changes[0] != want[0] || cps.changes[1] != want[1] {
+		t.Errorf("checkpoints = %+v, want %+v", cps.changes, want)
+	}
+	if res.Change == nil || *res.Change != want[0] {
+		t.Errorf("result change = %+v", res.Change)
+	}
+
+	failing := &fakeCheckpoints{err: os.ErrPermission}
+	res = ExecuteWith(ctx, "write_file", `{"path":"c.txt","content":"c"}`, dir, ap, Options{Checkpoint: failing})
+	if !res.IsError || !strings.Contains(res.Content, "checkpoint") {
+		t.Errorf("result = %+v, want a checkpoint failure", res)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "c.txt")); !os.IsNotExist(err) {
+		t.Error("wrote a file whose checkpoint failed")
+	}
+}
+
 // destructiveSpec/destructivePlan are what git_push with force plans.
 var (
 	destructiveSpec = Spec{Name: "git_push", Risk: RiskDestructive}

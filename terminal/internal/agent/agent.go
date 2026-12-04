@@ -51,6 +51,9 @@ type Agent struct {
 	// (read-only: only read tools are offered, mutations are refused and the
 	// model is asked for a plan instead of edits).
 	Mode tools.Mode
+	// Checkpoints, when set, saves each file's previous state before an
+	// approved write so the run can be undone (internal/checkpoints).
+	Checkpoints tools.Checkpointer
 }
 
 // Tools returns the function definitions sent to the model in Build mode.
@@ -111,7 +114,7 @@ func (a *Agent) Run(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cl
 			// transcript stays valid for the next turn.
 			res := tools.CallResult{Content: "error: cancelled by the user", IsError: true}
 			if ctx.Err() == nil {
-				res = tools.ExecuteWith(ctx, call.Function.Name, call.Function.Arguments, a.Root, a.Approver, tools.Options{Mode: a.Mode})
+				res = tools.ExecuteWith(ctx, call.Function.Name, call.Function.Arguments, a.Root, a.Approver, tools.Options{Mode: a.Mode, Checkpoint: a.Checkpoints})
 			}
 			if h.OnToolResult != nil {
 				h.OnToolResult(call, res)

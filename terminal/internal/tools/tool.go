@@ -71,6 +71,15 @@ type Plan struct {
 	// GrantKey scopes an "allow for session" answer. Empty means the tool
 	// name. All file writes share one key; each command line has its own.
 	GrantKey string
+
+	// File writes (write_file, edit_file): the state the diff was computed
+	// from and the content that will be written. Execute re-checks the file
+	// against Before/Existed just before writing and checkpoints it.
+	WritesFile bool
+	Existed    bool
+	Before     string
+	After      string
+	absPath    string
 }
 
 // Request carries the inputs for a single tool invocation.

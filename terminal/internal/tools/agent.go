@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -176,12 +177,17 @@ type CallResult struct {
 	Denied  bool   // the user (or policy) refused it
 	Diff    string // write tools: the diff that was applied
 	Path    string // file tools: target relative to the project root
+	// Change is the file write that was applied (nil for anything else).
+	Change *FileChange
 }
 
 // Options tune one Execute call.
 type Options struct {
 	// Mode ModePlan refuses everything but reads, without asking.
 	Mode Mode
+	// Checkpoint, when set, saves each file's previous state before an
+	// approved write (for undo). If it fails, the write is refused.
+	Checkpoint Checkpointer
 }
 
 // Execute plans, approves and runs one tool call from the model. Failures are
@@ -224,16 +230,40 @@ func ExecuteWith(ctx context.Context, name, rawArgs, root string, approver *Appr
 		}
 	}
 
+	var change *FileChange
+	if plan.WritesFile {
+		if err := verifyUnchanged(plan); err != nil {
+			if errors.Is(err, errChangedOnDisk) {
+				return changedOnDiskResult(plan)
+			}
+			return CallResult{Content: "error: " + err.Error(), IsError: true, Path: plan.Path}
+		}
+		change = &FileChange{Path: plan.Path, Existed: plan.Existed, Before: plan.Before, After: plan.After}
+		if opts.Checkpoint != nil {
+			if err := opts.Checkpoint.Checkpoint(ctx, *change); err != nil {
+				return CallResult{
+					Content: fmt.Sprintf("error: could not save a checkpoint for %s, so nothing was written: %v", plan.Path, err),
+					IsError: true,
+					Path:    plan.Path,
+				}
+			}
+		}
+	}
+
 	res, err := tool.Execute(ctx, req)
 	if err != nil {
 		return CallResult{Content: "error: " + err.Error(), IsError: true, Path: plan.Path}
 	}
-	return CallResult{
+	out := CallResult{
 		Content: formatResult(res),
 		IsError: res != nil && !res.OK,
 		Diff:    plan.Diff,
 		Path:    plan.Path,
 	}
+	if !out.IsError {
+		out.Change = change
+	}
+	return out
 }
 
 // formatResult serializes a tool result into a compact tool-role string.

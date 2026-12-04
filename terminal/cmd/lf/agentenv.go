@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/link"
@@ -186,5 +187,6 @@ func (e *agentEnv) backendState() *backend.State {
 		Policy:       tools.PolicyFromConfig(e.cfg.Permissions),
 		Recorder:     e.recorder(),
 		AfterTurn:    e.push,
+		Checkpoints:  checkpoints.New(e.db),
 	}
 }

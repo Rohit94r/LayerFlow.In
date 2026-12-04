@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/session"
 	"github.com/layerflow/terminal/internal/storage"
@@ -100,6 +101,7 @@ func newTestEnv(t *testing.T, turns ...[]string) *testEnv {
 		ProjectID:    "proj_1",
 		ProjectName:  "Demo",
 		SystemPrompt: "SYSTEM PROMPT",
+		Checkpoints:  checkpoints.New(db),
 	})
 	return &testEnv{app: app, store: store, root: root, session: sess.ID, gw: gw}
 }
@@ -314,6 +316,36 @@ func TestPlanModeAppliesToNextRun(t *testing.T) {
 	}
 	if err := svc.SetMode("nonsense"); err == nil {
 		t.Error("SetMode accepted an unknown mode")
+	}
+}
+
+// /undo in the TUI reverts the last run's writes through the checkpoints
+// saved during the run.
+func TestUndoRevertsLastRun(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "edit_file", `{"path":"a.txt","edits":[{"old":"one","new":"two"}]}`), usage},
+		[]string{text("Edited."), usage},
+	)
+	if err := os.WriteFile(filepath.Join(e.root, "a.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.answer(t, permission.ActionAllow)
+	e.run(t, "edit a")
+	if data, _ := os.ReadFile(filepath.Join(e.root, "a.txt")); string(data) != "two\n" {
+		t.Fatalf("a.txt = %q", data)
+	}
+	summary, err := e.app.CoderAgent.Undo(context.Background(), e.session, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(e.root, "a.txt")); string(data) != "one\n" {
+		t.Errorf("a.txt after undo = %q", data)
+	}
+	if !strings.Contains(summary, "reverted a.txt") || !strings.Contains(summary, "run_command") {
+		t.Errorf("summary = %q", summary)
+	}
+	if _, err := e.app.CoderAgent.Undo(context.Background(), e.session, false); err == nil {
+		t.Error("a second undo found something to undo")
 	}
 }
 

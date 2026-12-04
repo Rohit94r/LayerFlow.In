@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/session"
 	lfsync "github.com/layerflow/terminal/internal/sync"
@@ -56,6 +57,8 @@ type State struct {
 	Policy       tools.PolicyMap
 	// Mode is the starting mode (Build unless lf --plan).
 	Mode tools.Mode
+	// Checkpoints records file writes for undo (nil: no checkpoints).
+	Checkpoints *checkpoints.Store
 	// Recorder journals sessions and messages for cloud sync (nil: off).
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
@@ -610,6 +613,21 @@ func (a *agentService) SetMode(mode string) error {
 	return nil
 }
 
+// Undo reverts the agent's file changes in a session; see checkpoints.Undo.
+func (a *agentService) Undo(ctx context.Context, sessionID string, all bool) (string, error) {
+	if a.st.Checkpoints == nil {
+		return "", errors.New("undo is not available: no checkpoint store")
+	}
+	if a.IsSessionBusy(sessionID) {
+		return "", errors.New("the agent is still working on this session; cancel it (esc) before undoing")
+	}
+	res, err := a.st.Checkpoints.Undo(ctx, sessionID, checkpoints.Options{All: all})
+	if err != nil {
+		return "", err
+	}
+	return res.Short(), nil
+}
+
 func (a *agentService) IsBusy() bool {
 	return a.busy.Load() > 0
 }
@@ -703,7 +721,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 	out := make(chan uiagent.AgentEvent, 1)
 	go func() {
 		defer close(out)
-		final := a.run(runCtx, sessionID, model, mode, msgs)
+		final := a.run(runCtx, sessionID, newID(), model, mode, msgs)
 		cancel()
 		a.active.Delete(sessionID)
 		a.busy.Add(-1)
@@ -726,7 +744,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 }
 
 // run drives one agent run and returns the last assistant message.
-func (a *agentService) run(ctx context.Context, sessionID, model string, mode tools.Mode, msgs []cloud.Message) uimsg.Message {
+func (a *agentService) run(ctx context.Context, sessionID, runID, model string, mode tools.Mode, msgs []cloud.Message) uimsg.Message {
 	// Persistence uses its own context: a cancel must not lose what happened.
 	bg := context.Background()
 	var cur, toolMsg *uimsg.Message
@@ -766,6 +784,9 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, mode to
 		ProjectID: a.st.ProjectID,
 		JobID:     a.st.JobID,
 		Mode:      mode,
+	}
+	if a.st.Checkpoints != nil {
+		ag.Checkpoints = a.st.Checkpoints.Recorder(a.st.Project, sessionID, runID)
 	}
 	_, err := ag.Run(ctx, msgs, agent.Handlers{
 		OnDelta: func(d string) {
