@@ -55,3 +55,21 @@ CREATE TABLE IF NOT EXISTS agent_website_snapshots (
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS agent_website_snapshots_agent_url_idx ON agent_website_snapshots (agent_id, url, created_at);
+--> statement-breakpoint
+-- Scheduler hardening: a unique occurrence key per scheduled fire, one bounded
+-- retry (attempt), dead-letter marking, and exactly-once claims for the in-app
+-- notification and the chat-thread post. Finished runs are marked as already
+-- notified/posted so nothing is re-sent after the deploy.
+ALTER TABLE ai_agent_runs ADD COLUMN IF NOT EXISTS occurrence_key TEXT;
+--> statement-breakpoint
+ALTER TABLE ai_agent_runs ADD COLUMN IF NOT EXISTS attempt INTEGER NOT NULL DEFAULT 1;
+--> statement-breakpoint
+ALTER TABLE ai_agent_runs ADD COLUMN IF NOT EXISTS dead_lettered_at TIMESTAMPTZ;
+--> statement-breakpoint
+ALTER TABLE ai_agent_runs ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ;
+--> statement-breakpoint
+ALTER TABLE ai_agent_runs ADD COLUMN IF NOT EXISTS chat_posted_at TIMESTAMPTZ;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS ai_agent_runs_occurrence_key_uq ON ai_agent_runs (occurrence_key) WHERE occurrence_key IS NOT NULL;
+--> statement-breakpoint
+UPDATE ai_agent_runs SET notified_at = COALESCE(completed_at, now()), chat_posted_at = COALESCE(completed_at, now()) WHERE status NOT IN ('queued', 'running');

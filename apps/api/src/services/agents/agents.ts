@@ -414,6 +414,12 @@ export async function getAgentRun(workspaceId: string, runId: string) {
   });
 }
 
+export const DUPLICATE_OCCURRENCE_CODE = "duplicate_occurrence";
+
+function duplicateOccurrence(key: string): AppError {
+  return new AppError(409, DUPLICATE_OCCURRENCE_CODE, `A run for scheduled fire ${key} already exists.`);
+}
+
 /**
  * Create a queued run row and enqueue the worker job. Runs execute only in the
  * worker (D8): when the queue is unreachable the run is failed and the caller
@@ -431,8 +437,21 @@ export async function queueAgentRun(input: {
    * its work and cost join that timeline instead of living in isolation.
    */
   jobId?: string | null;
+  /**
+   * Scheduled runs only: `<agentId>:<fire time ms>`. Unique in the table, so
+   * one scheduler fire delivered twice creates one run; the second call gets
+   * 409 `duplicate_occurrence`.
+   */
+  occurrenceKey?: string;
 }) {
   if (await isAgentsPaused()) throw new AppError(503, "agents_paused", AGENTS_PAUSED_MESSAGE);
+  if (input.occurrenceKey) {
+    const seen = await db.query.agentRuns.findFirst({
+      where: eq(agentRuns.occurrenceKey, input.occurrenceKey),
+      columns: { id: true },
+    });
+    if (seen) throw duplicateOccurrence(input.occurrenceKey);
+  }
 
   const agent = await getAgent(input.workspaceId, input.agentId);
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
@@ -474,8 +493,20 @@ export async function queueAgentRun(input: {
       projectId: agent.projectId,
       input: input.content,
       status: "queued",
+      occurrenceKey: input.occurrenceKey ?? null,
     })
+    .onConflictDoNothing()
     .returning();
+  if (!run) {
+    // Lost the race to a concurrent delivery of the same fire: close the job
+    // opened above so it does not sit open with no run in it.
+    await jobService.settleAgentRunJob(
+      { workspaceId: input.workspaceId, jobId, jobAgentId: participant.id },
+      "failed",
+      "duplicate scheduled fire",
+    );
+    throw duplicateOccurrence(input.occurrenceKey ?? "");
+  }
 
   await jobService.recordTransition(jobId, {
     subjectId: participant.id,
@@ -484,12 +515,16 @@ export async function queueAgentRun(input: {
   });
 
   try {
-    await enqueue("agent", {
-      agentRunId: run.id,
-      agentId: input.agentId,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-    });
+    await enqueue(
+      "agent",
+      {
+        agentRunId: run.id,
+        agentId: input.agentId,
+        workspaceId: input.workspaceId,
+        userId: input.userId,
+      },
+      { jobId: `agentrun_${run.id}` },
+    );
   } catch (err) {
     logger.error({ err, agentRunId: run.id }, "agent run could not be queued");
     const message = "The job queue is unavailable, so the run did not start. Try again shortly.";

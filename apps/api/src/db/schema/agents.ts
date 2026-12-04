@@ -169,6 +169,19 @@ export const agentRuns = pgTable(
     cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
     /** Claimed before the summary email is sent, so a run emails once. */
     emailSentAt: timestamp("email_sent_at", { withTimezone: true }),
+    /**
+     * Scheduled runs only: `<agentId>:<fire time ms>`. Unique, so a scheduler
+     * fire delivered twice creates one run.
+     */
+    occurrenceKey: text("occurrence_key"),
+    /** 1 on the first try; a transient failure re-queues the run once (attempt 2). */
+    attempt: integer("attempt").notNull().default(1),
+    /** Set when the run failed for good (after its retry, or on a permanent error). */
+    deadLetteredAt: timestamp("dead_lettered_at", { withTimezone: true }),
+    /** Claimed before the in-app notification is written, so a run notifies once. */
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    /** Claimed before the result is posted to the chat thread, so each run posts once. */
+    chatPostedAt: timestamp("chat_posted_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
@@ -179,6 +192,7 @@ export const agentRuns = pgTable(
     index("ai_agent_runs_status_idx").on(t.status),
     // Phase 2: "show me everything this job did", across all participants.
     index("ai_agent_runs_job_id_idx").on(t.jobId),
+    uniqueIndex("ai_agent_runs_occurrence_key_uq").on(t.occurrenceKey).where(sql`${t.occurrenceKey} IS NOT NULL`),
   ],
 );
 

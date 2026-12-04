@@ -58,12 +58,55 @@ export interface AgentJobPayload {
 /** Fallback when the agent has no model and "auto" is unserviceable. */
 const DEFAULT_AGENT_MODEL = "gpt-4o-mini";
 
+/** BullMQ job id for one attempt of a run: a redelivered add is ignored. */
+export function agentRunJobId(runId: string, attempt = 1): string {
+  return attempt > 1 ? `agentrun_${runId}_a${attempt}` : `agentrun_${runId}`;
+}
+
+/** A run gets this many attempts in total: the first plus one retry. */
+export const MAX_RUN_ATTEMPTS = 2;
+
+/** Wait before the retry: long enough for a provider 429 or a blip to pass. */
+export const RUN_RETRY_DELAY_MS = 60_000;
+
+/** AppError codes that mean "do not try again", whatever their status. */
+const PERMANENT_ERROR_CODES = new Set([
+  "agents_paused",
+  "ai_paused",
+  "budget_exceeded",
+  "job_budget_exceeded",
+  "plan_provider_not_included",
+  "quota_exceeded",
+  "usage_limit",
+]);
+
+const TRANSIENT_MESSAGE =
+  /(429|500|502|503|504)|rate.?limit|too many requests|overloaded|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network|service unavailable|bad gateway/i;
+
+/**
+ * Is this failure worth one more try? Network errors, 5xx and provider 429s
+ * are; a refusal, a budget or a bad request is not. Exported for tests.
+ */
+export function isTransientRunError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const e = err as Error & { status?: unknown; statusCode?: unknown; code?: unknown };
+  if (typeof e.code === "string" && PERMANENT_ERROR_CODES.has(e.code)) return false;
+  const status = typeof e.status === "number" ? e.status : typeof e.statusCode === "number" ? e.statusCode : null;
+  if (status !== null) return status === 429 || status >= 500;
+  return TRANSIENT_MESSAGE.test(e.message);
+}
+
 /**
  * Best-effort run notification. Never throws — a notification failure must
  * not fail the run job. Scheduled runs carry no userId, so fall back to the
  * workspace owner as the recipient.
+ *
+ * At most one in-app notification per run: `notified_at` is claimed in one
+ * conditional UPDATE before the row is written, so a redelivered job, a retry
+ * or a second finish path cannot notify twice. The chat post has its own
+ * per-run claim (chat-bridge).
  */
-async function notifyRunFinished(input: {
+export async function notifyRunFinished(input: {
   runId: string;
   agentId: string;
   agentName: string;
@@ -87,7 +130,17 @@ async function notifyRunFinished(input: {
     });
     const recipientId = input.userId ?? workspace?.ownerUserId ?? null;
     if (!recipientId) return;
-    await createNotification({
+    const [claimed] = await db
+      .update(agentRuns)
+      .set({ notifiedAt: new Date() })
+      .where(and(eq(agentRuns.id, input.runId), isNull(agentRuns.notifiedAt)))
+      .returning({ id: agentRuns.id });
+    if (!claimed) {
+      logger.info({ agentRunId: input.runId }, "run notification already sent");
+      return;
+    }
+    try {
+      await createNotification({
       workspaceId: input.workspaceId,
       userId: recipientId,
       kind: input.status,
@@ -99,7 +152,12 @@ async function notifyRunFinished(input: {
             : `Agent "${input.agentName}" run failed`,
       body: input.message?.slice(0, 300) ?? null,
       agentId: input.agentId,
-    });
+      });
+    } catch (err) {
+      // Release the claim so a later delivery can try again.
+      await db.update(agentRuns).set({ notifiedAt: null }).where(eq(agentRuns.id, input.runId));
+      throw err;
+    }
   } catch (err) {
     logger.warn(
       { agentRunId: input.runId, err: err instanceof Error ? err.message : String(err) },
@@ -514,7 +572,46 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       return;
     }
 
-    const message = err instanceof Error ? err.message : "Agent run failed";
+    const reason = err instanceof Error ? err.message : "Agent run failed";
+    const attempt = run.attempt ?? 1;
+
+    // One bounded retry for a transient failure (network, 5xx, provider 429).
+    // The run goes back to `queued` as attempt 2 with a delay; nothing is
+    // posted, notified, emailed or settled, so the retry has no duplicate
+    // side effects. The update is conditional: a run cancelled or reaped
+    // meanwhile is left alone.
+    if (attempt < MAX_RUN_ATTEMPTS && isTransientRunError(err)) {
+      const next = attempt + 1;
+      const [requeued] = await db
+        .update(agentRuns)
+        .set({ status: "queued", attempt: next, errorMessage: reason.slice(0, 500), heartbeatAt: null })
+        .where(and(eq(agentRuns.id, agentRunId), eq(agentRuns.status, "running"), isNull(agentRuns.cancelRequestedAt)))
+        .returning({ id: agentRuns.id });
+      if (requeued) {
+        await recordAgentStep({
+          agentId, workspaceId, agentRunId,
+          type: "agent.retry_scheduled",
+          title: `Temporary failure: retrying in ${Math.round(RUN_RETRY_DELAY_MS / 1000)}s`,
+          description: reason.slice(0, 240),
+          status: "pending",
+          severity: "warning",
+          data: { error: reason, attempt: next, delayMs: RUN_RETRY_DELAY_MS },
+        });
+        try {
+          await enqueue("agent", payload, { delay: RUN_RETRY_DELAY_MS, jobId: agentRunJobId(agentRunId, next) });
+          logger.warn({ agentRunId, attempt: next, err: reason }, "agent run hit a transient failure; retry queued");
+          return;
+        } catch (queueErr) {
+          logger.error({ agentRunId, err: queueErr }, "agent run retry could not be queued");
+          // Fall through and dead-letter it: the run must not sit in `queued` forever.
+          await db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, agentRunId));
+        }
+      }
+    }
+
+    // Dead letter: the run failed for good. The reason is kept on the row.
+    const attempts = Math.max(attempt, 1);
+    const message = attempts > 1 ? `Failed after ${attempts} attempts: ${reason}` : reason;
 
     try {
       broadcastEvent(agentFailedEvent(agentId, agentRunId, message) as unknown as LayerFlowEvent, { workspaceId });
@@ -522,7 +619,13 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
 
     await db
       .update(agentRuns)
-      .set({ status: "failed", errorMessage: message, runLatencyMs: Date.now() - started, completedAt: new Date() })
+      .set({
+        status: "failed",
+        errorMessage: message,
+        runLatencyMs: Date.now() - started,
+        completedAt: new Date(),
+        deadLetteredAt: new Date(),
+      })
       .where(eq(agentRuns.id, agentRunId));
 
     await recordAgentStep({
@@ -532,7 +635,7 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       description: message.slice(0, 240),
       status: "failed",
       severity: "error",
-      data: { error: message },
+      data: { error: reason, attempts },
     });
 
     await settleAgentRunJob(run, "failed", message.slice(0, 500));

@@ -53,9 +53,12 @@ export function getQueue(): Queue {
 export async function enqueue<T extends object>(
   name: JobName,
   payload: T,
-  opts: { delay?: number } = {},
+  opts: { delay?: number; jobId?: string } = {},
 ): Promise<string> {
   const job = await getQueue().add(name, payload, {
+    // A custom id makes the add idempotent: BullMQ ignores a second add with
+    // an id it still holds. Ids must not contain ":" (BullMQ reserves it).
+    ...(opts.jobId ? { jobId: opts.jobId } : {}),
     // An agent run is claimed exactly once (queued → running), so a BullMQ
     // retry could never re-claim it; retrying would only replay the email.
     attempts: name === "agent" ? 1 : 3,
