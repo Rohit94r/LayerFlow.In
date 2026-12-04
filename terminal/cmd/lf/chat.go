@@ -185,6 +185,8 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		Verify:    run.verify,
 		// One run per lf chat invocation: lf undo reverts exactly this.
 		Checkpoints: checkpoints.New(env.db).Recorder(env.root, sess.ID, uuid.New().String()),
+		Audit:       env.auditLog(),
+		SessionID:   sess.ID,
 	}
 	if run.mode == tools.ModePlan {
 		fmt.Fprintln(info, "  (plan mode: read-only — the agent proposes a plan and changes nothing)")

@@ -217,6 +217,7 @@ func endOnError(ctx context.Context, err error, files []string) Outcome {
 func (a *Agent) runTestsWithApproval(ctx context.Context, command string) TestRun {
 	args, _ := json.Marshal(map[string]any{"command": command, "timeout": 600})
 	res := tools.ExecuteWith(ctx, "run_command", string(args), a.Root, a.Approver, tools.Options{Mode: a.Mode})
+	a.audit("run_command", string(args), res)
 	return TestRun{Passed: !res.IsError, Blocked: res.Denied, Output: res.Content}
 }
 

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -58,6 +59,7 @@ type VerifyResult struct {
 // Log is the append-only audit log backed by SQLite.
 type Log struct {
 	db *sql.DB
+	mu sync.Mutex // serializes Append so concurrent runs cannot fork the chain
 }
 
 // New creates a new audit log on the given database connection.
@@ -90,6 +92,8 @@ func New(db *sql.DB) (*Log, error) {
 
 // Append records a new audit event. The row is hash-chained to the previous entry.
 func (l *Log) Append(session, kind, summary, detail string, metadata any) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	prevHash, err := l.lastHash()
 	if err != nil {
 		return fmt.Errorf("audit: get last hash: %w", err)
@@ -194,8 +198,11 @@ func (l *Log) VerifyChain() (*VerifyResult, error) {
 
 		metaStr := ""
 		if r.Metadata != nil {
-			if s, ok := r.Metadata.(string); ok {
-				metaStr = s
+			switch m := r.Metadata.(type) {
+			case string:
+				metaStr = m
+			case []byte:
+				metaStr = string(m)
 			}
 		}
 		recomputed := computeHash(r.PrevHash, r.Timestamp, r.Session, string(r.Kind), r.Summary, r.Detail, metaStr)

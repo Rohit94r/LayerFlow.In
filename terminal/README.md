@@ -156,7 +156,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
 | `lf logout` | Revoke the key on the server and delete it locally |
 | `lf sync` | Force push/pull sync |
-| `lf doctor` | Diagnostics |
+| `lf doctor [--audit]` | Diagnostics; `--audit` verifies the tool-call audit log's hash chain |
 | `lf cost` | Token & cost usage |
 | `lf sessions [-l N]` | Recent sessions of this project: id, title, updated, last run status |
 | `lf resume [id]` | Reopen a session in the TUI (default: the latest in this project) |
@@ -320,10 +320,19 @@ Commands can also be typed in the message box: `/plan`, `/build`, `/mode`
 Permissions (`permissions:` in the user config) map a tool name, or `all`, to
 `allow`, `ask` or `deny`. `allow` only skips the prompt in an interactive
 session; non-interactive runs (`-n`) still refuse writes and commands unless
-you pass `--yes`. Destructive actions — today a forced `git_push`, which uses
-`--force-with-lease` — are never covered by `allow` or by "allow for session":
-the TUI and `lf chat` ask every time, and `lf chat -n` refuses them unless you
-pass `--yes` explicitly.
+you pass `--yes`. Destructive actions — a forced `git_push` (which uses
+`--force-with-lease`) and `run_command` lines such as `rm -rf`, `git reset
+--hard`, `git clean -f`, `git push --force`, `find -delete`, `sudo` or
+`DROP TABLE` — are never covered by `allow` (including `run_command: allow`)
+or by "allow for session": the TUI and `lf chat` ask every time, and
+`lf chat -n` refuses them unless you pass `--yes` explicitly. Detecting
+destructive command lines is a heuristic over the words of the command; it
+cannot see inside scripts it runs.
+
+Every tool call the agent executes (or that is refused) is appended to the
+local hash-chained audit log (`tool_run` / `tool_deny`, with the session, the
+tool, its path and its arguments, capped at 4 KB). `lf doctor --audit` checks
+the chain.
 - **Link**: `.layerflow/project.json` — written by `lf link` / `lf init`
   (project id, workspace id, name; never secrets).
 

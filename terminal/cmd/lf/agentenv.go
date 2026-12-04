@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/audit"
 	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
@@ -55,6 +56,30 @@ type agentEnv struct {
 	testCommand string
 
 	pushMu gosync.Mutex
+
+	auditOnce gosync.Once
+	audit     *audit.Log
+}
+
+// auditLog is the hash-chained audit log every executed tool call is
+// written to (verified by lf doctor --audit). nil when it cannot be opened:
+// auditing then degrades to off rather than blocking the session.
+func (e *agentEnv) auditLog() agent.Auditor {
+	e.auditOnce.Do(func() {
+		if e.db == nil {
+			return
+		}
+		l, err := audit.New(e.db)
+		if err != nil {
+			slog.Warn("open audit log", "err", err)
+			return
+		}
+		e.audit = l
+	})
+	if e.audit == nil {
+		return nil
+	}
+	return e.audit
 }
 
 // openAgentEnv loads config for the project root, opens local storage and,
@@ -205,6 +230,7 @@ func (e *agentEnv) backendState() *backend.State {
 		Recorder:      e.recorder(),
 		AfterTurn:     e.push,
 		Checkpoints:   checkpoints.New(e.db),
+		Audit:         e.auditLog(),
 		ContextWindow: e.contextWindow,
 
 		TestCommand:     e.testCommand,

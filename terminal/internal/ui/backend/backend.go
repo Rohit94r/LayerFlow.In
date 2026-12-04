@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,6 +73,8 @@ type State struct {
 	// TestRunner replaces running TestCommand through the approval path
 	// (tests only).
 	TestRunner func(ctx context.Context, command string) agent.TestRun
+	// Audit records every executed tool call (nil: off).
+	Audit agent.Auditor
 	// Recorder journals sessions and messages for cloud sync (nil: off).
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
@@ -112,6 +116,7 @@ func NewApp(st *State) *uiapp.App {
 		broker:      uipub.NewBroker[uiagent.AgentEvent](),
 		sessions:    sessA,
 		messages:    msgA,
+		history:     newHistoryAdapter(),
 		permissions: perms,
 	}
 	svc.approver = &tools.Approver{Policy: st.Policy, Prompt: svc.askUser}
@@ -120,7 +125,7 @@ func NewApp(st *State) *uiapp.App {
 	return &uiapp.App{
 		Sessions:    sessA,
 		Messages:    msgA,
-		History:     &historyAdapter{files: map[string][]uihist.File{}},
+		History:     svc.history,
 		Permissions: perms,
 		CoderAgent:  svc,
 		LSPClients:  map[string]*uilsp.Client{},
@@ -513,14 +518,31 @@ func validTranscript(msgs []cloud.Message) []cloud.Message {
 
 // ─── history adapter ──────────────────────────────────────────────────────────
 
-// historyAdapter keeps file versions in memory for the sidebar.
+// historyAdapter keeps file versions in memory for the sidebar: the first
+// version of a path is its content before the agent's first write in the
+// session, later versions follow each write (see recordChange).
 type historyAdapter struct {
-	mu    sync.Mutex
-	files map[string][]uihist.File // sessionID → []File
+	mu     sync.Mutex
+	files  map[string][]uihist.File // sessionID → []File
+	seq    int64                    // orders versions created in the same millisecond
+	broker *uipub.Broker[uihist.File]
 }
 
-func (a *historyAdapter) Subscribe(_ context.Context) <-chan uipub.Event[uihist.File] {
-	return make(chan uipub.Event[uihist.File])
+func newHistoryAdapter() *historyAdapter {
+	return &historyAdapter{files: map[string][]uihist.File{}, broker: uipub.NewBroker[uihist.File]()}
+}
+
+func (a *historyAdapter) Subscribe(ctx context.Context) <-chan uipub.Event[uihist.File] {
+	return a.broker.Subscribe(ctx)
+}
+
+// recordChange adds a version for a file the agent wrote: the content before
+// the write becomes the initial version the first time the path is seen.
+func (a *historyAdapter) recordChange(ctx context.Context, sessionID string, c tools.FileChange) {
+	if _, err := a.GetByPathAndSession(ctx, c.Path, sessionID); err != nil {
+		_, _ = a.Create(ctx, sessionID, c.Path, c.Before)
+	}
+	_, _ = a.CreateVersion(ctx, sessionID, c.Path, c.After)
 }
 
 func (a *historyAdapter) Create(ctx context.Context, sessionID, path, content string) (uihist.File, error) {
@@ -528,21 +550,34 @@ func (a *historyAdapter) Create(ctx context.Context, sessionID, path, content st
 }
 
 func (a *historyAdapter) CreateVersion(ctx context.Context, sessionID, path, content string) (uihist.File, error) {
-	return a.createVersion(sessionID, path, content, fmt.Sprintf("v%d", time.Now().UnixMilli()))
+	return a.createVersion(sessionID, path, content, "")
 }
 
 func (a *historyAdapter) createVersion(sessionID, path, content, version string) (uihist.File, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	// CreatedAt must order versions even within one millisecond:
+	// ListLatestSessionFiles picks the newest by it.
+	now := time.Now().UnixMilli()
+	if now <= a.seq {
+		now = a.seq + 1
+	}
+	a.seq = now
+	if version == "" {
+		version = fmt.Sprintf("v%d", now)
+	}
 	file := uihist.File{
 		ID:        newID(),
 		SessionID: sessionID,
 		Path:      path,
 		Content:   content,
 		Version:   version,
-		CreatedAt: time.Now().UnixMilli(),
+		CreatedAt: now,
 	}
 	a.files[sessionID] = append(a.files[sessionID], file)
+	a.mu.Unlock()
+	if a.broker != nil {
+		a.broker.Publish(uipub.CreatedEvent, file)
+	}
 	return file, nil
 }
 
@@ -553,9 +588,10 @@ func (a *historyAdapter) Get(_ context.Context, id string) (uihist.File, error) 
 func (a *historyAdapter) GetByPathAndSession(_ context.Context, path, sessionID string) (uihist.File, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, f := range a.files[sessionID] {
-		if f.Path == path {
-			return f, nil
+	files := a.files[sessionID]
+	for i := len(files) - 1; i >= 0; i-- { // latest version
+		if files[i].Path == path {
+			return files[i], nil
 		}
 	}
 	return uihist.File{}, fmt.Errorf("not found")
@@ -564,7 +600,7 @@ func (a *historyAdapter) GetByPathAndSession(_ context.Context, path, sessionID 
 func (a *historyAdapter) ListBySession(_ context.Context, sessionID string) ([]uihist.File, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.files[sessionID], nil
+	return append([]uihist.File(nil), a.files[sessionID]...), nil
 }
 
 func (a *historyAdapter) ListLatestSessionFiles(_ context.Context, sessionID string) ([]uihist.File, error) {
@@ -617,6 +653,7 @@ type agentService struct {
 	broker      *uipub.Broker[uiagent.AgentEvent]
 	sessions    *sessionAdapter
 	messages    *messageAdapter
+	history     *historyAdapter // file versions behind the sidebar's modified-files list
 	permissions permission.Service
 	// approver keeps "allow for session" grants for the life of the TUI.
 	approver *tools.Approver
@@ -668,6 +705,15 @@ func (a *agentService) Undo(ctx context.Context, sessionID string, all bool) (st
 	res, err := a.st.Checkpoints.Undo(ctx, sessionID, checkpoints.Options{All: all})
 	if err != nil {
 		return "", err
+	}
+	// Keep the sidebar's modified-files list in step with the files on disk.
+	for _, r := range res.Reverted {
+		path := filepath.FromSlash(r.Path)
+		content := ""
+		if b, err := os.ReadFile(filepath.Join(a.st.Project, path)); err == nil {
+			content = string(b)
+		}
+		_, _ = a.history.CreateVersion(ctx, sessionID, path, content)
 	}
 	return res.Short(), nil
 }
@@ -913,6 +959,8 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 		ProjectID: a.st.ProjectID,
 		JobID:     a.st.JobID,
 		Mode:      mode,
+		Audit:     a.st.Audit,
+		SessionID: sessionID,
 	}
 	if a.st.Checkpoints != nil {
 		ag.Checkpoints = a.st.Checkpoints.Recorder(a.st.Project, sessionID, runID)
@@ -979,6 +1027,9 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 					slog.Error("save tool message", "err", err)
 				}
 				toolMsg = &m
+			}
+			if res.Change != nil {
+				a.history.recordChange(bg, sessionID, *res.Change)
 			}
 			meta, _ := json.Marshal(map[string]any{"diff": res.Diff, "path": res.Path, "denied": res.Denied})
 			toolMsg.AddToolResult(uimsg.ToolResult{

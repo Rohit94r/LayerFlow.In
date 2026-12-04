@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/tools"
@@ -63,6 +64,48 @@ type Agent struct {
 	// Verify, when set, makes RunTask run the tests after a Build-mode run
 	// that changed files and let the model repair failures (bounded).
 	Verify *Verifier
+	// Audit, when set, records every executed tool call (kind tool_run, or
+	// tool_deny when refused) in the hash-chained audit log under SessionID.
+	Audit     Auditor
+	SessionID string
+}
+
+// Auditor records tool calls; internal/audit.Log satisfies it.
+type Auditor interface {
+	Append(session, kind, summary, detail string, metadata any) error
+}
+
+// maxAuditDetail caps the arguments stored per audit row (write_file
+// arguments carry whole files).
+const maxAuditDetail = 4 << 10
+
+// audit writes one executed tool call to the audit log. A failure is logged,
+// never fatal: the call already happened.
+func (a *Agent) audit(name, args string, res tools.CallResult) {
+	if a.Audit == nil {
+		return
+	}
+	kind := "tool_run"
+	if res.Denied {
+		kind = "tool_deny"
+	}
+	summary := name
+	if res.Path != "" {
+		summary += " " + res.Path
+	}
+	if len(args) > maxAuditDetail {
+		args = args[:maxAuditDetail] + fmt.Sprintf("… [%d bytes cut]", len(args)-maxAuditDetail)
+	}
+	meta := map[string]any{"is_error": res.IsError, "denied": res.Denied, "mode": a.Mode.String()}
+	if res.Path != "" {
+		meta["path"] = res.Path
+	}
+	if a.JobID != "" {
+		meta["job_id"] = a.JobID
+	}
+	if err := a.Audit.Append(a.SessionID, kind, summary, args, meta); err != nil {
+		slog.Warn("audit: record tool call", "tool", name, "err", err)
+	}
 }
 
 // Tools returns the function definitions sent to the model in Build mode.
@@ -133,6 +176,7 @@ func (a *Agent) run(ctx context.Context, msgs []cloud.Message, h Handlers, maxSt
 			res := tools.CallResult{Content: "error: cancelled by the user", IsError: true}
 			if ctx.Err() == nil {
 				res = tools.ExecuteWith(ctx, call.Function.Name, call.Function.Arguments, a.Root, a.Approver, tools.Options{Mode: a.Mode, Checkpoint: a.Checkpoints})
+				a.audit(call.Function.Name, call.Function.Arguments, res)
 			}
 			if h.OnToolResult != nil {
 				h.OnToolResult(call, res)
