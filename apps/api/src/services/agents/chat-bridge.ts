@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../../db/client";
-import { aiChatSessions, aiChatMessages } from "../../db/schema/chat";
+import { aiChatSessions } from "../../db/schema/chat";
 import { agentRuns, agents } from "../../db/schema/agents";
 import { logger } from "../../config/logger";
 import { insertChatMessage } from "../chat/store";
@@ -115,7 +115,11 @@ async function sessionForJob(
  * Append a completed run to its chat thread.
  *
  * Safe to call more than once for the same run: the run id is the idempotency
- * key, so a retried notification does not duplicate the message.
+ * key. `chat_posted_at` is claimed in one conditional UPDATE before the
+ * message is written, so a retried or concurrent call posts nothing twice,
+ * while a second run of the same agent in the same thread still posts its
+ * own result. (Keying on `model = agent:<agentId>` per session used to drop
+ * every run after the first.) A failed insert releases the claim.
  */
 export async function postRunToChatThread(input: {
   workspaceId: string;
@@ -135,15 +139,13 @@ export async function postRunToChatThread(input: {
     const session = await sessionForJob(input.workspaceId, jobId);
     if (!session) return { posted: false, reason: "job_has_no_chat_session" };
 
-    // Idempotency: one agent message per run.
-    const existing = await db.query.aiChatMessages.findFirst({
-      where: and(
-        eq(aiChatMessages.sessionId, session.id),
-        eq(aiChatMessages.model, `agent:${run.agentId}`),
-      ),
-      columns: { id: true },
-    });
-    if (existing) return { posted: false, reason: "already_posted", sessionId: session.id };
+    // Idempotency: one chat message per run, claimed before it is written.
+    const [claimed] = await db
+      .update(agentRuns)
+      .set({ chatPostedAt: new Date() })
+      .where(and(eq(agentRuns.id, run.id), isNull(agentRuns.chatPostedAt)))
+      .returning({ id: agentRuns.id });
+    if (!claimed) return { posted: false, reason: "already_posted", sessionId: session.id };
 
     const agent = await db.query.agents.findFirst({
       where: eq(agents.id, run.agentId),
@@ -157,15 +159,21 @@ export async function postRunToChatThread(input: {
       runId: run.id,
     });
 
-    await insertChatMessage({
-      sessionId: session.id,
-      role: "assistant",
-      content,
-      model: `agent:${run.agentId}`,
-      provider: AGENT_MESSAGE_KIND,
-      costMicro: run.costMicro ?? 0,
-      latencyMs: run.runLatencyMs ?? undefined,
-    });
+    try {
+      await insertChatMessage({
+        sessionId: session.id,
+        role: "assistant",
+        content,
+        model: `agent:${run.agentId}`,
+        provider: AGENT_MESSAGE_KIND,
+        costMicro: run.costMicro ?? 0,
+        latencyMs: run.runLatencyMs ?? undefined,
+      });
+    } catch (err) {
+      // Release the claim so a later call can post it.
+      await db.update(agentRuns).set({ chatPostedAt: null }).where(eq(agentRuns.id, run.id));
+      throw err;
+    }
 
     logger.info(
       { runId: run.id, sessionId: session.id, jobId, agentId: run.agentId },
