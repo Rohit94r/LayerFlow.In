@@ -143,3 +143,23 @@ UPDATE activity_events a
    AND a.meta ->> 'projectId' IS NOT NULL
    AND p.id = a.meta ->> 'projectId'
    AND p.workspace_id = a.workspace_id;
+--> statement-breakpoint
+-- ── 5. Commit-ordered sync cursors ──────────────────────────────────────────
+-- sync_operations.sequence came from one global bigserial: two concurrent
+-- pushes could commit out of order and a pull between them skipped the op that
+-- committed second with the smaller number. Sequences now come from a
+-- per-workspace counter row bumped under its lock in the push transaction.
+-- Existing values are kept (they are unique and increasing per workspace).
+CREATE TABLE IF NOT EXISTS sync_sequence_counters (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces (id) ON DELETE CASCADE,
+  value BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+--> statement-breakpoint
+INSERT INTO sync_sequence_counters (workspace_id, value)
+SELECT workspace_id, MAX(sequence) FROM sync_operations GROUP BY workspace_id
+ON CONFLICT (workspace_id) DO UPDATE SET value = GREATEST(sync_sequence_counters.value, EXCLUDED.value);
+--> statement-breakpoint
+ALTER TABLE sync_operations ALTER COLUMN sequence DROP DEFAULT;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS sync_operations_workspace_sequence_uq ON sync_operations (workspace_id, sequence);

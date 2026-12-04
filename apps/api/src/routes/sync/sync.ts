@@ -108,6 +108,28 @@ async function currentWatermark(workspaceId: string): Promise<number> {
   return result.rows[0]?.max ?? 0;
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Next sync sequence for a workspace, from its counter row (created on first
+ * use, seeded from the current max). The UPDATE takes the row lock.
+ */
+async function nextSequence(tx: Tx, workspaceId: string): Promise<number> {
+  const result = await tx.execute<{ value: string | number }>(sql`
+    INSERT INTO sync_sequence_counters (workspace_id, value)
+    VALUES (
+      ${workspaceId},
+      (SELECT COALESCE(MAX(sequence), 0) FROM sync_operations WHERE workspace_id = ${workspaceId}) + 1
+    )
+    ON CONFLICT (workspace_id) DO UPDATE
+      SET value = sync_sequence_counters.value + 1, updated_at = now()
+    RETURNING value
+  `);
+  const value = Number(result.rows[0]?.value);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error("could not allocate a sync sequence");
+  return value;
+}
+
 async function upsertDevice(workspaceId: string, deviceId: string, name?: string) {
   await db
     .insert(syncDevices)
@@ -121,6 +143,59 @@ async function upsertDevice(workspaceId: string, deviceId: string, name?: string
       target: [syncDevices.workspaceId, syncDevices.deviceId],
       set: { lastSeenAt: new Date(), name: name || syncDevices.deviceId },
     });
+}
+
+type PushOp = z.infer<typeof opSchema>;
+
+/**
+ * Store one pushed op and materialize it, in one transaction. Exported for the
+ * ordering test, which drives it concurrently.
+ */
+export async function storeOp(
+  workspaceId: string,
+  deviceId: string,
+  op: PushOp,
+  ctx: MaterializeContext | null,
+): Promise<"stored" | "replay" | "foreign"> {
+  return db.transaction(async (tx) => {
+    // op_id is globally unique: only a replay from this workspace is fine.
+    const existing = await tx.query.syncOperations.findFirst({
+      where: eq(syncOperations.id, op.op_id),
+      columns: { workspaceId: true },
+    });
+    if (existing) return existing.workspaceId === workspaceId ? "replay" : "foreign";
+
+    // Take the next sequence from the workspace counter. The row lock is
+    // held until this transaction commits, so a later sequence can never
+    // become visible before an earlier one and a pull cannot skip an op.
+    const sequence = await nextSequence(tx, workspaceId);
+    const [row] = await tx
+      .insert(syncOperations)
+      .values({
+        id: op.op_id,
+        workspaceId,
+        deviceId,
+        entity: op.entity,
+        entityId: op.entity_id,
+        payload: op.payload,
+        opTick: op.op_tick,
+        state: op.state,
+        attempts: op.attempts,
+        sequence,
+      })
+      .onConflictDoNothing({ target: syncOperations.id })
+      .returning({ id: syncOperations.id });
+    if (!row) {
+      // Lost a race with the same op_id pushed concurrently.
+      const winner = await tx.query.syncOperations.findFirst({
+        where: eq(syncOperations.id, op.op_id),
+        columns: { workspaceId: true },
+      });
+      return winner?.workspaceId === workspaceId ? "replay" : "foreign";
+    }
+    if (ctx) await materializeOp(tx, ctx, op);
+    return "stored";
+  });
 }
 
 export const syncRouter = new Hono<AppEnv>();
@@ -168,33 +243,7 @@ syncRouter.post("/push", async (c) => {
     try {
       // Op row + chat mirror commit together: a failed mirror rejects the op
       // so the client retries it, and a replay (op_id already here) is a no-op.
-      const outcome = await db.transaction(async (tx) => {
-        const [row] = await tx
-          .insert(syncOperations)
-          .values({
-            id: op.op_id,
-            workspaceId,
-            deviceId,
-            entity: op.entity,
-            entityId: op.entity_id,
-            payload: op.payload,
-            opTick: op.op_tick,
-            state: op.state,
-            attempts: op.attempts,
-          })
-          .onConflictDoNothing({ target: syncOperations.id })
-          .returning({ id: syncOperations.id });
-        if (!row) {
-          // op_id is globally unique: only a replay from this workspace is fine.
-          const existing = await tx.query.syncOperations.findFirst({
-            where: eq(syncOperations.id, op.op_id),
-            columns: { workspaceId: true },
-          });
-          return existing?.workspaceId === workspaceId ? "replay" : "foreign";
-        }
-        if (ctx) await materializeOp(tx, ctx, op);
-        return "stored";
-      });
+      const outcome = await storeOp(workspaceId, deviceId, op, ctx);
       if (outcome === "foreign") {
         rejected.push({ op_id: op.op_id, reason: "op_id already in use" });
       } else {

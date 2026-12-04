@@ -1,4 +1,4 @@
-import { bigint, bigserial, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { createdAtOnly, idColumn } from "./_helpers";
 import { workspaces } from "./tenancy";
 
@@ -32,7 +32,11 @@ export const syncDevices = pgTable(
  * idempotency key: a push that replays an already-accepted op_id is a no-op.
  *
  * `sequence` is the server-assigned monotonic watermark used by pull —
- * devices poll with their last watermark and receive everything newer.
+ * devices poll with their last watermark and receive everything newer. It is
+ * per workspace and taken from `sync_sequence_counters` inside the push
+ * transaction (row lock held until commit), so sequences become visible in
+ * commit order and a pull can never skip an op that commits later with a
+ * smaller number (a global bigserial allowed exactly that).
  */
 export const syncOperations = pgTable(
   "sync_operations",
@@ -51,11 +55,21 @@ export const syncOperations = pgTable(
     /** synced | conflict */
     state: text("state").notNull().default("synced"),
     attempts: integer("attempts").notNull().default(0),
-    sequence: bigserial("sequence", { mode: "number" }),
+    sequence: bigint("sequence", { mode: "number" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("sync_operations_workspace_sequence_idx").on(t.workspaceId, t.sequence),
     index("sync_operations_workspace_entity_idx").on(t.workspaceId, t.entity),
+    uniqueIndex("sync_operations_workspace_sequence_uq").on(t.workspaceId, t.sequence),
   ],
 );
+
+/** Per-workspace sequence counter for sync_operations (see above). */
+export const syncSequenceCounters = pgTable("sync_sequence_counters", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  value: bigint("value", { mode: "number" }).notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

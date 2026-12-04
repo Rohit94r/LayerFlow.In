@@ -128,13 +128,21 @@ describe("task API", () => {
   it("accepts concurrently exactly once", async () => {
     const task = await newTask({ title: "Race", offer: true });
     expect(task.status).toBe("offered");
+    // Driven at the service level: the in-memory PGlite test server runs
+    // transactions against each other but cannot interleave plain queries
+    // from several connections, which concurrent HTTP requests would need.
+    const { acceptTask } = await import("../services/tasks/tasks");
+    const { AppError } = await import("../middleware/app-error");
     const results = await Promise.all(
       Array.from({ length: 4 }, () =>
-        h.call("POST", `/api/tasks/${task.id}/accept`, { key: A.key }, { deviceId: "dev_alice_mac", expectedVersion: task.version }),
+        acceptTask({ workspaceId: A.workspaceId }, task.id, { deviceId: "dev_alice_mac", expectedVersion: task.version }).then(
+          (t) => `ok ${t.status}`,
+          (err: unknown) => (err instanceof AppError ? `${err.status} ${err.code}` : `error ${String(err)}`),
+        ),
       ),
     );
-    expect(results.map((r) => `${r.status} ${r.json?.error?.code ?? ""} ${r.json?.error?.message ?? ""}`).filter((s) => !s.startsWith("409"))).toEqual(["200  "]);
-    expect(results.filter((r) => r.status === 409)).toHaveLength(3);
+    expect(results.filter((r) => r.startsWith("ok"))).toEqual(["ok accepted"]);
+    expect(results.filter((r) => r.startsWith("409"))).toHaveLength(3);
   });
 
   it("appends events idempotently, enforces the device and the state machine, rolls results up", async () => {
@@ -208,9 +216,16 @@ describe("task API", () => {
       await h.call("POST", `/api/tasks/${t.id}/accept`, { key: A.key }, { deviceId: "dev_alice_mac", expectedVersion: t.version });
     }
     // Concurrent pushes to both tasks of the same project.
+    // (Service level for the same reason as the concurrent accept above.)
+    const { appendTaskEvent } = await import("../services/tasks/tasks");
     await Promise.all(
       Array.from({ length: 10 }, (_, i) =>
-        h.call("POST", `/api/tasks/${(i % 2 ? t1 : t2).id}/events`, { key: A.key }, { idempotencyKey: key(), deviceId: "dev_alice_mac", type: "progress", summary: `step ${i}` }),
+        appendTaskEvent(
+          { workspaceId: A.workspaceId },
+          (i % 2 ? t1 : t2).id,
+          { kind: "key", apiKeyId: "test", deviceId: "dev_alice_mac" },
+          { idempotencyKey: key(), deviceId: "dev_alice_mac", type: "progress", summary: `step ${i}` },
+        ),
       ),
     );
 

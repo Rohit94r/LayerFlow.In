@@ -425,13 +425,12 @@ export async function acceptTask(
   id: string,
   input: { deviceId: string; expectedVersion: number },
 ): Promise<Task> {
-  const device = await db.query.syncDevices.findFirst({
-    where: and(eq(syncDevices.workspaceId, scope.workspaceId), eq(syncDevices.deviceId, input.deviceId)),
-    columns: { id: true },
-  });
-
   const updated = await db.transaction(async (tx) => {
     const task = await loadTask(tx, scope, id, true);
+    const device = await tx.query.syncDevices.findFirst({
+      where: and(eq(syncDevices.workspaceId, scope.workspaceId), eq(syncDevices.deviceId, input.deviceId)),
+      columns: { id: true },
+    });
     if (!device) {
       throw new AppError(
         403,
