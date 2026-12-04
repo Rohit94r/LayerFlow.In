@@ -70,7 +70,10 @@ function toUi(m: ChatMessageRecord): UiMessage {
     keyHint: m.keyHint,
     cost: m.cost,
     createdAt: Date.parse(m.createdAt),
-    error: m.errorMessage,
+    // A stopped reply keeps the text that arrived (saved server-side): it is a
+    // note on that text, not an error.
+    error: m.errorCode === "cancelled" && m.content ? null : m.errorMessage,
+    note: m.errorCode === "cancelled" && m.content ? "Stopped." : null,
     switchedFrom: m.switchedFrom,
   };
 }

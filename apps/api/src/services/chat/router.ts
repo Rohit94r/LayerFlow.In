@@ -481,6 +481,8 @@ export async function runChatMessage(input: {
       }
 
       let seenChars = 0;
+      // What the user has already read: kept if the stream is cancelled.
+      let streamed = "";
       try {
         const result = await runSingleCall({
           workspaceId,
@@ -492,6 +494,7 @@ export async function runChatMessage(input: {
           signal: input.signal,
           onDelta: (text) => {
             seenChars += text.length;
+            streamed += text;
             return input.onEvent({ type: "delta", text });
           },
         });
@@ -647,13 +650,15 @@ export async function runChatMessage(input: {
         // stopped (or that broke mid-way) settles at the larger of the tokens
         // seen and the reservation estimate — never at $0. A call that failed
         // before producing anything is released.
+        const outSeen = Math.ceil(seenChars / 4);
+        let settledCost = 0;
         if (aborted || seenChars > 0) {
-          const outSeen = Math.ceil(seenChars / 4);
           const seenCost = await costOf(choice.model, estInput, outSeen);
+          settledCost = Math.max(seenCost, estimateCost);
           await budgetSettle({
             workspaceId,
             reservationId: reservation.reservationId,
-            actualCostMicro: Math.max(seenCost, estimateCost),
+            actualCostMicro: settledCost,
             runId: assistantMessage.id,
             provider: choice.provider,
             model: choice.model,
@@ -672,11 +677,29 @@ export async function runChatMessage(input: {
 
         // The client aborted mid-call (stop button / closed tab). Stop the
         // failover chain immediately: do not try other providers.
+        //
+        // The text streamed so far is saved as the assistant reply, marked
+        // cancelled, so a reload shows what the user already read (and what
+        // was billed), not an empty bubble.
         if (aborted) {
           await updateChatMessage(assistantMessage.id, {
+            content: streamed ? normalizeMarkdown(streamed) : "",
+            ...(streamed
+              ? {
+                  model: choice.model,
+                  provider: choice.provider,
+                  keyHint: payload.keyHint,
+                  keyId: payload.keyId,
+                  tokensIn: estInput,
+                  tokensOut: outSeen,
+                  costMicro: settledCost,
+                }
+              : {}),
             errorCode: "cancelled",
             errorMessage: "Cancelled by user",
-          });
+          }).catch((persistErr) =>
+            logger.error({ err: persistErr, messageId: assistantMessage.id }, "failed to persist cancelled reply"),
+          );
           await input.onEvent({ type: "error", code: "cancelled", message: "Cancelled by user" });
           return;
         }
