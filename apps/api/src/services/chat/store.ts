@@ -332,21 +332,19 @@ export async function archiveChatSession(
 
 // ── V1 project context ───────────────────────────────────────
 
-/** Marks the project whose context was written into `context.currentState`. */
-const PROJECT_CONTEXT_KEY = "projectContextFor";
-
 /**
  * Inject the shared project context into a project chat, before each turn.
  *
- * buildMessages (services/chat/context.ts) already turns the session's
- * `context` JSONB into one system message (formatConversationContext: "Project
- * context …"), placed after memory and before the recent turns, and the
- * trimmer never drops system messages. Writing the project's contextText into
- * `context.currentState` reuses that slot, so the model always sees the
- * current brief while the stored messages, counts, auto-title and retry
- * detection stay untouched. A chat whose project is gone loses the block.
+ * The project's contextText is stored under its own key in the session's
+ * `context` JSONB (`projectContext`, with `projectContextFor` naming the
+ * project). buildMessages (services/chat/context.ts) turns it into one system
+ * block capped to its own share of the model's budget, separate from a rescue
+ * import's conversation summary, so the two can live in the same chat. Older
+ * rows wrote the text into `currentState`; that copy is removed on refresh.
+ * A chat whose project is gone loses the block.
  */
 export async function refreshSessionProjectContext(session: AiChatSessionRow): Promise<void> {
+  const { PROJECT_CONTEXT_FOR_KEY, PROJECT_CONTEXT_TEXT_KEY } = await import("./context");
   const context = { ...((session.context ?? {}) as Record<string, unknown>) };
   let text = "";
   if (session.projectId) {
@@ -354,12 +352,16 @@ export async function refreshSessionProjectContext(session: AiChatSessionRow): P
     text = await buildProjectContextText(session.workspaceId, session.projectId);
   }
 
+  const hadBlock = Boolean(context[PROJECT_CONTEXT_FOR_KEY]);
+  // Legacy rows kept the project text in the rescue slot.
+  if (hadBlock && !(PROJECT_CONTEXT_TEXT_KEY in context)) delete context.currentState;
+
   if (text) {
-    context.currentState = text;
-    context[PROJECT_CONTEXT_KEY] = session.projectId;
-  } else if (context[PROJECT_CONTEXT_KEY]) {
-    delete context.currentState;
-    delete context[PROJECT_CONTEXT_KEY];
+    context[PROJECT_CONTEXT_TEXT_KEY] = text;
+    context[PROJECT_CONTEXT_FOR_KEY] = session.projectId;
+  } else if (hadBlock) {
+    delete context[PROJECT_CONTEXT_TEXT_KEY];
+    delete context[PROJECT_CONTEXT_FOR_KEY];
   } else {
     return;
   }

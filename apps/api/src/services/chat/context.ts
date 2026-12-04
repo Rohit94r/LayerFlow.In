@@ -8,7 +8,7 @@ import { db } from "../../db/client";
 import { aiChatMessages, aiChatSessions, type AiChatMessageRow } from "../../db/schema/chat";
 import { estimateTokens } from "../intelligence/analyze";
 import { redis } from "../../redis/client";
-import { providerSystemPrompt, tokenBudgetForModel } from "./prompts";
+import { projectContextBudgetTokens, providerSystemPrompt, tokenBudgetForModel } from "./prompts";
 import { cleanupText } from "../savings/compress";
 import { searchMemories } from "../memory/memory";
 import type { MemorySearchHit } from "@layerflow/contracts";
@@ -76,30 +76,87 @@ function joinedTokens(messages: ChatMessage[]): number {
   return estimateTokens(messages.map((m) => m.content).join("\n"));
 }
 
+/** The newest non-system turns that trimming never drops (it may shorten them). */
+export const MIN_RECENT_TURNS = 4;
+
+/** A system block is never truncated below this many characters. */
+const SYSTEM_FLOOR_CHARS = 400;
+
+const TRUNCATION_MARKER = "\n…[truncated to fit the context budget]";
+
 /**
- * Pure budget trimmer. Never drops the final message (the just-persisted user
- * turn); drops the oldest non-system message first, then truncates the oldest
- * remaining message only when still over budget.
+ * Cut `text` to at most `maxTokens` (estimated), on a word boundary, ending
+ * with `marker` so the model knows the block is incomplete.
+ */
+export function truncateToTokens(text: string, maxTokens: number, marker = TRUNCATION_MARKER): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  const maxChars = Math.max(0, maxTokens * 4 - marker.length);
+  const cut = text.slice(0, maxChars).replace(/\s+\S*$/, "").trimEnd();
+  return `${cut}${marker}`;
+}
+
+/**
+ * Pure budget trimmer. In order, while over budget:
+ *   1. drop the oldest turn that is not one of the newest MIN_RECENT_TURNS;
+ *   2. shorten the largest system block (memory, summary, context), never
+ *      below SYSTEM_FLOOR_CHARS;
+ *   3. shorten the oldest of the protected recent turns.
+ * The final message (the just-persisted user turn) is never dropped or cut,
+ * and the most recent turns always survive: context blocks give way first.
  */
 export function trimContext(
   messages: ChatMessage[],
   budgetTokens: number,
+  minRecent = MIN_RECENT_TURNS,
 ): ChatMessage[] {
   let out = messages.map((m) => ({ ...m, content: cleanupText(m.content) }));
   if (out.length === 0) return out;
 
+  const protectedIdx = (list: ChatMessage[]): Set<number> => {
+    const keep = new Set<number>([list.length - 1]);
+    let seen = 0;
+    for (let i = list.length - 1; i >= 0 && seen < minRecent; i--) {
+      if (list[i]!.role === "system") continue;
+      keep.add(i);
+      seen += 1;
+    }
+    return keep;
+  };
+
+  // 1. Older turns go first.
   let guard = 0;
-  while (joinedTokens(out) > budgetTokens && out.length > 1 && guard < 64) {
-    const dropIdx = out.findIndex((m, i) => i < out.length - 1 && m.role !== "system");
+  while (joinedTokens(out) > budgetTokens && guard < 256) {
+    const keep = protectedIdx(out);
+    const dropIdx = out.findIndex((m, i) => m.role !== "system" && !keep.has(i));
     if (dropIdx < 0) break;
     out = out.filter((_, i) => i !== dropIdx);
     guard += 1;
   }
 
+  // 2. Then context blocks shrink, largest first.
   guard = 0;
-  while (joinedTokens(out) > budgetTokens && out.length > 1 && guard < 32) {
+  while (joinedTokens(out) > budgetTokens && guard < 64) {
+    let idx = -1;
+    for (let i = 0; i < out.length - 1; i++) {
+      const m = out[i]!;
+      if (m.role !== "system" || m.content.length <= SYSTEM_FLOOR_CHARS) continue;
+      if (idx < 0 || m.content.length > out[idx]!.content.length) idx = i;
+    }
+    if (idx < 0) break;
+    const over = joinedTokens(out) - budgetTokens;
+    const current = estimateTokens(out[idx]!.content);
+    const target = Math.max(Math.ceil(SYSTEM_FLOOR_CHARS / 4), current - over - 8);
+    const next = truncateToTokens(out[idx]!.content, target);
+    if (next.length >= out[idx]!.content.length) break;
+    out = out.map((m, i) => (i === idx ? { ...m, content: next } : m));
+    guard += 1;
+  }
+
+  // 3. Last resort: shorten the oldest protected turn (never the final one).
+  guard = 0;
+  while (joinedTokens(out) > budgetTokens && out.length > 1 && guard < 64) {
     const idx = out.findIndex(
-      (m, i) => i < out.length - 1 && m.content.length > 60,
+      (m, i) => i < out.length - 1 && m.role !== "system" && m.content.length > 60,
     );
     if (idx < 0) break;
     const nextLen = Math.max(60, Math.floor(out[idx]!.content.length * 0.5));
@@ -225,10 +282,12 @@ export function formatMemoryContext(hits: MemorySearchHit[]): string {
 export async function retrieveMemoryContext(input: {
   workspaceId: string;
   query: string;
+  projectId?: string | null;
 }): Promise<string | null> {
   const { workspaceId, query } = input;
+  const projectId = input.projectId ?? null;
   if (!query.trim()) return null;
-  const cacheKey = `${workspaceId}:${createHash("sha256").update(query).digest("hex")}`;
+  const cacheKey = `${workspaceId}:${projectId ?? "-"}:${createHash("sha256").update(query).digest("hex")}`;
   const cached = memoryCache.get(cacheKey);
   if (cached && Date.now() - cached.at < MEMORY_CACHE_TTL_MS) return cached.text;
 
@@ -250,13 +309,19 @@ export interface BuildMessagesInput {
   workspaceId: string;
   sessionId: string;
   model: string;
+  /** Appended to the provider system prompt (e.g. Plan mode instructions). */
+  systemAddition?: string;
 }
 
 export interface BuildMessagesDeps {
   /** Test seam — replaces the LLM summarizer. */
   summarize?: typeof getOrCreateHistorySummary;
   /** Test seam — replaces semantic/keyword memory retrieval. */
-  retrieveMemory?: (input: { workspaceId: string; query: string }) => Promise<string | null>;
+  retrieveMemory?: (input: {
+    workspaceId: string;
+    query: string;
+    projectId?: string | null;
+  }) => Promise<string | null>;
 }
 
 /** The AI-summary fields injected into chat context (kept in sync with rescue). */
@@ -292,10 +357,72 @@ export function formatConversationContext(context: Record<string, unknown>): str
   return `Project context (conversation summary):\n${lines.join("\n")}`;
 }
 
+/** Session-context keys written by refreshSessionProjectContext (store.ts). */
+export const PROJECT_CONTEXT_TEXT_KEY = "projectContext";
+export const PROJECT_CONTEXT_FOR_KEY = "projectContextFor";
+
+/**
+ * Split a session's `context` JSONB into the project block and the
+ * conversation (rescue) summary. Before the project block had its own key it
+ * was written into `currentState`; such rows are read the same way.
+ */
+export function splitSessionContext(context: Record<string, unknown> | null | undefined): {
+  project: string | null;
+  conversation: Record<string, unknown>;
+} {
+  const ctx = { ...(context ?? {}) };
+  let project: string | null = null;
+  if (typeof ctx[PROJECT_CONTEXT_TEXT_KEY] === "string" && ctx[PROJECT_CONTEXT_TEXT_KEY]) {
+    project = ctx[PROJECT_CONTEXT_TEXT_KEY] as string;
+  } else if (ctx[PROJECT_CONTEXT_FOR_KEY] && typeof ctx.currentState === "string") {
+    project = ctx.currentState;
+    delete ctx.currentState;
+  }
+  delete ctx[PROJECT_CONTEXT_TEXT_KEY];
+  delete ctx[PROJECT_CONTEXT_FOR_KEY];
+  return { project, conversation: ctx };
+}
+
+const PROJECT_TRUNCATION_MARKER = "\n…[project context truncated to fit this model's context budget]";
+
+/**
+ * Pure assembly of the trimmed request body (everything after the provider
+ * system prompt):
+ *   [summary] → [memory] → [project block] → [conversation summary] → [recent turns]
+ * The project block is first capped to its own share of the budget, then the
+ * whole array is trimmed, so a large brief can never crowd the turns out.
+ */
+export function assembleContext(input: {
+  budget: number;
+  summary?: string | null;
+  memory?: string | null;
+  project?: string | null;
+  conversation?: string | null;
+  recent: ChatMessage[];
+}): ChatMessage[] {
+  const base: ChatMessage[] = [];
+  if (input.summary) base.push({ role: "system", content: input.summary });
+  if (input.memory) base.push({ role: "system", content: input.memory });
+  if (input.project) {
+    base.push({
+      role: "system",
+      content: truncateToTokens(
+        cleanupText(input.project),
+        projectContextBudgetTokens(input.budget),
+        PROJECT_TRUNCATION_MARKER,
+      ),
+    });
+  }
+  // Passport BEFORE the recent turns so the last message stays closest to the question.
+  if (input.conversation) base.push({ role: "system", content: input.conversation });
+  base.push(...input.recent);
+  return trimContext(base, input.budget);
+}
+
 /**
  * Rebuild a clean provider request from stored messages:
  *   [provider system prompt] → [summarized older history] →
- *   [retrieved memory] → [session context] → [rescue/system context] →
+ *   [retrieved memory] → [project context] → [rescue/system context] →
  *   [last 8 messages].
  * Token-budgeted (4k cheap / 8k premium), provider metadata stripped.
  */
@@ -324,28 +451,34 @@ export async function buildMessages(
       ? await summarize({ workspaceId, sessionId, older, provider, model })
       : null;
 
-  // Retrieve relevant workspace memory against the newest user turn.
+  // Retrieve relevant memory against the newest user turn. A project chat
+  // only sees its own project's memories plus workspace-level ones.
   const retrieveMemory = deps.retrieveMemory ?? retrieveMemoryContext;
   const lastUser = [...recent].reverse().find((m) => m.role === "user") ?? recent[recent.length - 1];
   const memory =
     recent.length > 0 && lastUser
-      ? await retrieveMemory({ workspaceId, query: lastUser.content })
+      ? await retrieveMemory({
+          workspaceId,
+          query: lastUser.content,
+          projectId: session?.projectId ?? null,
+        })
       : null;
 
+  const { project, conversation } = splitSessionContext(
+    session?.context as Record<string, unknown> | null | undefined,
+  );
   // Full portable context (not just the seeded goal/next-action note).
-  const context = session?.context && Object.keys(session.context).length > 0
-    ? formatConversationContext(session.context as Record<string, unknown>)
-    : null;
+  const conversationText =
+    Object.keys(conversation).length > 0 ? formatConversationContext(conversation) : null;
 
-  const budget = tokenBudgetForModel(model);
-  const base: ChatMessage[] = [];
-  if (summary) base.push({ role: "system", content: summary });
-  if (memory) base.push({ role: "system", content: memory });
-  // Passport BEFORE the recent turns so the last message stays closest to the
-  // question; must survive trimming, so it lands right after memory too.
-  if (context) base.push({ role: "system", content: context });
-  base.push(...recent);
-
-  const trimmed = trimContext(base, budget);
-  return [{ role: "system", content: providerSystemPrompt(provider) }, ...trimmed];
+  const trimmed = assembleContext({
+    budget: tokenBudgetForModel(model),
+    summary,
+    memory,
+    project,
+    conversation: conversationText,
+    recent,
+  });
+  const system = providerSystemPrompt(provider) + (input.systemAddition ? `\n\n${input.systemAddition}` : "");
+  return [{ role: "system", content: system }, ...trimmed];
 }

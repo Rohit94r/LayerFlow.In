@@ -93,3 +93,16 @@ export function tokenBudgetForModel(modelId: string): number {
   }
   return CHEAP_CONTEXT_BUDGET_TOKENS;
 }
+
+/**
+ * The project block (brief + memory + recent results, up to ~6k tokens) gets
+ * its own capped slice of the budget, so a long brief can never push the
+ * conversation itself out of a small-budget model's context.
+ */
+export const PROJECT_CONTEXT_BUDGET_SHARE = 0.35;
+/** Upper bound for the project block whatever the model's budget. */
+export const PROJECT_CONTEXT_MAX_TOKENS = 3_000;
+
+export function projectContextBudgetTokens(totalBudgetTokens: number): number {
+  return Math.min(PROJECT_CONTEXT_MAX_TOKENS, Math.floor(totalBudgetTokens * PROJECT_CONTEXT_BUDGET_SHARE));
+}

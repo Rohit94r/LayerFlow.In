@@ -398,7 +398,7 @@ describe("V1 project context", () => {
     expect(turn.text).toContain("no_provider");
 
     const row = await db.query.aiChatSessions.findFirst({ where: eq(aiChatSessions.id, sessionId) });
-    expect((row!.context as Json).currentState).toContain("Always answer in haiku.");
+    expect((row!.context as Json).projectContext).toContain("Always answer in haiku.");
 
     const messages = await buildMessages(
       { workspaceId: A.workspaceId, sessionId, model: "gpt-4o-mini" },
@@ -413,7 +413,7 @@ describe("V1 project context", () => {
     const detached = await db.query.aiChatSessions.findFirst({ where: eq(aiChatSessions.id, sessionId) });
     await refreshSessionProjectContext(detached!);
     const after = await db.query.aiChatSessions.findFirst({ where: eq(aiChatSessions.id, sessionId) });
-    expect((after!.context as Json).currentState).toBeUndefined();
+    expect((after!.context as Json).projectContext).toBeUndefined();
   });
 
   // ── sync ────────────────────────────────────────────────────────────

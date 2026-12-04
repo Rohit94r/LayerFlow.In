@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AiChatMessageRow } from "../../db/schema/chat";
 import {
+  MIN_RECENT_TURNS,
   RECENT_MESSAGES,
+  assembleContext,
   formatMemoryContext,
+  splitSessionContext,
   normalizeStoredMessages,
   splitRecent,
   trimContext,
@@ -12,6 +15,7 @@ import {
   DEFAULT_TEMPERATURE,
   PREMIUM_CONTEXT_BUDGET_TOKENS,
   defaultTemperature,
+  projectContextBudgetTokens,
   providerSystemPrompt,
   tokenBudgetForModel,
 } from "./prompts";
@@ -161,5 +165,69 @@ describe("formatMemoryContext", () => {
     ]);
     expect(out.startsWith("Relevant memory for this conversation:")).toBe(true);
     expect(out).toContain("- Deployment: Production API runs on Render.");
+  });
+});
+
+describe("project context budget (large brief)", () => {
+  // A brief near the 24k-char contextText cap: ~6k tokens, more than the
+  // whole 4k budget of a cheap model.
+  const brief = `# Project: Big\n\n## Brief\n${"Constraint: keep the API backwards compatible. ".repeat(500)}`;
+  const turns = Array.from({ length: 8 }, (_, i) => ({
+    role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    content: `turn-${i} ${"detail ".repeat(40)}`.trim(),
+  }));
+
+  it("caps the project block to its own share and keeps the recent turns", () => {
+    const budget = CHEAP_CONTEXT_BUDGET_TOKENS;
+    const out = assembleContext({ budget, project: brief, recent: turns });
+
+    const project = out.find((m) => m.role === "system" && m.content.startsWith("# Project: Big"));
+    expect(project, "project block survives").toBeDefined();
+    expect(project!.content).toContain("[project context truncated");
+    expect(estimateTokens(project!.content)).toBeLessThanOrEqual(projectContextBudgetTokens(budget));
+
+    // Every turn fits next to the capped block: none was pushed out.
+    expect(out.filter((m) => m.role !== "system").map((m) => m.content)).toEqual(turns.map((t) => t.content));
+    expect(estimateTokens(out.map((m) => m.content).join("\n"))).toBeLessThanOrEqual(budget);
+  });
+
+  it("shrinks context blocks before it drops the most recent turns", () => {
+    const huge = "x ".repeat(12_000); // ~6k tokens of system context, uncapped
+    const recent = turns.slice(-MIN_RECENT_TURNS);
+    const out = trimContext([{ role: "system", content: huge }, ...recent], CHEAP_CONTEXT_BUDGET_TOKENS);
+    expect(out.filter((m) => m.role !== "system").map((m) => m.content)).toEqual(recent.map((t) => t.content));
+    expect(out[0]!.role).toBe("system");
+    expect(out[0]!.content).toContain("[truncated");
+    expect(estimateTokens(out.map((m) => m.content).join("\n"))).toBeLessThanOrEqual(CHEAP_CONTEXT_BUDGET_TOKENS);
+  });
+
+  it("leaves a small brief untouched", () => {
+    const out = assembleContext({
+      budget: CHEAP_CONTEXT_BUDGET_TOKENS,
+      project: "# Project: Small\n\n## Brief\nUse pnpm.",
+      recent: turns.slice(-2),
+    });
+    expect(out[0]).toEqual({ role: "system", content: "# Project: Small\n\n## Brief\nUse pnpm." });
+  });
+});
+
+describe("splitSessionContext", () => {
+  it("separates the project block from a rescue summary", () => {
+    const { project, conversation } = splitSessionContext({
+      goal: "Ship v1",
+      projectContext: "# Project: P",
+      projectContextFor: "proj_1",
+    });
+    expect(project).toBe("# Project: P");
+    expect(conversation).toEqual({ goal: "Ship v1" });
+  });
+
+  it("reads the legacy currentState copy of the project block", () => {
+    const { project, conversation } = splitSessionContext({
+      currentState: "# Project: Legacy",
+      projectContextFor: "proj_1",
+    });
+    expect(project).toBe("# Project: Legacy");
+    expect(conversation).toEqual({});
   });
 });
