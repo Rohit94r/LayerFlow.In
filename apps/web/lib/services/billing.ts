@@ -37,7 +37,9 @@ export interface SubscriptionStatus {
 export interface BillingInvoice {
   id: string;
   date: string;
+  /** Formatted in the payment currency, e.g. "₹999.00". */
   amount: string;
+  currency?: string;
   status: "paid";
 }
 

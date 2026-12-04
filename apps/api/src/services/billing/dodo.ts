@@ -1,5 +1,5 @@
 import DodoPayments from "dodopayments";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../db/client";
 import { billingEvents, subscriptions } from "../../db/schema";
 import { AppError } from "../../middleware/app-error";
@@ -59,7 +59,10 @@ export interface SubscriptionStatusResult {
 export interface BillingInvoice {
   id: string;
   date: string;
+  /** Formatted in the payment's currency, e.g. "₹999.00". */
   amount: string;
+  /** ISO 4217 code of the payment. */
+  currency: string;
   status: "paid";
 }
 
@@ -330,39 +333,69 @@ export function getBillingPlansDisplay(): BillingPlanDisplay[] {
   }));
 }
 
-/** List invoices from processed payment.succeeded webhook events. */
-export async function getBillingInvoices(workspaceId: string): Promise<BillingInvoice[]> {
+/**
+ * Format an amount in the currency's minor unit (paise, cents) for display:
+ * formatMinorUnits(99900, "INR") → "₹999.00" (Indian digit grouping).
+ * Unknown currency codes fall back to "<amount> <CODE>".
+ */
+export function formatMinorUnits(amountMinor: number, currency: string): string {
+  const code = currency.toUpperCase();
+  try {
+    const locale = code === "INR" ? "en-IN" : "en-US";
+    const fmt = new Intl.NumberFormat(locale, { style: "currency", currency: code });
+    const digits = fmt.resolvedOptions().maximumFractionDigits ?? 2;
+    return fmt.format(amountMinor / 10 ** digits);
+  } catch {
+    return `${(amountMinor / 100).toFixed(2)} ${code}`;
+  }
+}
+
+/** Amount (minor units) and currency of a stored payment.succeeded event. */
+function invoiceAmount(payload: unknown): { amount: number; currency: string } | null {
+  const event = (payload ?? {}) as Record<string, unknown>;
+  // The stored payload is the whole webhook body; the payment is under `data`.
+  const data = (event.data ?? event) as Record<string, unknown>;
+  const amount =
+    typeof data.total_amount === "number"
+      ? data.total_amount
+      : typeof data.amount === "number"
+        ? data.amount
+        : null;
+  if (amount == null) return null;
+  const currency =
+    typeof data.currency === "string" && /^[A-Za-z]{3}$/.test(data.currency)
+      ? data.currency
+      : getEnv().DODO_BILLING_CURRENCY;
+  return { amount, currency };
+}
+
+/**
+ * Paid invoices for one workspace, newest first, from processed
+ * payment.succeeded webhook events. Filtered by workspace in SQL, before the
+ * limit, so other workspaces' payments can never crowd this one out.
+ */
+export async function getBillingInvoices(workspaceId: string, limit = 50): Promise<BillingInvoice[]> {
   if (!isBillingConfigured()) return [];
   const rows = await db
     .select({
       eventId: billingEvents.eventId,
-      type: billingEvents.type,
-      workspaceId: billingEvents.workspaceId,
       payload: billingEvents.payload,
       processedAt: billingEvents.processedAt,
     })
     .from(billingEvents)
-    .where(eq(billingEvents.type, "payment.succeeded"))
+    .where(and(eq(billingEvents.type, "payment.succeeded"), eq(billingEvents.workspaceId, workspaceId)))
     .orderBy(desc(billingEvents.processedAt))
-    .limit(50);
+    .limit(limit);
 
   const invoices: BillingInvoice[] = [];
   for (const r of rows) {
-    if (r.workspaceId !== workspaceId) continue;
-    const payload = r.payload as Record<string, unknown> | null;
-    const amountMicro =
-      typeof payload?.amount_available === "number"
-        ? payload.amount_available
-        : typeof payload?.amount === "number"
-          ? payload.amount
-          : null;
-    if (amountMicro == null) continue;
-    // Dodo amounts are in the minor currency unit (e.g. cents); Pro is $9.
-    const dollars = amountMicro / 100;
+    const money = invoiceAmount(r.payload);
+    if (!money) continue;
     invoices.push({
       id: `INV-${r.processedAt.toISOString().slice(0, 10).replace(/-/g, "")}-${r.eventId.slice(0, 8)}`,
       date: r.processedAt.toISOString().slice(0, 10),
-      amount: `$${dollars.toFixed(2)}`,
+      amount: formatMinorUnits(money.amount, money.currency),
+      currency: money.currency.toUpperCase(),
       status: "paid",
     });
   }
@@ -415,7 +448,7 @@ export async function handleWebhook(
     .values({
       eventId,
       type,
-      workspaceId: resolveWorkspaceId(event),
+      workspaceId: resolveWorkspaceId(event) ?? (await workspaceForEvent(event)),
       payload: JSON.parse(rawBody),
     })
     .onConflictDoNothing({ target: billingEvents.eventId })
@@ -446,6 +479,17 @@ function eventTime(event: DodoWebhookEvent, headerSeconds: string | undefined): 
   const secs = Number(headerSeconds);
   if (Number.isFinite(secs) && secs > 0) return new Date(secs * 1000);
   return new Date();
+}
+
+/** Workspace for an event without metadata: match the Dodo customer / subscription. */
+async function workspaceForEvent(event: DodoWebhookEvent): Promise<string | null> {
+  const data = (event as unknown as { data?: Record<string, unknown> }).data ?? {};
+  const customerId = (data.customer as { customer_id?: unknown } | undefined)?.customer_id;
+  const subscriptionId = data.subscription_id;
+  return findWorkspaceByDodoId(
+    typeof customerId === "string" ? customerId : null,
+    typeof subscriptionId === "string" ? subscriptionId : null,
+  );
 }
 
 /** Pull our workspace id out of the checkout metadata (best-effort). */
