@@ -215,6 +215,7 @@ async function activity(task: TaskRow, input: { userId?: string | null; type: st
   await recordActivity({
     workspaceId: task.workspaceId,
     userId: input.userId || undefined,
+    projectId: task.projectId,
     type: input.type,
     title: input.title,
     meta: { taskId: task.id, projectId: task.projectId, ...(input.meta ?? {}) },

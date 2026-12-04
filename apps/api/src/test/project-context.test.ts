@@ -356,7 +356,8 @@ describe("V1 project context", () => {
       { cookie: A.cookie },
       { projectId: project.id, rescueReportId: "rr_x" },
     );
-    expect(withRescue.status).toBe(400);
+    // A rescue import may now land in a project chat; an unknown report is a 404.
+    expect(withRescue.status).toBe(404);
     // Creating spends nothing but is a write: session only.
     expect((await call("POST", "/api/chat/sessions", { key: A.key }, { projectId: project.id })).status).toBe(401);
 

@@ -158,7 +158,7 @@ syncRouter.post("/push", async (c) => {
 
   const owner = await syncRowOwner(workspaceId, c.get("userId"));
   const ctx: MaterializeContext | null = owner
-    ? { workspaceId, userId: owner, projectCache: new Map(), afterCommit: [] }
+    ? { workspaceId, userId: owner, projectCache: new Map(), afterCommit: [], seenSessions: new Set<string>() }
     : null;
 
   const accepted: string[] = [];

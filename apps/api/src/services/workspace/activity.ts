@@ -11,6 +11,8 @@ import { activityEvents } from "../../db/schema/workspace";
 export async function recordActivity(input: {
   workspaceId: string;
   userId?: string;
+  /** V1: the project this happened in (same workspace; callers validate it). */
+  projectId?: string | null;
   /** Dotted event name, e.g. "prompt.created", "project.updated". */
   type: string;
   title: string;
@@ -21,6 +23,7 @@ export async function recordActivity(input: {
     await db.insert(activityEvents).values({
       workspaceId: input.workspaceId,
       userId: input.userId ?? null,
+      projectId: input.projectId ?? null,
       type: input.type,
       title: input.title,
       description: input.description ?? null,

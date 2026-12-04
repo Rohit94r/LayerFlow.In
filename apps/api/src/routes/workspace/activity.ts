@@ -1,3 +1,4 @@
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   listActivityQuerySchema,
@@ -18,6 +19,7 @@ function toActivityDto(row: typeof activityEvents.$inferSelect): ActivityEvent {
     id: row.id,
     workspaceId: row.workspaceId,
     userId: row.userId,
+    projectId: row.projectId ?? null,
     type: row.type,
     title: row.title,
     description: row.description,
@@ -26,17 +28,30 @@ function toActivityDto(row: typeof activityEvents.$inferSelect): ActivityEvent {
   };
 }
 
-// GET /api/activity — newest first.
+// GET /api/activity?projectId= — newest first. With projectId, the events of
+// that project: the project_id column, or meta.projectId on rows written
+// before the column existed (or by writers that only set meta).
 activityRouter.get("/", async (c) => {
   const workspaceId = c.get("workspaceId");
   const query = listActivityQuerySchema.parse(c.req.query());
 
-  const rows = await db.query.activityEvents.findMany({
-    where: (a, { eq }) => eq(a.workspaceId, workspaceId),
-    orderBy: (a, { desc }) => [desc(a.createdAt)],
-    limit: query.limit,
-    offset: query.offset,
-  });
+  const rows = await db
+    .select()
+    .from(activityEvents)
+    .where(
+      and(
+        eq(activityEvents.workspaceId, workspaceId),
+        query.projectId
+          ? or(
+              eq(activityEvents.projectId, query.projectId),
+              sql`${activityEvents.meta}->>'projectId' = ${query.projectId}`,
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(activityEvents.createdAt))
+    .limit(query.limit)
+    .offset(query.offset);
 
   const response: ListActivityResponse = { events: rows.map(toActivityDto) };
   return c.json(response);

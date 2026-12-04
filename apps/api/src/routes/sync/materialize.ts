@@ -43,6 +43,8 @@ export interface MaterializeContext {
    * pool, not the transaction). The push route runs it after each commit.
    */
   afterCommit?: Array<() => Promise<unknown>>;
+  /** CLI session ids already announced in this push. */
+  seenSessions?: Set<string>;
 }
 
 export interface SyncOpInput {
@@ -132,6 +134,37 @@ async function upsertSession(tx: Tx, ctx: MaterializeContext, externalId: string
         updatedAt: sql`GREATEST(${aiChatSessions.updatedAt}, ${updatedAt.toISOString()}::timestamptz)`,
       },
     });
+
+  const [row] = await tx
+    .select({ id: aiChatSessions.id, projectId: aiChatSessions.projectId })
+    .from(aiChatSessions)
+    .where(and(eq(aiChatSessions.workspaceId, ctx.workspaceId), eq(aiChatSessions.externalId, externalId)))
+    .limit(1);
+  const firstSeen = !ctx.seenSessions?.has(externalId) && (await isNewCliSession(tx, row?.id));
+  ctx.seenSessions?.add(externalId);
+  if (row?.projectId && firstSeen) recordCliSession(ctx, row.id, row.projectId, title);
+}
+
+/** A CLI session is announced once: when its project activity row does not exist yet. */
+async function isNewCliSession(tx: Tx, chatSessionId: string | undefined): Promise<boolean> {
+  if (!chatSessionId) return false;
+  const existing = await tx.execute<{ id: string }>(
+    sql`SELECT id FROM activity_events WHERE type = 'cli.session' AND meta ->> 'chatSessionId' = ${chatSessionId} LIMIT 1`,
+  );
+  return existing.rows.length === 0;
+}
+
+function recordCliSession(ctx: MaterializeContext, chatSessionId: string, projectId: string, title: string | null) {
+  ctx.afterCommit?.push(async () => {
+    const { recordActivity } = await import("../../services/workspace/activity");
+    await recordActivity({
+      workspaceId: ctx.workspaceId,
+      projectId,
+      type: "cli.session",
+      title: title ? `lf session "${title}"` : "lf session synced",
+      meta: { projectId, chatSessionId },
+    });
+  });
 }
 
 async function upsertMessage(tx: Tx, ctx: MaterializeContext, externalId: string, p: Record<string, unknown>) {

@@ -128,3 +128,18 @@ UPDATE jobs j
    AND r.job_id = j.id
    AND r.workspace_id = j.workspace_id
    AND r.project_id IS NOT NULL;
+--> statement-breakpoint
+-- ── 4. Project-centred activity ─────────────────────────────────────────────
+ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS project_id TEXT REFERENCES projects (id) ON DELETE SET NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS activity_events_workspace_project_created_idx
+  ON activity_events (workspace_id, project_id, created_at);
+--> statement-breakpoint
+-- Older rows named their project in meta.projectId; keep only same-workspace ones.
+UPDATE activity_events a
+   SET project_id = a.meta ->> 'projectId'
+  FROM projects p
+ WHERE a.project_id IS NULL
+   AND a.meta ->> 'projectId' IS NOT NULL
+   AND p.id = a.meta ->> 'projectId'
+   AND p.workspace_id = a.workspace_id;

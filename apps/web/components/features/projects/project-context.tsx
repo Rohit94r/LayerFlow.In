@@ -20,6 +20,7 @@ import { projectsService } from "@/lib/services/projects";
 import { CliConnect } from "./cli-connect";
 import { ProjectMemoryPanel } from "./project-memory";
 import { ProjectTasksPanel } from "./project-tasks";
+import { ProjectActivityPanel } from "./project-activity";
 
 const BRIEF_MAX = 20_000;
 
@@ -280,6 +281,8 @@ function ProjectContextBody({ ctx, onReload }: { ctx: ProjectContextResponse; on
           </Panel>
 
           <ProjectMemoryPanel projectId={project.id} />
+
+          <ProjectActivityPanel projectId={project.id} />
         </div>
       </div>
     </div>

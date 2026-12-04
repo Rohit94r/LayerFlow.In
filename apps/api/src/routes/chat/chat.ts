@@ -23,6 +23,7 @@ import { rateLimit } from "../../middleware/rate-limit";
 import { chatKeyHealthSnapshot } from "../../services/chat/health";
 import { requireSessionOrApiKey } from "../../services/context/auth";
 import { findWorkspaceProject } from "../../services/workspace/projects";
+import { recordActivity } from "../../services/workspace/activity";
 import { runChatMessage, type ChatRunEvent } from "../../services/chat/router";
 import {
   archiveChatSession,
@@ -57,11 +58,8 @@ async function createSession(c: Context<AppEnv>) {
   const body = createChatSessionRequestSchema.parse(await c.req.json());
 
   if (body.projectId) {
-    // A rescue import carries its own conversation summary in the slot the
-    // project context is injected through, so the two do not combine.
-    if (body.rescueReportId) {
-      throw new AppError(400, "validation_error", "projectId cannot be combined with rescueReportId");
-    }
+    // A rescue import may land in a project chat: the rescue summary and the
+    // project block are separate context blocks (services/chat/context.ts).
     if (!(await findWorkspaceProject(workspaceId, body.projectId))) {
       throw new AppError(404, "not_found", "Project not found");
     }
@@ -73,8 +71,10 @@ async function createSession(c: Context<AppEnv>) {
       userId,
       rescueReportId: body.rescueReportId,
       title: body.summary ? body.summary.slice(0, 60) : undefined,
+      projectId: body.projectId ?? null,
     });
     if (!imported) throw new AppError(404, "not_found", "Rescue report not found");
+    await recordChatActivity(workspaceId, userId, imported.session, "rescue");
     const extras = await sessionExtrasFor(workspaceId, imported.session.id);
     const response: CreateChatSessionResponse = {
       session: toSessionDto(imported.session, extras),
@@ -91,11 +91,30 @@ async function createSession(c: Context<AppEnv>) {
     autoSwitch: body.autoSwitch,
     projectId: body.projectId,
   });
+  await recordChatActivity(workspaceId, userId, session, "new");
   const extras = await sessionExtrasFor(workspaceId, session.id);
   const response: CreateChatSessionResponse = {
     session: toSessionDto(session, extras),
   };
   return c.json(response, 201);
+}
+
+/** Project chats land on the project's Activity feed. */
+async function recordChatActivity(
+  workspaceId: string,
+  userId: string,
+  session: { id: string; title: string; projectId: string | null },
+  kind: "new" | "rescue",
+): Promise<void> {
+  if (!session.projectId) return;
+  await recordActivity({
+    workspaceId,
+    userId: userId || undefined,
+    projectId: session.projectId,
+    type: kind === "rescue" ? "chat.imported" : "chat.created",
+    title: kind === "rescue" ? `Imported a rescued chat "${session.title}"` : "Started a chat",
+    meta: { projectId: session.projectId, chatSessionId: session.id },
+  });
 }
 
 // GET /api/chat (alias GET /api/chat/sessions) — ?projectId= lists one
@@ -265,6 +284,7 @@ chatRouter.post("/:id/messages", async (c) => {
           content: body.content,
           userModel: body.model,
           autoSwitch: body.autoSwitch ?? session.autoSwitch,
+          mode: body.mode,
           signal,
           userId: c.get("userId"),
           onEvent: (e: ChatRunEvent) => {

@@ -87,11 +87,16 @@ export const activityEvents = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** V1: the project the event happened in (chat sessions, tasks, CLI sessions). */
+    projectId: text("project_id").references((): AnyPgColumn => projects.id, { onDelete: "set null" }),
     type: text("type").notNull(),
     title: text("title").notNull(),
     description: text("description"),
     meta: jsonb("meta"),
     ...createdAtOnly,
   },
-  (t) => [index("activity_events_workspace_created_idx").on(t.workspaceId, t.createdAt)],
+  (t) => [
+    index("activity_events_workspace_created_idx").on(t.workspaceId, t.createdAt),
+    index("activity_events_workspace_project_created_idx").on(t.workspaceId, t.projectId, t.createdAt),
+  ],
 );

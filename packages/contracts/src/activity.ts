@@ -9,6 +9,8 @@ export const activityEventSchema = z.object({
   id: idSchema,
   workspaceId: idSchema,
   userId: idSchema.nullish(),
+  /** V1: the project the event happened in. */
+  projectId: idSchema.nullish(),
   type: z.string(),
   title: z.string(),
   description: z.string().nullish(),
@@ -22,6 +24,8 @@ export type ActivityEvent = z.infer<typeof activityEventSchema>;
 export const listActivityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).default(0),
+  /** V1: only events in this project. */
+  projectId: idSchema.optional(),
 });
 
 export type ListActivityQuery = z.infer<typeof listActivityQuerySchema>;

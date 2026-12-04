@@ -89,6 +89,15 @@ export async function createChatSession(input: CreateChatSessionInput): Promise<
     // know what was actually asked.
   });
 
+  // V1: the chat's job belongs to the chat's project.
+  if (input.projectId) {
+    const { jobs } = await import("../../db/schema/jobs");
+    await db
+      .update(jobs)
+      .set({ projectId: input.projectId })
+      .where(and(eq(jobs.id, job.id), eq(jobs.workspaceId, input.workspaceId)));
+  }
+
   const [row] = await db
     .insert(aiChatSessions)
     .values({
@@ -384,6 +393,8 @@ export async function importRescueToChatSession(input: {
   userId: string;
   rescueReportId: string;
   title?: string;
+  /** V1: import into a project chat (callers validate the project). */
+  projectId?: string | null;
 }): Promise<{ session: AiChatSessionRow; messages: AiChatMessageRow[] } | null> {
   const report = await db.query.rescueReports.findFirst({
     where: and(
@@ -410,6 +421,7 @@ export async function importRescueToChatSession(input: {
     rescueReportId: report.id,
     defaultModel,
     context: report.context as Record<string, unknown>,
+    projectId: input.projectId ?? null,
   });
 
   const seeded: AiChatMessageRow[] = [];

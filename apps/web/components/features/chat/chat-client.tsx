@@ -343,7 +343,12 @@ export function ChatClient() {
         return;
       }
       const latest = reports[0];
-      const created = await chatService.create({ rescueReportId: latest.id, summary: latest.summary });
+      // Importing from a new chat with a project chosen lands it in that project.
+      const created = await chatService.create({
+        rescueReportId: latest.id,
+        summary: latest.summary,
+        ...(!active && newChatProjectId ? { projectId: newChatProjectId } : {}),
+      });
       abortForNavigation();
       setRailOpen(false);
       void refreshSessions();
