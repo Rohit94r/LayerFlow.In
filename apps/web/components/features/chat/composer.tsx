@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, type Ref } from "react";
-import { ArrowUp, ChevronDown, Loader2, Save, Sparkles, Stop, Zap } from "@/components/ui/icons";
+import { ArrowUp, ChevronDown, ClipboardList, Loader2, Save, Sparkles, Stop, Zap } from "@/components/ui/icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PICKER_MODELS } from "./chat-models";
@@ -36,6 +36,8 @@ export function Composer({
   saveBusy,
   autoSwitch,
   onToggleAutoSwitch,
+  planMode = false,
+  onTogglePlan,
 }: {
   ref?: Ref<HTMLTextAreaElement>;
   value: string;
@@ -57,6 +59,10 @@ export function Composer({
   saveBusy?: boolean;
   autoSwitch: boolean;
   onToggleAutoSwitch: (v: boolean) => void;
+  /** Plan mode: replies are structured plans that can become a task. */
+  planMode?: boolean;
+  /** Shown only for project chats (a task belongs to a project). */
+  onTogglePlan?: (v: boolean) => void;
 }) {
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const setRefs = useCallback(
@@ -109,7 +115,7 @@ export function Composer({
             if (canImprove) onImprove();
           }
         }}
-        placeholder={streaming ? "Write your next message…" : "Ask anything…"}
+        placeholder={streaming ? "Write your next message…" : planMode ? "Describe the change to plan…" : "Ask anything…"}
         className="block max-h-[200px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14.5px] leading-relaxed text-ink placeholder:text-faint focus:outline-none disabled:cursor-not-allowed"
       />
 
@@ -137,6 +143,22 @@ export function Composer({
             className="scale-[0.7]"
           />
         </span>
+
+        {onTogglePlan ? (
+          <button
+            type="button"
+            onClick={() => onTogglePlan(!planMode)}
+            aria-pressed={planMode}
+            title="Plan mode: get a structured plan you can turn into a task for the lf CLI"
+            className={cn(
+              "flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium transition-colors",
+              planMode ? "bg-brand/10 text-brand" : "text-muted hover:bg-surface-2 hover:text-ink",
+            )}
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            <span>Plan</span>
+          </button>
+        ) : null}
 
         <span className="min-w-2 flex-1" />
 

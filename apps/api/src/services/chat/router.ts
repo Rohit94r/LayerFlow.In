@@ -31,6 +31,7 @@ import {
 } from "../platform/models";
 import { buildMessages } from "./context";
 import { normalizeMarkdown } from "./markdown";
+import { systemAdditionForMode, type ChatMode } from "./plan";
 import { defaultTemperature } from "./prompts";
 import { budgetRelease, budgetReserve, budgetSettle } from "../runs/budget-hook";
 import {
@@ -313,6 +314,8 @@ export async function runChatMessage(input: {
   content: string;
   userModel?: string;
   autoSwitch?: boolean;
+  /** "plan": ask for a structured plan (services/chat/plan.ts). */
+  mode?: ChatMode;
   signal?: AbortSignal;
   userId?: string | null;
   onEvent: (event: ChatRunEvent) => void | Promise<void>;
@@ -433,7 +436,12 @@ export async function runChatMessage(input: {
       if (choice.model !== builtForModel) {
         // Provider isolation: a clean message array from stored rows for this
         // model — its system prompt + last 8 messages + summarized history.
-        builtMessages = await buildMessages({ workspaceId, sessionId, model: choice.model });
+        builtMessages = await buildMessages({
+          workspaceId,
+          sessionId,
+          model: choice.model,
+          systemAddition: systemAdditionForMode(input.mode),
+        });
         builtForModel = choice.model;
       }
       const estInput = estimateTokens(builtMessages!.map((m) => m.content).join("\n"));

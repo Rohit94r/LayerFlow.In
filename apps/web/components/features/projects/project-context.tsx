@@ -19,6 +19,7 @@ import { chatService } from "@/lib/services/chat";
 import { projectsService } from "@/lib/services/projects";
 import { CliConnect } from "./cli-connect";
 import { ProjectMemoryPanel } from "./project-memory";
+import { ProjectTasksPanel } from "./project-tasks";
 
 const BRIEF_MAX = 20_000;
 
@@ -158,6 +159,8 @@ function ProjectContextBody({ ctx, onReload }: { ctx: ProjectContextResponse; on
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <BriefEditor projectId={project.id} initial={project.brief ?? ""} onSaved={onReload} />
+
+          <ProjectTasksPanel projectId={project.id} />
 
           <Panel>
             <PanelHeader

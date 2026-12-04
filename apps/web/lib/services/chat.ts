@@ -144,10 +144,12 @@ export async function streamChatMessage(input: {
   content: string;
   model?: string;
   autoSwitch?: boolean;
+  /** "plan": ask for a structured plan that can become a task. */
+  mode?: "chat" | "plan";
   signal?: AbortSignal;
   onEvent: (event: ChatEvent) => void;
 }): Promise<ChatStreamEnd> {
-  const { sessionId, content, model, autoSwitch, signal, onEvent } = input;
+  const { sessionId, content, model, autoSwitch, mode, signal, onEvent } = input;
 
   const res = await fetch(`${getApiBaseUrl()}/api/chat/${sessionId}/messages`, {
     method: "POST",
@@ -155,7 +157,7 @@ export async function streamChatMessage(input: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ content, model, autoSwitch }),
+    body: JSON.stringify({ content, model, autoSwitch, ...(mode === "plan" ? { mode } : {}) }),
     credentials: "include",
     signal,
   });

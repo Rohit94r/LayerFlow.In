@@ -64,6 +64,11 @@ describe("chat stream cancellation", () => {
         throw new Error("streaming only");
       },
       async chatCompletionStream(req, handlers) {
+        // Plan mode: answer at once, echoing whether the plan instructions arrived.
+        if (String(req.messages[0]?.content ?? "").includes("PLAN MODE")) {
+          await handlers.onDelta("## Goal\nPlan received");
+          return { content: "## Goal\nPlan received", inputTokens: 10, outputTokens: 5, latencyMs: 1 };
+        }
         await handlers.onDelta("The first half ");
         await handlers.onDelta("of a long answer");
         // Hang until the caller goes away, like a slow provider mid-reply.
@@ -136,5 +141,18 @@ describe("chat stream cancellation", () => {
     });
     expect(assistant?.content).toBe("The first half of a long answer");
     expect(body.messages.filter((m) => m.role === "user").map((m) => m.content)).toEqual(["Explain the plan"]);
+  });
+
+  it("plan mode adds the structured-plan instructions to the system prompt", async () => {
+    const { createChatSession } = await import("../services/chat/store");
+    const chat = await createChatSession({ workspaceId, userId, title: "plan", source: "new", autoSwitch: false });
+    const res = await app.request(`/api/chat/${chat.id}/messages`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ content: "Plan rate limiting", model: "gpt-4o-mini", autoSwitch: false, mode: "plan" }),
+    });
+    const text = await res.text();
+    expect(text).toContain("Plan received");
+    expect(text).toContain('"type":"done"');
   });
 });

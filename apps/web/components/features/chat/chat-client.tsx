@@ -38,6 +38,8 @@ import { SessionList, SessionRailHeader } from "./session-list";
 import { sessionDisplayTitle } from "./session-grouping";
 import { isNearBottom } from "./chat-scroll";
 import { CHAT_STARTERS } from "./starters";
+import { CreateTaskDialog } from "./create-task-dialog";
+import { looksLikePlan } from "./plan";
 
 /** The `lg` breakpoint, where the chat rail stops being a drawer. */
 const RAIL_STATIC_QUERY = "(min-width: 1024px)";
@@ -132,6 +134,10 @@ export function ChatClient() {
   const [improveResult, setImproveResult] = useState<ImprovePromptResponse | null>(null);
 
   const [saveBusy, setSaveBusy] = useState(false);
+  /** Plan mode (project chats): replies are structured plans that can become tasks. */
+  const [planMode, setPlanMode] = useState(false);
+  const [planReplyIds, setPlanReplyIds] = useState<Set<string>>(() => new Set());
+  const [taskFromReply, setTaskFromReply] = useState<{ key: string; content: string } | null>(null);
   const [lastReply, setLastReply] = useState<{ userText: string; text: string } | null>(null);
 
   const [noKeysDismissed, setNoKeysDismissed] = useState(false);
@@ -480,6 +486,7 @@ export function ChatClient() {
     }
 
     const targetId = session.id;
+    const asPlan = planMode && Boolean(session.projectId);
     const now = Date.now();
     const uiUser: UiMessage = { id: `local-user-${now}`, role: "user", content: text, createdAt: now };
     const placeholderId = `local-ai-${now}`;
@@ -551,6 +558,7 @@ export function ChatClient() {
         case "done": {
           settled = true;
           const done = toUi(event.message);
+          if (asPlan) setPlanReplyIds((prev) => new Set(prev).add(done.id));
           const switched = switchedFrom;
           setLastReply({ userText: text, text: event.message.content });
           setMessages((prev) => {
@@ -580,6 +588,7 @@ export function ChatClient() {
         content: text,
         model: session.defaultModel ?? undefined,
         autoSwitch: session.autoSwitch ?? true,
+        ...(asPlan ? { mode: "plan" as const } : {}),
         signal: controller.signal,
         onEvent,
       });
@@ -620,6 +629,7 @@ export function ChatClient() {
   const isNewChat = !sessionId && !active;
   const loadingThread = load.kind === "loading";
   const showWelcome = searchParams?.get("welcome") === "1" && Boolean(activeView?.projectId) && !welcomeDismissed;
+  const chatProjectId = activeView ? (activeView.projectId ?? null) : newChatProjectId || null;
   const modelLabel = PICKER_MODELS.find((m) => m.id === (currentModel ?? "auto"))?.label ?? "Auto";
 
   return (
@@ -854,6 +864,23 @@ export function ChatClient() {
                         }
                         message={m.id === stream?.placeholderId ? { ...m, content: stream.content } : m}
                       />
+                      {m.role === "assistant" &&
+                      activeView?.projectId &&
+                      activeView.origin !== "cli" &&
+                      m.id !== stream?.placeholderId &&
+                      m.content &&
+                      (planReplyIds.has(m.id) || looksLikePlan(m.content)) ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setTaskFromReply({ key: m.id, content: m.content })}
+                          >
+                            Create task
+                          </Button>
+                          <span className="text-[11.5px] text-faint">Hand this plan to the lf CLI in this project.</span>
+                        </div>
+                      ) : null}
                     </li>
                   ))}
                 </ol>
@@ -918,6 +945,8 @@ export function ChatClient() {
                 saveBusy={saveBusy}
                 autoSwitch={autoSwitch}
                 onToggleAutoSwitch={(v) => void toggleAuto(v)}
+                planMode={planMode && Boolean(chatProjectId)}
+                onTogglePlan={chatProjectId ? setPlanMode : undefined}
               />
             )}
           </div>
@@ -948,6 +977,17 @@ export function ChatClient() {
         onRun={runImprovedPrompt}
         onRetry={() => void runImprove()}
       />
+
+      {taskFromReply && activeView?.projectId ? (
+        <CreateTaskDialog
+          key={taskFromReply.key}
+          open
+          onClose={() => setTaskFromReply(null)}
+          projectId={activeView.projectId}
+          sessionId={activeView.id}
+          reply={taskFromReply.content}
+        />
+      ) : null}
 
       <RescueDialog
         open={rescueOpen}

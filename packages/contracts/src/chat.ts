@@ -128,6 +128,8 @@ export const sendChatMessageRequestSchema = z.object({
   /** Per-message model override; defaults to the session's default model. */
   model: z.string().optional(),
   autoSwitch: z.boolean().optional(),
+  /** V1: "plan" asks for a structured plan (goal, requirements, files, steps, tests) that can become a task. */
+  mode: z.enum(["chat", "plan"]).optional(),
 });
 
 export type SendChatMessageRequest = z.infer<typeof sendChatMessageRequestSchema>;

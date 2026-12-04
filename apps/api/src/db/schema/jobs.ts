@@ -11,6 +11,7 @@ import {
 import { sql } from "drizzle-orm";
 import { idColumn, microDollars, timestamps } from "./_helpers";
 import { workspaces } from "./tenancy";
+import { projects } from "./workspace";
 
 /**
  * Unified job identity — Phase 2.
@@ -54,6 +55,8 @@ export const jobs = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** V1: the project this work belongs to (chat sessions and agent runs in a project). */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Short human title, e.g. "Refactor auth middleware". */
     title: text("title"),
     /** The original ask, verbatim. Shared context every participant reads. */
@@ -80,6 +83,7 @@ export const jobs = pgTable(
     index("jobs_workspace_id_idx").on(t.workspaceId),
     index("jobs_workspace_state_idx").on(t.workspaceId, t.state),
     index("jobs_workspace_created_idx").on(t.workspaceId, t.createdAt),
+    index("jobs_workspace_project_idx").on(t.workspaceId, t.projectId),
   ],
 );
 

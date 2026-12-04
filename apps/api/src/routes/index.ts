@@ -34,6 +34,7 @@ import { foldersRouter } from "./workspace/folders";
 import { projectsRouter } from "./workspace/projects";
 import { workspacesRouter } from "./workspace/workspaces";
 import { syncRouter } from "./sync/sync";
+import { projectTasksRouter, tasksRouter } from "./tasks/tasks";
 import { terminalRouter } from "./terminal/terminal";
 import { terminalGenerateRouter } from "./terminal/generate";
 import { terminalPatchesRouter } from "./terminal/patches";
@@ -87,7 +88,10 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/agents", agentResultsRouter);
   app.route("/api/workspaces", workspacesRouter);
   app.route("/api/domains", domainsRouter);
+  // V1 tasks: /api/projects/:id/tasks lives beside the projects router.
+  app.route("/api/projects", projectTasksRouter);
   app.route("/api/projects", projectsRouter);
+  app.route("/api/tasks", tasksRouter);
   app.route("/api/folders", foldersRouter);
   app.route("/api/activity", activityRouter);
   app.route("/api/prompts", promptsRouter);
