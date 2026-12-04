@@ -59,6 +59,7 @@ export default function AgentDetailPage() {
   const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [live, setLive] = useState(false);
@@ -175,6 +176,21 @@ export default function AgentDetailPage() {
       setToast(err instanceof Error ? err.message : "Could not update this agent.");
     } finally {
       setPausing(false);
+    }
+  }
+
+  async function cancelRun(run: AgentRun) {
+    if (!agent || cancelling) return;
+    setCancelling(run.id);
+    try {
+      const res = await agentsService.cancelRun(agent.id, run.id);
+      setRuns((current) => current.map((r) => (r.id === res.run.id ? res.run : r)));
+      setToast(res.run.status === "running" ? "Stopping after the current step." : "Run cancelled.");
+      await load();
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not cancel this run.");
+    } finally {
+      setCancelling(null);
     }
   }
 
@@ -469,7 +485,15 @@ export default function AgentDetailPage() {
                 <p className="text-center text-xs text-muted">No runs yet.</p>
               ) : (
                 recentRuns.map((run) => {
-                  const status = RUN_STATUS[run.status];
+                  // A cancelled run ends as `failed` with cancelRequestedAt set.
+                  const status =
+                    run.status === "failed" && run.cancelRequestedAt
+                      ? { label: "Cancelled", className: "bg-surface-2 text-muted" }
+                      : run.status === "running" && run.cancelRequestedAt
+                        ? { label: "Stopping", className: "bg-amber-500/10 text-amber-400" }
+                        : RUN_STATUS[run.status];
+                  const cancellable =
+                    (run.status === "queued" || run.status === "running") && !run.cancelRequestedAt;
                   // A run with real output is not a log line — it is the
                   // work product, and it gets the full panel. Only runs with
                   // nothing to show stay collapsed behind a summary.
@@ -488,9 +512,28 @@ export default function AgentDetailPage() {
                             {timeAgo(run.createdAt)}
                           </span>
                         </span>
-                        <span className="text-[10px] text-faint">
-                          {run.inputTokens.toLocaleString()} in · {run.outputTokens.toLocaleString()} out ·{" "}
-                          {formatMoney(run.cost)}
+                        <span className="flex items-center gap-2">
+                          <span className="text-[10px] text-faint">
+                            {run.inputTokens.toLocaleString()} in · {run.outputTokens.toLocaleString()} out ·{" "}
+                            {formatMoney(run.cost)}
+                          </span>
+                          {cancellable && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-6 px-2 text-[11px]"
+                              disabled={cancelling === run.id}
+                              onClick={() => void cancelRun(run)}
+                              aria-label="Cancel run"
+                            >
+                              {cancelling === run.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <X className="h-3 w-3" />
+                              )}
+                              Cancel
+                            </Button>
+                          )}
                         </span>
                       </div>
 

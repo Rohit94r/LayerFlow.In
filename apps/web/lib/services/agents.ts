@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  cancelAgentRunResponseSchema,
+  type CancelAgentRunResponse,
   agentToolCatalogResponseSchema,
   agentApprovalDecisionResponseSchema,
   agentLogsResponseSchema,
@@ -225,6 +227,14 @@ export const agentsService = {
       listAgentRunsResponseSchema,
     );
   },
+
+  /** Stop a queued or running run: a queued one ends now, a running one at its next step. */
+  cancelRun: async (agentId: string, runId: string): Promise<CancelAgentRunResponse> =>
+    apiFetch<CancelAgentRunResponse>(
+      `/api/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" },
+      cancelAgentRunResponseSchema,
+    ),
 
   getRun: async (runId: string): Promise<GetAgentRunResponse> =>
     apiFetch<GetAgentRunResponse>(`/api/agents/runs/${runId}`, {}, getAgentRunResponseSchema),
