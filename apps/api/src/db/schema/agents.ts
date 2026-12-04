@@ -66,22 +66,11 @@ export const agents = pgTable(
       >()
       .notNull()
       .default("custom"),
-    templateKey: text("template_key").$type<
-      | "job_applying"
-      | "internship_hunter"
-      | "linkedin_outreach"
-      | "research"
-      | "scholarship_finder"
-      | "startup_research"
-      | "content_repurposing"
-      | "meeting_followup"
-      | "common_assistant"
-      | "freelancer_pipeline"
-      | "job_finder"
-      | "product_finder"
-      | "content_creator"
-      | null
-    >(),
+    /**
+     * A V1 template key (services/agents/templates.ts), or a retired one on an
+     * agent created before V1 — those run as a general assistant.
+     */
+    templateKey: text("template_key"),
     goal: text("goal"),
     systemPrompt: text("system_prompt").notNull(),
     /** Model id from the registry; null -> cheapest usable model. */

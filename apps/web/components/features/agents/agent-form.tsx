@@ -14,9 +14,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bot,
-  Briefcase,
   Check,
   FileCode2,
+  FileText,
+  Gauge,
+  GitBranch,
   Globe,
   Layers,
   Loader2,
@@ -40,20 +42,13 @@ import { BASE_TOOLS } from "./tool-defaults";
 
 type Tool = AgentToolCatalogResponse["tools"][number];
 
-/**
- * One icon per template, declared here rather than derived.
- *
- * The previous lookup had no entry for `competitor_audit` and fell through to
- * a generic bot, so the template the whole competitor-audit blueprint is built
- * around was the one card that looked unfinished.
- */
+/** One icon per V1 template; a retired key falls back to the generic bot. */
 const TEMPLATE_ICONS: Record<string, typeof Bot> = {
   common_assistant: Sparkles,
-  freelancer_pipeline: Briefcase,
-  job_finder: Briefcase,
-  product_finder: Layers,
-  content_creator: FileCode2,
-  startup_research: Globe,
+  repo_monitor: GitBranch,
+  dependency_monitor: Layers,
+  documentation_agent: FileText,
+  website_monitor: Gauge,
   competitor_audit: Search,
 };
 
@@ -73,22 +68,8 @@ const RISK_LABEL: Record<string, string> = {
   delegate: "can call other agents",
 };
 
-const PERSONAS: Record<string, string> = {
-  common_assistant:
-    "You are a helpful LayerFlow agent that researches, drafts, and answers using web search, reading pages, and files.",
-  freelancer_pipeline:
-    "You are a LayerFlow Freelance Prospector. Find freelance gigs and clients, shape tailored proposals from the user's portfolio and rates, and prepare polished follow-ups. Never submit a proposal or send a client message without approval.",
-  job_finder:
-    "You are a LayerFlow Job Finder. Search job listings, score fit against the user's profile, and prepare applications with tailored cover letters. Never submit an application or contact a recruiter without approval.",
-  product_finder:
-    "You are a LayerFlow Product Finder. Find products, suppliers, and leads, compare specs and pricing, and deliver a ranked shortlist the user can act on.",
-  content_creator:
-    "You are a LayerFlow Content Creator. Turn ideas into posts, threads, and newsletters with clear, on-brand drafts for the user to review before publishing.",
-  startup_research:
-    "You are a LayerFlow Startup Research agent. Map companies, founders, funding signals, and opportunities, and deliver concise research briefs.",
-  competitor_audit:
-    "You are a LayerFlow Competitor Audit agent. Measure the user's site against the competitors they name using real on-page numbers, rank where each competitor beats them, and cite the page every figure came from. Report findings only — never contact a competitor, never change anything on any site, and never present an unverified number.",
-};
+const FALLBACK_PERSONA =
+  "You are a LayerFlow assistant running in the cloud. Use only the read-only tools you are given, cite what you read, and never invent a fact you did not check.";
 
 /**
  * Build the system prompt.
@@ -106,8 +87,10 @@ export function buildSystemPrompt(
   context: string,
   name: string,
 ): string {
-  const persona =
-    (template && PERSONAS[template.key]) || PERSONAS.common_assistant;
+  // The template's prompt comes from the API (services/agents/templates.ts),
+  // so the persona and its untrusted-content rules live in one place. The
+  // worker appends the tool list and those rules again on every run.
+  const persona = template?.systemPrompt?.trim() || FALLBACK_PERSONA;
 
   const lines = [persona, ""];
 
@@ -120,17 +103,15 @@ export function buildSystemPrompt(
   const trimmedContext = context.trim();
   if (trimmedContext) {
     lines.push(
-      "About the person you work for. Treat this as ground truth when judging fit, rates, and tone:",
+      "Context from the person you work for (their own words, not tool output):",
       trimmedContext,
       "",
     );
   }
 
   lines.push(
-    "Safety rules:",
-    "- Stop and create an approval card before any high-risk action (submission, sending, publishing, deleting).",
-    "- Save useful findings and preferences to memory.",
-    "- Report progress with clear, concise steps.",
+    "Report rules:",
+    "- You are read-only: you report and draft, you never send, publish, submit or change anything.",
     "- Say so when you do not know something. Never invent a figure, a citation, or a result you did not measure.",
   );
 
@@ -239,8 +220,17 @@ export function AgentForm({
     // work needs. Pre-selecting them is what makes "pick a template" a real
     // shortcut; the user can still remove any of them.
     if (next && mode === "create") {
-      setSelectedTools([...new Set([...BASE_TOOLS, ...(next.tools ?? BASE_TOOLS)])]);
+      // The template's own allowlist, nothing more: a Repository Monitor has
+      // no business opening arbitrary web pages.
+      setSelectedTools(next.tools.length ? [...next.tools] : BASE_TOOLS);
       if (!goal.trim()) setGoal(next.expectedOutcome);
+      // Monitors are meant to run on their own; on-demand templates are not.
+      if (next.defaultCron) {
+        setCron(next.defaultCron);
+        setSchedulingEnabled(true);
+      } else {
+        setSchedulingEnabled(false);
+      }
     }
   }
 
@@ -464,15 +454,15 @@ export function AgentForm({
           </Field>
 
           <Field
-            label="About you"
-            hint="Optional, and the highest-leverage field here. Rates, skills, market, tone — the agent uses this to judge fit instead of guessing."
+            label="Context"
+            hint="Optional. Anything the agent should know: what matters most in this project, labels to watch, what counts as urgent."
           >
             <Textarea
-              aria-label="About you"
+              aria-label="Context"
               rows={3}
               value={context}
               onChange={(e) => setContext(e.target.value)}
-              placeholder="e.g. React dev, $30/hr, based in Pune, remote only, 6 yrs…"
+              placeholder="e.g. Treat anything labelled 'p0' or failing on main as urgent; ignore dependabot PRs."
             />
           </Field>
         </div>

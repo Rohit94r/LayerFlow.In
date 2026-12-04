@@ -110,6 +110,18 @@ export const SERVER_AGENT_TOOLS: readonly string[] = [
   "compare_sites",
   "request_clarification",
   "delegate_to_agent",
+  // V1 developer monitors (services/tools/*). GitHub tools read only the
+  // repository bound to the agent's project, with the workspace's read-only
+  // token; the registry/feed/website tools go through the SSRF guard.
+  "github_list_issues",
+  "github_list_pull_requests",
+  "github_list_workflow_runs",
+  "github_get_file",
+  "github_dependabot_alerts",
+  "npm_latest_version",
+  "osv_query",
+  "rss_feed",
+  "website_check",
 ];
 
 export function isServerAgentTool(name: string): boolean {

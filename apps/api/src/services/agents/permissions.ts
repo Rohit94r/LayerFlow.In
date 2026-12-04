@@ -39,6 +39,9 @@ export interface AgentPermission {
 const PERMISSION_CATALOG: Record<string, { label: string; category: string; defaultLevel: PermissionLevel }> = {
   // Network reads -- always allowed
   fetch_url:     { label: "Fetch URLs",        category: "Read",        defaultLevel: "allow_always" },
+  // Measured page audits: read-only network reads through the SSRF guard.
+  audit_page:    { label: "Audit a page",      category: "Read",        defaultLevel: "allow_always" },
+  compare_sites: { label: "Compare sites",     category: "Read",        defaultLevel: "allow_always" },
 
   // Network side effects -- explicit approval required
   deploy:        { label: "Deploy code",       category: "Network",     defaultLevel: "blocked" },

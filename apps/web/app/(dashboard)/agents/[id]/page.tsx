@@ -47,12 +47,6 @@ const STEP_STATUS: Record<string, string> = {
   queued: "bg-surface-2 text-muted",
 };
 
-function payloadString(value: unknown) {
-  if (typeof value === "string") return value;
-  if (typeof value === "number") return String(value);
-  return "";
-}
-
 export default function AgentDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -193,7 +187,7 @@ export default function AgentDetailPage() {
         decision,
         note:
           decision === "approve_similar"
-            ? "Approved this action and future similar prepared applications."
+            ? "Approved this action and future similar ones."
             : decision === "edit"
               ? "Approved after user edits."
               : undefined,
@@ -322,11 +316,11 @@ export default function AgentDetailPage() {
       <section className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
         {[
           ["Status", progress.overview.status, Bot],
-          ["Jobs found", progress.metrics.jobsFound, Briefcase],
-          ["Applied", progress.metrics.jobsApplied, Check],
-          ["Interviews", progress.metrics.interviewsScheduled, Clock],
-          ["Approvals", progress.metrics.pendingApprovals, ShieldCheck],
-          ["Score", `${progress.metrics.successScore}%`, Sparkles],
+          ["Runs", runs.length >= 30 ? "30+" : runs.length, Play],
+          ["Succeeded", runs.filter((r) => r.status === "succeeded").length, Check],
+          ["Failed", runs.filter((r) => r.status === "failed").length, AlertTriangle],
+          ["Approvals", progress.pendingApprovals.length, ShieldCheck],
+          ["Schedule", agent.schedulingEnabled && agent.scheduleCron ? agent.scheduleCron : "Off", Clock],
         ].map(([label, value, Icon]) => {
           const StatIcon = Icon as typeof Bot;
           return (
@@ -394,40 +388,6 @@ export default function AgentDetailPage() {
               )}
             </div>
           </div>
-
-          <div className="rounded-2xl border border-border bg-surface shadow-sm">
-            <div className="border-b border-border px-5 py-4">
-              <h2 className="text-sm font-semibold text-ink">Application records</h2>
-              <p className="mt-1 text-xs text-muted">Deduped opportunities and submission status.</p>
-            </div>
-            <div className="divide-y divide-border">
-              {progress.applications.length === 0 ? (
-                <p className="p-5 text-center text-xs text-muted">No applications prepared yet.</p>
-              ) : (
-                progress.applications.map((application) => (
-                  <div key={application.id} className="grid gap-3 p-4 md:grid-cols-[1fr_auto]">
-                    <div>
-                      <p className="text-sm font-semibold text-ink">{application.company}</p>
-                      <p className="mt-1 text-xs text-muted">
-                        {application.roleTitle}
-                        {application.location ? ` · ${application.location}` : ""}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 md:justify-end">
-                      {application.resumeScore != null ? (
-                        <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-400">
-                          {application.resumeScore}% match
-                        </span>
-                      ) : null}
-                      <span className="rounded-full bg-surface-2 px-2 py-1 text-[11px] font-semibold text-muted">
-                        {application.status.replace("_", " ")}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
         </div>
 
         <aside className="space-y-5">
@@ -443,9 +403,6 @@ export default function AgentDetailPage() {
                 </div>
               ) : (
                 progress.pendingApprovals.map((approval) => {
-                  const company = payloadString(approval.payload.company);
-                  const roleTitle = payloadString(approval.payload.roleTitle);
-                  const coverLetter = payloadString(approval.payload.coverLetter);
                   return (
                     <div key={approval.id} className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
                       <div className="flex items-start gap-3">
@@ -453,19 +410,8 @@ export default function AgentDetailPage() {
                         <div>
                           <p className="text-sm font-semibold text-ink">{approval.title}</p>
                           <p className="mt-1 text-xs leading-5 text-muted">{approval.description}</p>
-                          {company || roleTitle ? (
-                            <p className="mt-2 text-[11px] font-semibold text-amber-400">
-                              {company} {roleTitle ? `· ${roleTitle}` : ""}
-                            </p>
-                          ) : null}
                         </div>
                       </div>
-                      {coverLetter ? (
-                        <details className="mt-3 rounded-xl border border-amber-500/20 bg-surface/70 p-3">
-                          <summary className="cursor-pointer text-xs font-semibold text-ink">Cover letter draft</summary>
-                          <p className="mt-2 text-xs leading-5 text-muted">{coverLetter}</p>
-                        </details>
-                      ) : null}
                       <div className="mt-3 grid gap-2">
                         <Button
                           size="sm"
@@ -583,7 +529,7 @@ export default function AgentDetailPage() {
           <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-xl">
             <h2 className="text-sm font-semibold text-ink">Delete this agent?</h2>
             <p className="mt-2 text-xs leading-5 text-muted">
-              This removes the agent, runs, memory, approvals, and application records from the workspace.
+              This removes the agent, its runs, memory and approvals from the workspace.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>

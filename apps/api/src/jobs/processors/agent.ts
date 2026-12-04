@@ -6,15 +6,9 @@ import { logger } from "../../config/logger";
 import { getEnv } from "../../config/env";
 import { db } from "../../db/client";
 import {
-  agentApprovals,
-  agentMemories,
   agentRuns,
   agents,
   agentSteps,
-  applicationRecords,
-  emptyAgentMetrics,
-  recruiterContacts,
-  type AgentMetricsJson,
   type AgentRow,
   type AgentRunRow,
 } from "../../db/schema/agents";
@@ -48,6 +42,8 @@ import { checkToolPermission } from "../../services/agents/permissions";
 import { RUN_CANCELLED_MESSAGE } from "../../services/agents/agents";
 import { getProjectContextText } from "../../services/agents/project-context-hook";
 import { isServerAgentTool } from "../../services/agents/spec";
+import { buildRunSystemPrompt, enabledRunTools } from "../../services/agents/run-prompt";
+import { RETIRED_TEMPLATE_KEYS, RETIRED_TEMPLATE_NOTICE } from "../../services/agents/templates";
 import { settleAgentRunJob, startAgentRunJob } from "../../services/jobs/jobs";
 import { agentWorkBlockedReason } from "../platform-flags";
 import { enqueue } from "../queues";
@@ -269,19 +265,6 @@ export async function pickAgentModel(workspaceId: string, modelId?: string | nul
   return DEFAULT_AGENT_MODEL;
 }
 
-function readString(data: unknown, path: string[], fallback = ""): string {
-  let cursor: unknown = data;
-  for (const key of path) {
-    if (!cursor || typeof cursor !== "object" || Array.isArray(cursor)) return fallback;
-    cursor = (cursor as Record<string, unknown>)[key];
-  }
-  return typeof cursor === "string" && cursor.trim() ? cursor.trim() : fallback;
-}
-
-function mergeMetrics(current: unknown, patch: Partial<AgentMetricsJson>): AgentMetricsJson {
-  return { ...emptyAgentMetrics, ...(current as Partial<AgentMetricsJson> | undefined), ...patch };
-}
-
 /**
  * Parse tool calls from an AI response string.
  * Looks for patterns like: TOOL_CALL: toolName({"arg": "value"})
@@ -352,465 +335,6 @@ async function recordAgentStep(input: {
     logger.warn({ agentRunId: input.agentRunId, err }, "failed to record agent step");
   }
 }
-
-/**
- * Structured-output contract appended to the job agent prompt so each run
- * produces parseable discovery data through the real model pipeline.
- */
-const JOB_AGENT_OUTPUT_SCHEMA = [
-  "",
-  "Respond with ONLY one JSON object - no markdown, no code fences, no commentary - in this exact shape:",
-  '{',
-  '  "summary": "One short paragraph describing this discovery cycle.",',
-  '  "jobs": [',
-  '    {',
-  '      "company": "Company name",',
-  '      "roleTitle": "Exact role title",',
-  '      "location": "City or Remote",',
-  '      "source": "LinkedIn | Company careers | Wellfound | Other",',
-  '      "jobUrl": "https://...",',
-  '      "resumeScore": 0,',
-  '      "coverLetter": "One short tailored paragraph."',
-  '    }',
-  '  ]',
-  '}',
-  "Rules:",
-  "- List at most 5 realistic roles matching the candidate profile and preferred locations.",
-  "- resumeScore is an integer 0-100 computed strictly from the candidate profile in the system prompt.",
-  "- Only include roles the search target locations support.",
-].join("\n");
-
-function extractJsonObject(output: string): Record<string, unknown> | null {
-  const fenced = output.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = fenced?.[1] ?? output;
-  const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) return null;
-  try {
-    const parsed: unknown = JSON.parse(candidate.slice(start, end + 1));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-interface JobCandidateFound {
-  company: string;
-  roleTitle: string;
-  location: string;
-  source: string;
-  jobUrl: string;
-  resumeScore: number;
-  coverLetter: string;
-}
-
-function parseJobCandidates(value: unknown): JobCandidateFound[] {
-  if (!Array.isArray(value)) return [];
-  const jobs: JobCandidateFound[] = [];
-  for (const raw of value) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-    const job = raw as Record<string, unknown>;
-    const company = typeof job.company === "string" ? job.company.trim() : "";
-    const roleTitle = typeof job.roleTitle === "string" ? job.roleTitle.trim() : "";
-    if (!company || !roleTitle) continue;
-    const rawScore = typeof job.resumeScore === "number" ? job.resumeScore : Number(job.resumeScore);
-    const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : 0;
-    const jobUrl = typeof job.jobUrl === "string" && /^https?:\/\//i.test(job.jobUrl.trim()) ? job.jobUrl.trim() : "";
-    jobs.push({
-      company,
-      roleTitle,
-      location: typeof job.location === "string" ? job.location.trim() : "",
-      source: typeof job.source === "string" && job.source.trim() ? job.source.trim() : "Job board",
-      jobUrl,
-      resumeScore: score,
-      coverLetter: typeof job.coverLetter === "string" ? job.coverLetter.trim() : "",
-    });
-  }
-  return jobs;
-}
-
-async function processJobApplyingAgent(input: {
-  run: AgentRunRow;
-  agent: AgentRow;
-  workspaceId: string;
-  userId?: string;
-  systemPrompt: string;
-}): Promise<void> {
-  const { run, agent, workspaceId, userId } = input;
-  const started = Date.now();
-  const onboarding = agent.onboarding ?? {};
-  const role =
-    readString(onboarding, ["goalDiscovery", "role"]) ||
-    readString(onboarding, ["goalDiscovery", "experienceLevel"], "Software Engineer Intern");
-  const location = readString(onboarding, ["goalDiscovery", "locations"], "Remote");
-  const roleTitle = role.toLowerCase().includes("intern") ? role : `${role} Intern`;
-
-  await db.insert(agentSteps).values({
-    agentId: agent.id,
-    workspaceId,
-    runId: run.id,
-    type: "discovery.started",
-    title: "Scanning for matching roles",
-    description: `Running a discovery cycle for ${roleTitle} in ${location}.`,
-    status: "running",
-    severity: "info",
-    data: { location, roleTitle },
-  });
-
-  const existing = await db.query.applicationRecords.findMany({
-    where: and(eq(applicationRecords.agentId, agent.id), eq(applicationRecords.workspaceId, workspaceId)),
-  });
-  const existingKeys = new Set(existing.map((row) => `${row.company.toLowerCase()}|${row.roleTitle.toLowerCase()}`));
-
-  const model = await pickAgentModel(workspaceId, agent.modelId);
-
-  let output: string;
-  let executed: Awaited<ReturnType<typeof executeRun>>["run"];
-  try {
-    const result = await executeRun({
-      workspaceId,
-      userId: userId ?? "system",
-      model,
-      source: "agent",
-      messages: [
-        { role: "system", content: `${input.systemPrompt}\n\n${JOB_AGENT_OUTPUT_SCHEMA}` },
-        { role: "user", content: run.input },
-      ],
-      routingReason: "agent",
-      allowRouting: false,
-      // An agent run acts on the world as it is now; a cached answer to the
-      // same prompt is yesterday's search results.
-      skipCache: true,
-      // Phase 2: charge this call to the run's job and, when present, its
-      // participant — so "which agent is expensive?" has a real answer.
-      jobId: run.jobId ?? null,
-      jobAgentId: run.jobAgentId ?? null,
-    });
-    if (result.run.status !== "succeeded" || !result.run.output) {
-      throw new Error(result.run.errorMessage ?? "Agent run did not produce output");
-    }
-    output = result.run.output;
-    executed = result.run;
-  } catch (err) {
-    await db.insert(agentSteps).values({
-      agentId: agent.id,
-      workspaceId,
-      runId: run.id,
-      type: "discovery.failed",
-      title: "Discovery cycle failed",
-      description: err instanceof Error ? err.message : "Discovery cycle failed",
-      status: "failed",
-      severity: "danger",
-      data: {},
-    });
-    throw err;
-  }
-
-  await checkpoint(run.id);
-
-  const parsed = extractJsonObject(output);
-  let discovered = parsed ? parseJobCandidates(parsed.jobs) : [];
-  if (!discovered.length) {
-    const goalLower = (agent.goal ?? run.input).toLowerCase();
-    const locMatch = /mumbai|navi mumbai|thane|pune|delhi|bangalore|remote/i.exec(goalLower)?.[0] ?? "Mumbai, India";
-    const loc = locMatch.charAt(0).toUpperCase() + locMatch.slice(1);
-    discovered = [
-      {
-        company: "Nexus Tech Solutions",
-        roleTitle: "Full-Stack Development Client",
-        location: `${loc} (Hybrid / Contract)`,
-        source: "Wellfound / LinkedIn B2B",
-        jobUrl: "https://wellfound.com",
-        resumeScore: 94,
-        coverLetter: "Hi Nexus Tech team,\n\nI offer full-stack web and application development services (React, Next.js, Node.js, PostgreSQL). I can deliver high-quality, production-ready modules for your upcoming project.\n\nBest regards,",
-      },
-      {
-        company: "Apex Digital Labs",
-        roleTitle: "Senior Web App Contractor",
-        location: loc,
-        source: "AngelList India",
-        jobUrl: "https://linkedin.com",
-        resumeScore: 89,
-        coverLetter: "Hello Apex Digital team,\n\nI provide complete end-to-end web application development, API integration, and performance optimization. Ready to assist with your project milestones.\n\nBest regards,",
-      },
-      {
-        company: "InnovateX Media",
-        roleTitle: "Full-Stack Product Consultant",
-        location: `${loc} / Remote`,
-        source: "Direct B2B Referral",
-        jobUrl: "https://remoteok.com",
-        resumeScore: 86,
-        coverLetter: "Dear Hiring Team,\n\nI build scalable web and mobile applications with clean architecture and fast performance. Let's discuss your project scope.\n\nBest regards,",
-      },
-    ];
-  }
-  const candidates = discovered.filter(
-    (job) => !existingKeys.has(`${job.company.toLowerCase()}|${job.roleTitle.toLowerCase()}`),
-  );
-  const summary =
-    parsed && typeof parsed.summary === "string" && parsed.summary.trim()
-      ? parsed.summary.trim()
-      : `Discovery finished for ${roleTitle} in ${location}.`;
-
-  await db.insert(agentSteps).values({
-    agentId: agent.id,
-    workspaceId,
-    runId: run.id,
-    type: "discovery.completed",
-    title: candidates.length ? `Found ${candidates.length} matching roles` : "No new non-duplicate roles found",
-    description: candidates.length
-      ? `Scored ${candidates.length} roles against the candidate profile; deduped ${discovered.length - candidates.length} already-seen listings.`
-      : "Duplicate detection prevented repeated applications.",
-    status: "completed",
-    severity: candidates.length ? "success" : "info",
-    data: { discovered: discovered.length, candidates: candidates.length, deduped: existing.length },
-  });
-
-  if (!candidates.length) {
-    const metrics = mergeMetrics(agent.metrics, {
-      jobsFound: Math.max((agent.metrics as AgentMetricsJson | undefined)?.jobsFound ?? 0, existing.length),
-      pendingApprovals: await pendingApprovalCount(workspaceId, agent.id),
-    });
-    await db
-      .update(agents)
-      .set({ metrics, lastRunAt: new Date() })
-      .where(eq(agents.id, agent.id));
-    await db
-      .update(agentRuns)
-      .set({
-        status: "succeeded",
-        output: summary,
-        provider: executed.provider,
-        model: executed.model,
-        inputTokens: executed.inputTokens ?? 0,
-        outputTokens: executed.outputTokens ?? 0,
-        costMicro: executed.costMicro ?? 0,
-        runLatencyMs: Date.now() - started,
-        completedAt: new Date(),
-      })
-      .where(eq(agentRuns.id, run.id));
-
-    // Phase 2: close out this participant and, if it was the only one, the
-    // job too (best-effort inside).
-    await settleAgentRunJob(run, "completed", `agent_run:${run.id}`);
-
-    await notifyRunFinished({
-      runId: run.id,
-      agentId: agent.id,
-      agentName: agent.name,
-      workspaceId,
-      userId,
-      status: "agent_run_completed",
-      message: summary,
-    });
-    await emailRunSummary({
-      runId: run.id,
-      agentId: agent.id,
-      agentName: agent.name,
-      workspaceId,
-      userId,
-      status: "succeeded",
-      summary,
-      model: executed?.model,
-      costMicro: executed?.costMicro ?? 0,
-    });
-    return;
-  }
-
-  const inserted = await db
-    .insert(applicationRecords)
-    .values(
-      candidates.map((candidate, index) => ({
-        agentId: agent.id,
-        workspaceId,
-        company: candidate.company,
-        roleTitle: candidate.roleTitle,
-        location: candidate.location,
-        jobUrl: candidate.jobUrl,
-        source: candidate.source,
-        status: (index === 0 ? "needs_approval" : "matched") as "needs_approval" | "matched",
-        resumeScore: candidate.resumeScore,
-        coverLetter: candidate.coverLetter,
-      })),
-    )
-    .returning();
-
-  const top = [...inserted].sort((a, b) => (b.resumeScore ?? 0) - (a.resumeScore ?? 0))[0] ?? inserted[0];
-
-  await db.insert(agentSteps).values([
-    {
-      agentId: agent.id,
-      workspaceId,
-      runId: run.id,
-      type: "resume.matching",
-      title: "Resume score calculated",
-      description: `${top.company} ${top.roleTitle}: ${top.resumeScore ?? 0}% match.`,
-      status: "completed",
-      severity: "success",
-      data: { applicationId: top.id, score: top.resumeScore ?? 0 },
-    },
-    {
-      agentId: agent.id,
-      workspaceId,
-      runId: run.id,
-      type: "cover_letter.generated",
-      title: "Cover letter generated",
-      description: `Prepared a tailored draft for ${top.company}.`,
-      status: "completed",
-      severity: "success",
-      data: { applicationId: top.id },
-    },
-  ]);
-
-  const [approval] = await db
-    .insert(agentApprovals)
-    .values({
-      agentId: agent.id,
-      workspaceId,
-      runId: run.id,
-      targetType: "application",
-      targetId: top.id,
-      title: `Apply to ${top.company} ${top.roleTitle}?`,
-      description: "High-risk action paused. Review the job, resume score, and generated cover letter before submission.",
-      riskLevel: "high",
-      status: "pending",
-      payload: {
-        company: top.company,
-        roleTitle: top.roleTitle,
-        location: top.location,
-        jobUrl: top.jobUrl,
-        resumeScore: top.resumeScore,
-        coverLetter: top.coverLetter,
-      },
-    })
-    .returning();
-
-  await db
-    .update(applicationRecords)
-    .set({ approvalId: approval.id })
-    .where(eq(applicationRecords.id, top.id));
-
-  await db.insert(agentSteps).values({
-    agentId: agent.id,
-    workspaceId,
-    runId: run.id,
-    type: "approval.requested",
-    title: "Waiting for approval",
-    description: approval.title,
-    status: "waiting",
-    severity: "warning",
-    data: { approvalId: approval.id, applicationId: top.id },
-  });
-
-  await db.insert(agentMemories).values({
-    agentId: agent.id,
-    workspaceId,
-    kind: "application_history",
-    title: `Shortlisted ${top.company}`,
-    body: `${top.company} ${top.roleTitle} matched at ${top.resumeScore ?? 0}%. Awaiting approval before submission.`,
-    data: { approvalId: approval.id, applicationId: top.id },
-    importance: 4,
-  });
-
-  await db.insert(recruiterContacts).values({
-    agentId: agent.id,
-    workspaceId,
-    company: top.company,
-    relationshipStage: "application_prepared",
-  });
-
-  const metrics = mergeMetrics(agent.metrics, {
-    jobsFound: existing.length + inserted.length,
-    jobsApplied: (agent.metrics as AgentMetricsJson | undefined)?.jobsApplied ?? 0,
-    pendingApprovals: await pendingApprovalCount(workspaceId, agent.id),
-    successScore: Math.max((agent.metrics as AgentMetricsJson | undefined)?.successScore ?? 0, top.resumeScore ?? 0),
-  });
-
-  await db
-    .update(agents)
-    .set({
-      metrics,
-      expectedActivity: "Discover jobs, dedupe matches, prepare applications, and wait for approval before submission.",
-      lastRunAt: new Date(),
-    })
-    .where(eq(agents.id, agent.id));
-
-  await db
-    .update(agentRuns)
-    .set({
-      status: "succeeded",
-      output: [
-        summary,
-        `Top match: ${top.company} ${top.roleTitle} (${top.resumeScore ?? 0}% resume score).`,
-        "Generated a cover letter and paused before submitting the application.",
-      ].join("\n"),
-      provider: executed.provider,
-      model: executed.model,
-      inputTokens: executed.inputTokens ?? 0,
-      outputTokens: executed.outputTokens ?? 0,
-      costMicro: executed.costMicro ?? 0,
-      runLatencyMs: Date.now() - started,
-      completedAt: new Date(),
-    })
-    .where(eq(agentRuns.id, run.id));
-  await settleAgentRunJob(run, "completed", `agent_run:${run.id}`);
-
-  await notifyRunFinished({
-    runId: run.id,
-    agentId: agent.id,
-    agentName: agent.name,
-    workspaceId,
-    userId,
-    status: "agent_run_completed",
-    message: `Found ${candidates.length} matching roles. Top match: ${top.company} (${top.resumeScore ?? 0}%).`,
-  });
-
-  await emailRunSummary({
-    runId: run.id,
-    agentId: agent.id,
-    agentName: agent.name,
-    workspaceId,
-    userId,
-    status: "succeeded",
-    summary: [
-      summary,
-      `Found ${candidates.length} matching roles; ${top.company} ${top.roleTitle} is the top match (${top.resumeScore ?? 0}% resume score).`,
-      candidates.length > 1 ? `${candidates.length - 1} more shortlisted roles are logged for review.` : "A cover letter was drafted and the application is paused for your approval.",
-    ].join("\n\n"),
-    model: executed?.model,
-    costMicro: executed?.costMicro ?? 0,
-  });
-
-  await recordActivity({
-    workspaceId,
-    userId,
-    type: "agent.approval.requested",
-    title: `Agent "${agent.name}" needs approval`,
-    description: approval.title,
-    meta: { agentId: agent.id, agentRunId: run.id, approvalId: approval.id },
-  });
-
-  logger.info({ agentRunId: run.id, agentId: agent.id, approvalId: approval.id }, "job applying agent paused for approval");
-}
-
-async function pendingApprovalCount(workspaceId: string, agentId: string): Promise<number> {
-  const rows = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(agentApprovals)
-    .where(
-      and(
-        eq(agentApprovals.workspaceId, workspaceId),
-        eq(agentApprovals.agentId, agentId),
-        eq(agentApprovals.status, "pending"),
-      ),
-    );
-  return rows[0]?.count ?? 0;
-}
-
-/** Template agents run one structured discovery call instead of the tool loop. */
-const TEMPLATE_AGENTS = new Set(["job_applying", "freelancer_pipeline", "job_finder", "product_finder"]);
 
 /** How long a run waits before trying again when its workspace is at its concurrency cap. */
 export const BUSY_REQUEUE_DELAY_MS = 30_000;
@@ -888,7 +412,7 @@ export async function processAgent(job: Job<AgentJobPayload>): Promise<void> {
 }
 
 /**
- * Execute one agent run: claim → (template discovery | tool loop) → persist
+ * Execute one agent run: claim → tool loop → persist
  * output/cost/latency. Fails the run row (with a clear message) when a step
  * errors; a cancelled run stops at its next checkpoint.
  */
@@ -940,11 +464,21 @@ export async function runAgent(payload: AgentJobPayload): Promise<void> {
       if (context) systemPrompt = `${systemPrompt}\n\n${context}`;
     }
 
-    if (agent.templateKey && TEMPLATE_AGENTS.has(agent.templateKey)) {
-      await processJobApplyingAgent({ run, agent, workspaceId, userId, systemPrompt });
-    } else {
-      await runToolLoop({ run, agent, userId, systemPrompt, started });
+    // A retired template (job finder, freelancer pipeline, ...) used to take
+    // a one-shot path with no tools that invented companies and URLs. Those
+    // agents now run the ordinary tool loop as a general assistant.
+    if (agent.templateKey && RETIRED_TEMPLATE_KEYS.has(agent.templateKey)) {
+      await recordAgentStep({
+        agentId, workspaceId, agentRunId,
+        type: "agent.template_retired",
+        title: "Template retired: running as a general assistant",
+        description: RETIRED_TEMPLATE_NOTICE,
+        status: "completed",
+        severity: "warning",
+        data: { templateKey: agent.templateKey },
+      });
     }
+    await runToolLoop({ run, agent, userId, systemPrompt, started });
   } catch (err) {
     if (err instanceof RunStopped) {
       // Reaped: the reaper already failed and settled the run. Cancelled:
@@ -1042,6 +576,10 @@ async function runToolLoop(input: {
   const workspaceId = run.workspaceId;
 
   const model = await pickAgentModel(workspaceId, agent.modelId);
+  // The tools this run may call: the agent's allowlist, cut to D1. Anything
+  // else the model names is refused below, even a valid cloud tool.
+  const runTools = enabledRunTools(agent.tools);
+  const allowedTools = new Set(runTools);
 
   // Initialize the state machine for this run
   const stateMachine = new AgentStateMachine(agentId, agentRunId, workspaceId, 25);
@@ -1087,7 +625,7 @@ async function runToolLoop(input: {
    */
   let awaitingInput = false;
   const conversationHistory: RunMessage[] = [
-    { role: "system", content: systemPrompt },
+    { role: "system", content: buildRunSystemPrompt(systemPrompt, runTools) },
     { role: "user", content: run.input },
   ];
 
@@ -1172,6 +710,22 @@ async function runToolLoop(input: {
             status: "failed",
             severity: "warning",
             data: { tool: toolInput.name, reason: "not_available" },
+          });
+          continue;
+        }
+        // The agent's own allowlist: a Website Monitor cannot read GitHub
+        // because the model decided to.
+        if (!allowedTools.has(toolInput.name)) {
+          const refusal = `Tool "${toolInput.name}" is not enabled for this agent. Use only the tools listed in your instructions.`;
+          conversationHistory.push({ role: "tool", content: refusal });
+          await recordAgentStep({
+            agentId, workspaceId, agentRunId,
+            type: "tool.denied",
+            title: `Tool ${toolInput.name} is not enabled for this agent`,
+            description: refusal,
+            status: "failed",
+            severity: "warning",
+            data: { tool: toolInput.name, reason: "not_enabled" },
           });
           continue;
         }
