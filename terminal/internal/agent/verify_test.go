@@ -205,6 +205,23 @@ func TestRunTaskCancelledAndFailed(t *testing.T) {
 	}
 }
 
+// RunTask reports running → awaiting_approval → running → final status.
+func TestRunTaskReportsStatus(t *testing.T) {
+	gw := &fakeGateway{t: t, turns: []func(http.ResponseWriter){writeTurn("c1", "a.txt", "x"), textTurn("Done.")}}
+	a := taskAgent(t, gw, nil)
+	a.Approver = &tools.Approver{Prompt: func(context.Context, tools.ApprovalRequest) tools.Decision { return tools.AllowOnce }}
+	var seen []string
+	_, out, err := a.RunTask(context.Background(), []cloud.Message{{Role: "user", Content: "x"}}, Handlers{
+		OnStatus: func(s Status) { seen = append(seen, string(s)) },
+	})
+	if err != nil || out.Status != StatusCompleted {
+		t.Fatalf("outcome = %+v, %v", out, err)
+	}
+	if got := strings.Join(seen, ","); got != "running,awaiting_approval,running,completed" {
+		t.Errorf("statuses = %s", got)
+	}
+}
+
 func TestDetectTestCommand(t *testing.T) {
 	cases := []struct {
 		files map[string]string

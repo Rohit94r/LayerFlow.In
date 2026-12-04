@@ -66,6 +66,8 @@ type Config struct {
 	ProjectName string `json:"projectName,omitempty"`
 	// Mode is the agent mode shown in the status bar: "plan" or "build".
 	Mode string `json:"mode,omitempty"`
+	// InitialSessionID is opened when the TUI starts (lf resume).
+	InitialSessionID string `json:"initialSessionId,omitempty"`
 }
 
 var current *Config

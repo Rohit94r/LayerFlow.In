@@ -177,6 +177,17 @@ func (a appModel) Init() tea.Cmd {
 	cmd = a.themeDialog.Init()
 	cmds = append(cmds, cmd)
 
+	// lf resume: open the requested session.
+	if id := config.Get().InitialSessionID; id != "" {
+		cmds = append(cmds, func() tea.Msg {
+			s, err := a.app.Sessions.Get(context.Background(), id)
+			if err != nil {
+				return util.InfoMsg{Type: util.InfoTypeError, Msg: "Cannot resume session " + id + ": " + err.Error()}
+			}
+			return dialog.SessionSelectedMsg{Session: s}
+		})
+	}
+
 	// Check if we should show the init dialog
 	cmds = append(cmds, func() tea.Msg {
 		shouldShow, err := config.ShouldShowInitDialog()

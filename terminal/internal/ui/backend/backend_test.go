@@ -506,6 +506,16 @@ func TestRunVerifiesAndRepairs(t *testing.T) {
 	}
 }
 
+// The TUI run sets the session status (shown in the session picker).
+func TestRunStoresSessionStatus(t *testing.T) {
+	e := newTestEnv(t, []string{text("Hi."), usage})
+	e.run(t, "hello")
+	s, err := e.app.Sessions.Get(context.Background(), e.session)
+	if err != nil || s.Status != "completed" {
+		t.Errorf("session = %+v, %v", s, err)
+	}
+}
+
 func TestRunWithoutClientExplainsLogin(t *testing.T) {
 	e := newTestEnv(t)
 	e.app.CoderAgent.(*agentService).st.Client = nil

@@ -73,6 +73,8 @@ func init() {
 		newCostCmd(),
 		newUndoCmd(),
 		newCompactCmd(),
+		newSessionsCmd(),
+		newResumeCmd(),
 		newVersionCmd(),
 		newUpgradeCmd(),
 		newMcpCmd(),
@@ -114,6 +116,10 @@ Build mode (the default) applies approved changes.`,
 			}
 			opts.noVerify, _ = cmd.Flags().GetBool("no-verify")
 			opts.forceVerify, _ = cmd.Flags().GetBool("verify")
+			opts.continueLatest, _ = cmd.Flags().GetBool("continue")
+			if opts.continueLatest && opts.sessionID != "" {
+				return errors.New("use either --continue or --id")
+			}
 			if opts.noVerify && opts.forceVerify {
 				return errors.New("--verify and --no-verify contradict each other")
 			}
@@ -127,6 +133,7 @@ Build mode (the default) applies approved changes.`,
 	cmd.Flags().StringP("model", "m", "", "Model to use (overrides config)")
 	cmd.Flags().StringP("provider", "p", "", "Provider for direct mode without a LayerFlow key")
 	cmd.Flags().String("id", "", "Session ID to continue (with a message)")
+	cmd.Flags().BoolP("continue", "c", false, "Continue the latest session of this project (TUI without a message)")
 	cmd.Flags().BoolP("non-interactive", "n", false, "Never prompt; refuse writes and commands unless --yes")
 	cmd.Flags().Bool("yes", false, "Approve every write and command without asking (use with care)")
 	cmd.Flags().Bool("plan", false, "Plan mode: read-only tools only; the agent answers with a plan (affected files, steps, acceptance checks) and changes nothing")

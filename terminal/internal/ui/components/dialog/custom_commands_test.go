@@ -3,10 +3,21 @@ package dialog
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/layerflow/terminal/internal/ui/config"
+	"github.com/layerflow/terminal/internal/ui/session"
 )
+
+// The session picker shows each session's last run status.
+func TestSessionPickerShowsStatus(t *testing.T) {
+	d := NewSessionDialogCmp()
+	d.SetSessions([]session.Session{{ID: "1", Title: "Fix login", Status: "awaiting_approval"}, {ID: "2", Title: "Old"}})
+	if v := d.View(); !strings.Contains(v, "Fix login  [awaiting approv") || strings.Contains(v, "Old  [") {
+		t.Errorf("picker = %s", v)
+	}
+}
 
 // Project commands come from <project>/.layerflow/commands, user commands
 // from ~/.config/layerflow/commands (opencode paths as fallback); symlinks

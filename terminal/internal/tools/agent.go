@@ -164,7 +164,21 @@ func (a *Approver) allowDestructive(ctx context.Context, spec Spec, plan *Plan) 
 	return d == AllowOnce || d == AllowSession
 }
 
+// approvalObserverKey carries a func(waiting bool) in a context.
+type approvalObserverKey struct{}
+
+// WithApprovalObserver returns a context whose approval prompts call
+// observe(true) before asking the user and observe(false) after the answer
+// (e.g. to show a run as awaiting_approval).
+func WithApprovalObserver(ctx context.Context, observe func(waiting bool)) context.Context {
+	return context.WithValue(ctx, approvalObserverKey{}, observe)
+}
+
 func (a *Approver) ask(ctx context.Context, spec Spec, plan *Plan) Decision {
+	if observe, ok := ctx.Value(approvalObserverKey{}).(func(bool)); ok && observe != nil {
+		observe(true)
+		defer observe(false)
+	}
 	return a.Prompt(ctx, ApprovalRequest{
 		Tool:        spec.Name,
 		Risk:        plan.Risk,

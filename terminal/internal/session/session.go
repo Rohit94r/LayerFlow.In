@@ -29,6 +29,9 @@ type Session struct {
 	CostMicro     int64
 	CompressedCtx string
 	SyncState     string
+	// Status is the last run's status (running, awaiting_approval,
+	// completed, failed, cancelled, blocked; "" before the first run).
+	Status string
 }
 
 // Message represents a single message within a session.
@@ -123,12 +126,12 @@ func (s *SQLStore) Get(ctx context.Context, id string) (*Session, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, parent_id, title, project_path, model, provider,
 			created_at, updated_at, input_tokens, output_tokens, cost_micro,
-			compressed_context, sync_state
+			COALESCE(compressed_context, ''), sync_state, status
 		FROM sessions WHERE id = ?`, id,
 	).Scan(
 		&sess.ID, &sess.ParentID, &sess.Title, &sess.ProjectPath, &sess.Model, &sess.Provider,
 		&sess.CreatedAt, &sess.UpdatedAt, &sess.InputTokens, &sess.OutputTokens, &sess.CostMicro,
-		&sess.CompressedCtx, &sess.SyncState,
+		&sess.CompressedCtx, &sess.SyncState, &sess.Status,
 	)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("session %s not found", id)
@@ -145,7 +148,7 @@ func (s *SQLStore) List(ctx context.Context, projectPath string, limit int) ([]S
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, parent_id, title, project_path, model, provider,
 			created_at, updated_at, input_tokens, output_tokens, cost_micro,
-			compressed_context, sync_state
+			COALESCE(compressed_context, ''), sync_state, status
 		FROM sessions WHERE project_path = ?
 		ORDER BY updated_at DESC LIMIT ?`, projectPath, limit,
 	)
@@ -160,13 +163,29 @@ func (s *SQLStore) List(ctx context.Context, projectPath string, limit int) ([]S
 		if err := rows.Scan(
 			&sess.ID, &sess.ParentID, &sess.Title, &sess.ProjectPath, &sess.Model, &sess.Provider,
 			&sess.CreatedAt, &sess.UpdatedAt, &sess.InputTokens, &sess.OutputTokens, &sess.CostMicro,
-			&sess.CompressedCtx, &sess.SyncState,
+			&sess.CompressedCtx, &sess.SyncState, &sess.Status,
 		); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, sess)
 	}
 	return sessions, rows.Err()
+}
+
+// SetStatus records the session's run status without touching anything
+// else (updated_at included, so the session list order is kept).
+func (s *SQLStore) SetStatus(ctx context.Context, id, status string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET status = ? WHERE id = ?", status, id)
+	return err
+}
+
+// Latest returns the most recently updated session for a project, or nil.
+func (s *SQLStore) Latest(ctx context.Context, projectPath string) (*Session, error) {
+	list, err := s.List(ctx, projectPath, 1)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	return &list[0], nil
 }
 
 // Update modifies an existing session.

@@ -132,6 +132,50 @@ func TestHeadlessNonInteractiveRefusesCommands(t *testing.T) {
 	}
 }
 
+// The run status is stored on the session; lf sessions lists it; --continue
+// picks the latest session of the project and the next message continues it.
+func TestSessionsStatusAndContinue(t *testing.T) {
+	f := &fakeLayerFlow{t: t, turns: [][]string{
+		{chunk(map[string]any{"content": "First answer."})},
+		{chunk(map[string]any{"content": "Second answer."})},
+	}}
+	env := testEnv(t, f)
+	ctx := context.Background()
+	var out, info bytes.Buffer
+	if err := runHeadless(ctx, env, &tools.Approver{}, headlessRun{query: "first question"}, &out, &info); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := env.store.Latest(ctx, env.root)
+	if err != nil || latest == nil || latest.Status != "completed" {
+		t.Fatalf("latest = %+v, %v", latest, err)
+	}
+
+	var list bytes.Buffer
+	if err := listSessions(ctx, env.store, env.root, 10, &list); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(list.String(), latest.ID) || !strings.Contains(list.String(), "completed") || !strings.Contains(list.String(), "first question") {
+		t.Errorf("lf sessions = %q", list.String())
+	}
+
+	opts := chatOptions{continueLatest: true}
+	if err := resolveContinue(ctx, env, &opts); err != nil || opts.sessionID != latest.ID {
+		t.Fatalf("continue → %q, %v", opts.sessionID, err)
+	}
+	if err := runHeadless(ctx, env, &tools.Approver{}, headlessRun{sessionID: opts.sessionID, query: "second"}, &out, &info); err != nil {
+		t.Fatal(err)
+	}
+	hist, _ := backend.History(ctx, env.store, latest.ID)
+	if len(hist) != 4 || hist[0].Content != "first question" {
+		t.Errorf("continued history = %+v", hist)
+	}
+
+	empty := testEnv(t, f)
+	if err := resolveContinue(ctx, empty, &chatOptions{continueLatest: true}); err == nil {
+		t.Error("--continue with no sessions should fail")
+	}
+}
+
 // lf chat --yes runs the tests after changes; still-failing tests end the
 // command with a failed status and an error (non-zero exit).
 func TestHeadlessVerifyReportsFailedStatus(t *testing.T) {

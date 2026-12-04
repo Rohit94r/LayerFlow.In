@@ -38,6 +38,10 @@ type Handlers struct {
 	OnToolResult func(call cloud.ToolCall, res tools.CallResult)
 	// OnVerify fires after each test run of RunTask's verification.
 	OnVerify func(ev VerifyEvent)
+	// OnStatus fires when RunTask's status changes: running, then
+	// awaiting_approval/running around each approval prompt, then the final
+	// status.
+	OnStatus func(Status)
 }
 
 // Agent runs the model <-> tools loop for one project.

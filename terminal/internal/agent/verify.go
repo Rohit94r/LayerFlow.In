@@ -84,6 +84,23 @@ func (o Outcome) String() string {
 // Verify.MaxAttempts and the agent's total step budget. err is the agent's
 // own error (provider failure, cancel); the outcome is always set.
 func (a *Agent) RunTask(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cloud.Message, Outcome, error) {
+	if h.OnStatus == nil {
+		return a.runTask(ctx, msgs, h)
+	}
+	h.OnStatus(StatusRunning)
+	ctx = tools.WithApprovalObserver(ctx, func(waiting bool) {
+		if waiting {
+			h.OnStatus(StatusAwaitingApproval)
+		} else {
+			h.OnStatus(StatusRunning)
+		}
+	})
+	added, out, err := a.runTask(ctx, msgs, h)
+	h.OnStatus(out.Status)
+	return added, out, err
+}
+
+func (a *Agent) runTask(ctx context.Context, msgs []cloud.Message, h Handlers) ([]cloud.Message, Outcome, error) {
 	changed := map[string]bool{}
 	writes := 0
 	inner := h

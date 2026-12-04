@@ -66,6 +66,8 @@ type State struct {
 	// TestMaxAttempts bounds the repairs (0: agent.DefaultMaxAttempts).
 	TestCommand     string
 	TestMaxAttempts int
+	// InitialSession opens this session at start (lf resume).
+	InitialSession string
 	// TestRunner replaces running TestCommand through the approval path
 	// (tests only).
 	TestRunner func(ctx context.Context, command string) agent.TestRun
@@ -95,6 +97,8 @@ func NewApp(st *State) *uiapp.App {
 		JobID:       st.JobID,
 		ProjectName: st.ProjectName,
 		Mode:        st.Mode.String(),
+
+		InitialSessionID: st.InitialSession,
 	}
 	uiconfig.Set(cfg)
 
@@ -248,6 +252,18 @@ func (a *sessionAdapter) addUsage(ctx context.Context, id string, u cloud.Usage)
 	}
 }
 
+// setStatus records a run status on the session and tells the UI.
+func (a *sessionAdapter) setStatus(id string, status agent.Status) {
+	ctx := context.Background()
+	if err := a.store.SetStatus(ctx, id, string(status)); err != nil {
+		slog.Warn("set session status", "session", id, "err", err)
+		return
+	}
+	if lf, err := a.store.Get(ctx, id); err == nil {
+		a.broker.Publish(uipub.UpdatedEvent, toUISession(lf))
+	}
+}
+
 // titleFromPrompt names a new session after its first prompt.
 func (a *sessionAdapter) titleFromPrompt(ctx context.Context, id, prompt string) {
 	_, _ = a.update(ctx, id, func(lf *session.Session) {
@@ -283,6 +299,7 @@ func toUISession(s *session.Session) uisess.Session {
 		Cost:             float64(s.CostMicro) / 1e6,
 		CreatedAt:        s.CreatedAt,
 		UpdatedAt:        s.UpdatedAt,
+		Status:           s.Status,
 	}
 }
 
@@ -884,6 +901,7 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 		m.Parts = append(m.Parts, uimsg.ErrorPart{Message: "Not logged in. Run `lf login` or set LF_API_KEY."})
 		m.AddFinish(uimsg.FinishReasonError)
 		flush()
+		a.sessions.setStatus(sessionID, agent.StatusBlocked)
 		return *m, agent.Outcome{Status: agent.StatusBlocked, Detail: "not logged in"}
 	}
 
@@ -903,6 +921,7 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 		ag.Verify = &agent.Verifier{Command: a.st.TestCommand, MaxAttempts: a.st.TestMaxAttempts, Run: a.st.TestRunner}
 	}
 	_, outcome, err := ag.RunTask(ctx, msgs, agent.Handlers{
+		OnStatus: func(s agent.Status) { a.sessions.setStatus(sessionID, s) },
 		OnVerify: func(ev agent.VerifyEvent) {
 			cur, toolMsg = nil, nil
 			if ev.Repair != "" {

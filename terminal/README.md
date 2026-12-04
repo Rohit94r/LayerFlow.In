@@ -29,6 +29,11 @@ A coding agent for your terminal, connected to your LayerFlow projects.
   functions/cases or add skips to test files are flagged "weakens tests" in
   the approval prompt and are never auto-approved, not even with `--yes`.
   `--no-verify` turns the test run off.
+- **Resume and run status** — each session records its last run's status
+  (`running`, `awaiting_approval`, `completed`, `failed`, `cancelled`,
+  `blocked`), shown by `lf sessions` and in the TUI session picker (`Ctrl+S`).
+  `lf resume [id]` reopens a session in the TUI; `lf chat --continue "…"`
+  continues the latest one headless.
 - **Context compaction** — `/compact` (TUI) or `lf compact` asks the model for
   a structured summary (goal, decisions, constraints, files touched, open
   questions, next steps); later turns send the summary plus newer messages.
@@ -153,6 +158,9 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf sync` | Force push/pull sync |
 | `lf doctor` | Diagnostics |
 | `lf cost` | Token & cost usage |
+| `lf sessions [-l N]` | Recent sessions of this project: id, title, updated, last run status |
+| `lf resume [id]` | Reopen a session in the TUI (default: the latest in this project) |
+| `lf chat --continue "…"` | Continue the latest session of this project (`--id <id>` for a specific one) |
 | `lf compact [--session id]` | Summarize a long session; later turns continue from the summary |
 | `lf undo [--session id] [--all] [--dry-run] [--yes]` | Revert the agent's file changes from the last run (or the whole session); lists the files and asks first; refuses files you changed since |
 | `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |

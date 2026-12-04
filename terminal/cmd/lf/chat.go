@@ -36,6 +36,27 @@ type chatOptions struct {
 	mode           tools.Mode // --plan: read-only Plan mode
 	noVerify       bool       // --no-verify: do not run the tests after changes
 	forceVerify    bool       // --verify given explicitly
+	continueLatest bool       // --continue / lf resume: the latest session of this project
+}
+
+// planMode is tools.ModePlan, for flag parsing.
+const planMode = tools.ModePlan
+
+// resolveContinue fills opts.sessionID with the project's latest session for
+// --continue / lf resume.
+func resolveContinue(ctx context.Context, env *agentEnv, opts *chatOptions) error {
+	if !opts.continueLatest || opts.sessionID != "" {
+		return nil
+	}
+	latest, err := env.store.Latest(ctx, env.root)
+	if err != nil {
+		return err
+	}
+	if latest == nil {
+		return fmt.Errorf("no session to continue in %s yet", env.root)
+	}
+	opts.sessionID = latest.ID
+	return nil
 }
 
 // runTUI opens the coding agent TUI in the current project.
@@ -45,8 +66,12 @@ func runTUI(opts chatOptions) error {
 		return err
 	}
 	defer env.close()
+	if err := resolveContinue(context.Background(), env, &opts); err != nil {
+		return err
+	}
 	st := env.backendState()
 	st.Mode = opts.mode
+	st.InitialSession = opts.sessionID
 	if opts.noVerify {
 		st.TestCommand = ""
 	}
@@ -74,6 +99,9 @@ func runChat(opts chatOptions) error {
 	defer env.close()
 	if env.client == nil {
 		return errors.New("no credentials: run `lf login` or set LF_API_KEY")
+	}
+	if err := resolveContinue(ctx, env, &opts); err != nil {
+		return err
 	}
 
 	approver := &tools.Approver{Policy: tools.PolicyFromConfig(env.cfg.Permissions), AutoYes: opts.yes}
@@ -163,6 +191,11 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 	}
 	var usage cloud.Usage
 	added, outcome, runErr := ag.RunTask(ctx, msgs, agent.Handlers{
+		OnStatus: func(s agent.Status) {
+			if err := store.SetStatus(context.Background(), sess.ID, string(s)); err != nil {
+				slog.Warn("set session status", "err", err)
+			}
+		},
 		OnVerify: func(ev agent.VerifyEvent) {
 			switch {
 			case ev.Run.Passed:
