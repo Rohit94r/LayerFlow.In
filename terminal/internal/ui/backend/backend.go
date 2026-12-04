@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/session"
 	lfsync "github.com/layerflow/terminal/internal/sync"
@@ -54,6 +57,24 @@ type State struct {
 	SystemPrompt string
 	JobID        string
 	Policy       tools.PolicyMap
+	// Mode is the starting mode (Build unless lf --plan).
+	Mode tools.Mode
+	// Checkpoints records file writes for undo (nil: no checkpoints).
+	Checkpoints *checkpoints.Store
+	// ContextWindow is the model's context window in tokens (0: the
+	// default). Above agent.CompactThreshold of it, a run first compacts.
+	ContextWindow int
+	// TestCommand verifies Build-mode runs that changed files ("": off);
+	// TestMaxAttempts bounds the repairs (0: agent.DefaultMaxAttempts).
+	TestCommand     string
+	TestMaxAttempts int
+	// InitialSession opens this session at start (lf resume).
+	InitialSession string
+	// TestRunner replaces running TestCommand through the approval path
+	// (tests only).
+	TestRunner func(ctx context.Context, command string) agent.TestRun
+	// Audit records every executed tool call (nil: off).
+	Audit agent.Auditor
 	// Recorder journals sessions and messages for cloud sync (nil: off).
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
@@ -79,6 +100,9 @@ func NewApp(st *State) *uiapp.App {
 		},
 		JobID:       st.JobID,
 		ProjectName: st.ProjectName,
+		Mode:        st.Mode.String(),
+
+		InitialSessionID: st.InitialSession,
 	}
 	uiconfig.Set(cfg)
 
@@ -92,14 +116,16 @@ func NewApp(st *State) *uiapp.App {
 		broker:      uipub.NewBroker[uiagent.AgentEvent](),
 		sessions:    sessA,
 		messages:    msgA,
+		history:     newHistoryAdapter(),
 		permissions: perms,
 	}
 	svc.approver = &tools.Approver{Policy: st.Policy, Prompt: svc.askUser}
+	svc.mode.Store(int32(st.Mode))
 
 	return &uiapp.App{
 		Sessions:    sessA,
 		Messages:    msgA,
-		History:     &historyAdapter{files: map[string][]uihist.File{}},
+		History:     svc.history,
 		Permissions: perms,
 		CoderAgent:  svc,
 		LSPClients:  map[string]*uilsp.Client{},
@@ -117,7 +143,7 @@ func registerModels(current string, ids []string) {
 			Name:                prettifyModelID(mid),
 			Provider:            uimodels.ProviderLayerFlow,
 			APIModel:            id,
-			ContextWindow:       128000,
+			ContextWindow:       agent.DefaultContextWindow,
 			DefaultMaxTokens:    4096,
 			SupportsAttachments: true,
 		}
@@ -231,6 +257,18 @@ func (a *sessionAdapter) addUsage(ctx context.Context, id string, u cloud.Usage)
 	}
 }
 
+// setStatus records a run status on the session and tells the UI.
+func (a *sessionAdapter) setStatus(id string, status agent.Status) {
+	ctx := context.Background()
+	if err := a.store.SetStatus(ctx, id, string(status)); err != nil {
+		slog.Warn("set session status", "session", id, "err", err)
+		return
+	}
+	if lf, err := a.store.Get(ctx, id); err == nil {
+		a.broker.Publish(uipub.UpdatedEvent, toUISession(lf))
+	}
+}
+
 // titleFromPrompt names a new session after its first prompt.
 func (a *sessionAdapter) titleFromPrompt(ctx context.Context, id, prompt string) {
 	_, _ = a.update(ctx, id, func(lf *session.Session) {
@@ -266,6 +304,7 @@ func toUISession(s *session.Session) uisess.Session {
 		Cost:             float64(s.CostMicro) / 1e6,
 		CreatedAt:        s.CreatedAt,
 		UpdatedAt:        s.UpdatedAt,
+		Status:           s.Status,
 	}
 }
 
@@ -368,6 +407,9 @@ func toUIMessage(m *session.Message) uimsg.Message {
 			parts = parsed
 		}
 	}
+	if parts == nil && m.Kind == session.KindSummary {
+		parts = []uimsg.ContentPart{uimsg.TextContent{Text: "**Session compacted.** Earlier messages stay here for you, but the agent now continues from this summary:\n\n" + m.Content}}
+	}
 	if parts == nil {
 		if role == uimsg.Tool && m.ToolCallID != "" {
 			parts = []uimsg.ContentPart{uimsg.ToolResult{ToolCallID: m.ToolCallID, Content: m.Content}}
@@ -407,8 +449,22 @@ func History(ctx context.Context, store *session.SQLStore, sessionID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	var out []cloud.Message
+	// The model's history restarts at the latest compaction summary.
+	start := 0
 	for i := range rows {
+		if rows[i].Kind == session.KindSummary {
+			start = i
+		}
+	}
+	var out []cloud.Message
+	for i := start; i < len(rows); i++ {
+		switch rows[i].Kind {
+		case session.KindSummary:
+			out = append(out, cloud.Message{Role: "user", Content: agent.SummaryPreamble + rows[i].Content})
+			continue
+		case session.KindNotice:
+			continue // shown to the user only
+		}
 		m := toUIMessage(&rows[i])
 		switch m.Role {
 		case uimsg.User:
@@ -462,14 +518,31 @@ func validTranscript(msgs []cloud.Message) []cloud.Message {
 
 // ─── history adapter ──────────────────────────────────────────────────────────
 
-// historyAdapter keeps file versions in memory for the sidebar.
+// historyAdapter keeps file versions in memory for the sidebar: the first
+// version of a path is its content before the agent's first write in the
+// session, later versions follow each write (see recordChange).
 type historyAdapter struct {
-	mu    sync.Mutex
-	files map[string][]uihist.File // sessionID → []File
+	mu     sync.Mutex
+	files  map[string][]uihist.File // sessionID → []File
+	seq    int64                    // orders versions created in the same millisecond
+	broker *uipub.Broker[uihist.File]
 }
 
-func (a *historyAdapter) Subscribe(_ context.Context) <-chan uipub.Event[uihist.File] {
-	return make(chan uipub.Event[uihist.File])
+func newHistoryAdapter() *historyAdapter {
+	return &historyAdapter{files: map[string][]uihist.File{}, broker: uipub.NewBroker[uihist.File]()}
+}
+
+func (a *historyAdapter) Subscribe(ctx context.Context) <-chan uipub.Event[uihist.File] {
+	return a.broker.Subscribe(ctx)
+}
+
+// recordChange adds a version for a file the agent wrote: the content before
+// the write becomes the initial version the first time the path is seen.
+func (a *historyAdapter) recordChange(ctx context.Context, sessionID string, c tools.FileChange) {
+	if _, err := a.GetByPathAndSession(ctx, c.Path, sessionID); err != nil {
+		_, _ = a.Create(ctx, sessionID, c.Path, c.Before)
+	}
+	_, _ = a.CreateVersion(ctx, sessionID, c.Path, c.After)
 }
 
 func (a *historyAdapter) Create(ctx context.Context, sessionID, path, content string) (uihist.File, error) {
@@ -477,21 +550,34 @@ func (a *historyAdapter) Create(ctx context.Context, sessionID, path, content st
 }
 
 func (a *historyAdapter) CreateVersion(ctx context.Context, sessionID, path, content string) (uihist.File, error) {
-	return a.createVersion(sessionID, path, content, fmt.Sprintf("v%d", time.Now().UnixMilli()))
+	return a.createVersion(sessionID, path, content, "")
 }
 
 func (a *historyAdapter) createVersion(sessionID, path, content, version string) (uihist.File, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	// CreatedAt must order versions even within one millisecond:
+	// ListLatestSessionFiles picks the newest by it.
+	now := time.Now().UnixMilli()
+	if now <= a.seq {
+		now = a.seq + 1
+	}
+	a.seq = now
+	if version == "" {
+		version = fmt.Sprintf("v%d", now)
+	}
 	file := uihist.File{
 		ID:        newID(),
 		SessionID: sessionID,
 		Path:      path,
 		Content:   content,
 		Version:   version,
-		CreatedAt: time.Now().UnixMilli(),
+		CreatedAt: now,
 	}
 	a.files[sessionID] = append(a.files[sessionID], file)
+	a.mu.Unlock()
+	if a.broker != nil {
+		a.broker.Publish(uipub.CreatedEvent, file)
+	}
 	return file, nil
 }
 
@@ -502,9 +588,10 @@ func (a *historyAdapter) Get(_ context.Context, id string) (uihist.File, error) 
 func (a *historyAdapter) GetByPathAndSession(_ context.Context, path, sessionID string) (uihist.File, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, f := range a.files[sessionID] {
-		if f.Path == path {
-			return f, nil
+	files := a.files[sessionID]
+	for i := len(files) - 1; i >= 0; i-- { // latest version
+		if files[i].Path == path {
+			return files[i], nil
 		}
 	}
 	return uihist.File{}, fmt.Errorf("not found")
@@ -513,7 +600,7 @@ func (a *historyAdapter) GetByPathAndSession(_ context.Context, path, sessionID 
 func (a *historyAdapter) ListBySession(_ context.Context, sessionID string) ([]uihist.File, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.files[sessionID], nil
+	return append([]uihist.File(nil), a.files[sessionID]...), nil
 }
 
 func (a *historyAdapter) ListLatestSessionFiles(_ context.Context, sessionID string) ([]uihist.File, error) {
@@ -566,12 +653,14 @@ type agentService struct {
 	broker      *uipub.Broker[uiagent.AgentEvent]
 	sessions    *sessionAdapter
 	messages    *messageAdapter
+	history     *historyAdapter // file versions behind the sidebar's modified-files list
 	permissions permission.Service
 	// approver keeps "allow for session" grants for the life of the TUI.
 	approver *tools.Approver
 
 	active sync.Map // sessionID → context.CancelFunc
 	busy   atomic.Int32
+	mode   atomic.Int32 // tools.Mode for the next run
 }
 
 func (a *agentService) modelID() string {
@@ -593,6 +682,42 @@ func (a *agentService) Update(name uiconfig.AgentName, modelID uimodels.ModelID)
 	return uimodels.KnownModel(modelID), nil
 }
 
+func (a *agentService) Mode() string { return tools.Mode(a.mode.Load()).String() }
+
+func (a *agentService) SetMode(mode string) error {
+	m, err := tools.ParseMode(mode)
+	if err != nil {
+		return err
+	}
+	a.mode.Store(int32(m))
+	a.cfg.Mode = m.String()
+	return nil
+}
+
+// Undo reverts the agent's file changes in a session; see checkpoints.Undo.
+func (a *agentService) Undo(ctx context.Context, sessionID string, all bool) (string, error) {
+	if a.st.Checkpoints == nil {
+		return "", errors.New("undo is not available: no checkpoint store")
+	}
+	if a.IsSessionBusy(sessionID) {
+		return "", errors.New("the agent is still working on this session; cancel it (esc) before undoing")
+	}
+	res, err := a.st.Checkpoints.Undo(ctx, sessionID, checkpoints.Options{All: all})
+	if err != nil {
+		return "", err
+	}
+	// Keep the sidebar's modified-files list in step with the files on disk.
+	for _, r := range res.Reverted {
+		path := filepath.FromSlash(r.Path)
+		content := ""
+		if b, err := os.ReadFile(filepath.Join(a.st.Project, path)); err == nil {
+			content = string(b)
+		}
+		_, _ = a.history.CreateVersion(ctx, sessionID, path, content)
+	}
+	return res.Short(), nil
+}
+
 func (a *agentService) IsBusy() bool {
 	return a.busy.Load() > 0
 }
@@ -612,13 +737,77 @@ func (a *agentService) Subscribe(ctx context.Context) <-chan uipub.Event[uiagent
 	return a.broker.Subscribe(ctx)
 }
 
-func (a *agentService) Summarize(_ context.Context, sessionID string) error {
-	a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{
-		Type:      uiagent.AgentEventTypeError,
-		SessionID: sessionID,
-		Error:     errors.New("summarizing a session is not supported yet"),
-	})
+// Summarize compacts a session (/compact): the model writes a structured
+// summary (goal, decisions, constraints, files, open questions, next steps),
+// it is saved as a summary message, and later runs start from it.
+func (a *agentService) Summarize(ctx context.Context, sessionID string) error {
+	fail := func(err error) error {
+		a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeError, SessionID: sessionID, Error: err})
+		return err
+	}
+	if a.st.Client == nil {
+		return fail(errors.New("not logged in: run `lf login` or set LF_API_KEY"))
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, busy := a.active.LoadOrStore(sessionID, context.CancelFunc(cancel)); busy {
+		return fail(errors.New("the agent is still working on this session; wait or cancel (esc) before compacting"))
+	}
+	a.busy.Add(1)
+	defer func() {
+		a.active.Delete(sessionID)
+		a.busy.Add(-1)
+	}()
+
+	history, err := History(runCtx, a.sessions.store, sessionID)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := a.compact(runCtx, sessionID, a.modelID(), history, 0); err != nil {
+		return fail(err)
+	}
+	a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeSummarize, SessionID: sessionID, Done: true, Progress: "Session compacted"})
 	return nil
+}
+
+// compact summarizes history and stores the summary (created at createdAt,
+// or now), showing it in the conversation.
+func (a *agentService) compact(ctx context.Context, sessionID, model string, history []cloud.Message, createdAt int64) (*session.Message, error) {
+	c := &agent.Compactor{Client: a.st.Client, Model: model, ProjectID: a.st.ProjectID, JobID: a.st.JobID}
+	m, err := CompactHistory(ctx, a.sessions.store, c, sessionID, history, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	a.messages.broker.Publish(uipub.CreatedEvent, toUIMessage(m))
+	return m, nil
+}
+
+// CompactHistory summarizes history with c and saves the summary as a
+// KindSummary message of the session. createdAt (0: now) places it in the
+// session; it must sort after every message it replaces. Shared by the TUI
+// and headless lf chat / lf compact.
+func CompactHistory(ctx context.Context, store *session.SQLStore, c *agent.Compactor, sessionID string, history []cloud.Message, createdAt int64) (*session.Message, error) {
+	summary, err := c.Summarize(ctx, history)
+	if err != nil {
+		return nil, err
+	}
+	m := &session.Message{
+		SessionID: sessionID,
+		Role:      "assistant",
+		Kind:      session.KindSummary,
+		Content:   summary,
+		Model:     c.Model,
+		CreatedAt: createdAt,
+	}
+	if err := store.AddMessage(context.Background(), m); err != nil {
+		return nil, fmt.Errorf("save summary: %w", err)
+	}
+	return m, nil
+}
+
+// SummaryMessage is the model message that stands in for a stored summary.
+func SummaryMessage(m *session.Message) cloud.Message {
+	return cloud.Message{Role: "user", Content: agent.SummaryPreamble + m.Content}
 }
 
 // askUser shows the approval dialog: the diff for writes, the exact command
@@ -628,6 +817,12 @@ func (a *agentService) askUser(ctx context.Context, req tools.ApprovalRequest) t
 		ToolName:    req.Tool,
 		Description: req.Description,
 		Path:        req.Path,
+	}
+	if req.Warning != "" {
+		opts.Description = "WARNING — " + req.Warning + ". " + req.Description
+	}
+	if req.Risk == tools.RiskDestructive {
+		opts.Description = "DESTRUCTIVE — " + opts.Description
 	}
 	switch {
 	case req.Command != "":
@@ -678,6 +873,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 	msgs = append(msgs, history...)
 	msgs = append(msgs, cloud.Message{Role: "user", Content: prompt})
 
+	mode := tools.Mode(a.mode.Load())
 	runCtx, cancel := context.WithCancel(context.Background())
 	a.active.Store(sessionID, cancel)
 	a.busy.Add(1)
@@ -685,7 +881,21 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 	out := make(chan uiagent.AgentEvent, 1)
 	go func() {
 		defer close(out)
-		final := a.run(runCtx, sessionID, model, msgs)
+		if a.st.Client != nil && agent.NeedsCompaction(msgs, a.st.ContextWindow) {
+			// Compact the history before the new message, then run from the
+			// summary. The summary sorts just before the new user message.
+			if sum, err := a.compact(runCtx, sessionID, model, history, userMsg.CreatedAt-1); err != nil {
+				slog.Warn("auto-compact", "session", sessionID, "err", err)
+			} else {
+				var rebuilt []cloud.Message
+				if a.st.SystemPrompt != "" {
+					rebuilt = append(rebuilt, cloud.Message{Role: "system", Content: a.st.SystemPrompt})
+				}
+				msgs = append(rebuilt, SummaryMessage(sum), cloud.Message{Role: "user", Content: prompt})
+				a.broker.Publish(uipub.UpdatedEvent, uiagent.AgentEvent{Type: uiagent.AgentEventTypeSummarize, SessionID: sessionID, Done: true, Progress: "Session compacted automatically"})
+			}
+		}
+		final, _ := a.run(runCtx, sessionID, newID(), model, mode, msgs)
 		cancel()
 		a.active.Delete(sessionID)
 		a.busy.Add(-1)
@@ -708,7 +918,7 @@ func (a *agentService) Run(ctx context.Context, sessionID, prompt string, attach
 }
 
 // run drives one agent run and returns the last assistant message.
-func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []cloud.Message) uimsg.Message {
+func (a *agentService) run(ctx context.Context, sessionID, runID, model string, mode tools.Mode, msgs []cloud.Message) (uimsg.Message, agent.Outcome) {
 	// Persistence uses its own context: a cancel must not lose what happened.
 	bg := context.Background()
 	var cur, toolMsg *uimsg.Message
@@ -737,7 +947,8 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []
 		m.Parts = append(m.Parts, uimsg.ErrorPart{Message: "Not logged in. Run `lf login` or set LF_API_KEY."})
 		m.AddFinish(uimsg.FinishReasonError)
 		flush()
-		return *m
+		a.sessions.setStatus(sessionID, agent.StatusBlocked)
+		return *m, agent.Outcome{Status: agent.StatusBlocked, Detail: "not logged in"}
 	}
 
 	ag := &agent.Agent{
@@ -747,8 +958,36 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []
 		Approver:  a.approver,
 		ProjectID: a.st.ProjectID,
 		JobID:     a.st.JobID,
+		Mode:      mode,
+		Audit:     a.st.Audit,
+		SessionID: sessionID,
 	}
-	_, err := ag.Run(ctx, msgs, agent.Handlers{
+	if a.st.Checkpoints != nil {
+		ag.Checkpoints = a.st.Checkpoints.Recorder(a.st.Project, sessionID, runID)
+	}
+	if mode == tools.ModeBuild && a.st.TestCommand != "" {
+		ag.Verify = &agent.Verifier{Command: a.st.TestCommand, MaxAttempts: a.st.TestMaxAttempts, Run: a.st.TestRunner}
+	}
+	_, outcome, err := ag.RunTask(ctx, msgs, agent.Handlers{
+		OnStatus: func(s agent.Status) { a.sessions.setStatus(sessionID, s) },
+		OnVerify: func(ev agent.VerifyEvent) {
+			cur, toolMsg = nil, nil
+			if ev.Repair != "" {
+				// The repair request is part of the conversation the model sees.
+				if _, err := a.messages.Create(bg, sessionID, uimsg.CreateMessageParams{
+					Role: uimsg.User, Parts: []uimsg.ContentPart{uimsg.TextContent{Text: ev.Repair}}, Model: uimodels.ModelID(model),
+				}); err != nil {
+					slog.Error("save repair message", "err", err)
+				}
+				return
+			}
+			switch {
+			case ev.Run.Passed:
+				a.notice(sessionID, fmt.Sprintf("Tests pass: `%s` (run %d).", ev.Command, ev.Attempt))
+			case ev.Run.Blocked:
+				a.notice(sessionID, fmt.Sprintf("Tests could not run: `%s` was not approved.", ev.Command))
+			}
+		},
 		OnDelta: func(d string) {
 			ensure().AppendContent(d)
 			if time.Since(lastFlush) >= deltaFlushInterval {
@@ -789,6 +1028,9 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []
 				}
 				toolMsg = &m
 			}
+			if res.Change != nil {
+				a.history.recordChange(bg, sessionID, *res.Change)
+			}
 			meta, _ := json.Marshal(map[string]any{"diff": res.Diff, "path": res.Path, "denied": res.Denied})
 			toolMsg.AddToolResult(uimsg.ToolResult{
 				ToolCallID: call.ID,
@@ -802,8 +1044,11 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []
 			}
 		},
 	})
+	if outcome.TestRuns > 0 || outcome.Status != agent.StatusCompleted {
+		a.notice(sessionID, "Run "+outcome.String()+".")
+	}
 	if err == nil {
-		return last
+		return last, outcome
 	}
 
 	m := ensure()
@@ -819,7 +1064,18 @@ func (a *agentService) run(ctx context.Context, sessionID, model string, msgs []
 		m.AddFinish(uimsg.FinishReasonError)
 	}
 	flush()
-	return *m
+	return *m, outcome
+}
+
+// notice stores a status line for the user (never sent to the model) and
+// shows it in the conversation.
+func (a *agentService) notice(sessionID, text string) {
+	m := &session.Message{SessionID: sessionID, Role: "assistant", Kind: session.KindNotice, Content: text}
+	if err := a.sessions.store.AddMessage(context.Background(), m); err != nil {
+		slog.Warn("save notice", "err", err)
+		return
+	}
+	a.messages.broker.Publish(uipub.CreatedEvent, toUIMessage(m))
 }
 
 // setText replaces the message's text with the final turn text.

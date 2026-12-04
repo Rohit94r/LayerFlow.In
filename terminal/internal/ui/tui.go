@@ -34,9 +34,14 @@ type keyMap struct {
 	Filepicker    key.Binding
 	Models        key.Binding
 	SwitchTheme   key.Binding
+	ToggleMode    key.Binding
 }
 
 type startCompactSessionMsg struct{}
+
+// undoMsg asks the app to undo the agent's file changes in the current
+// session (handled in Update, where the selected session is current).
+type undoMsg struct{ all bool }
 
 const (
 	quitKey = "q"
@@ -78,6 +83,13 @@ var keys = keyMap{
 	SwitchTheme: key.NewBinding(
 		key.WithKeys("ctrl+t"),
 		key.WithHelp("ctrl+t", "switch theme"),
+	),
+
+	// shift+tab: plain tab is taken by dialogs (permission, quit, arguments)
+	// and completions; shift+tab is unused and is the usual mode toggle.
+	ToggleMode: key.NewBinding(
+		key.WithKeys("shift+tab"),
+		key.WithHelp("shift+tab", "plan/build mode"),
 	),
 }
 
@@ -164,6 +176,17 @@ func (a appModel) Init() tea.Cmd {
 	cmds = append(cmds, cmd)
 	cmd = a.themeDialog.Init()
 	cmds = append(cmds, cmd)
+
+	// lf resume: open the requested session.
+	if id := config.Get().InitialSessionID; id != "" {
+		cmds = append(cmds, func() tea.Msg {
+			s, err := a.app.Sessions.Get(context.Background(), id)
+			if err != nil {
+				return util.InfoMsg{Type: util.InfoTypeError, Msg: "Cannot resume session " + id + ": " + err.Error()}
+			}
+			return dialog.SessionSelectedMsg{Session: s}
+		})
+	}
 
 	// Check if we should show the init dialog
 	cmds = append(cmds, func() tea.Msg {
@@ -309,6 +332,9 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.showCommandDialog = false
 		return a, nil
 
+	case undoMsg:
+		return a, a.undo(msg.all)
+
 	case startCompactSessionMsg:
 		// Start compacting the current session
 		a.isCompacting = true
@@ -337,7 +363,7 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if payload.Done && payload.Type == agent.AgentEventTypeSummarize {
 			a.isCompacting = false
-			return a, util.ReportInfo("Session summarization complete")
+			return a, util.ReportInfo("Session compacted: the agent continues from the summary")
 		} else if payload.Done && payload.Type == agent.AgentEventTypeResponse && a.selectedSession.ID != "" {
 			model := a.app.CoderAgent.Model()
 			contextWindow := model.ContextWindow
@@ -411,6 +437,13 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, util.CmdHandler(chat.SessionSelectedMsg(msg.Session))
 		}
 		return a, nil
+
+	case chat.SendMsg:
+		// "/plan", "/build", "/mode", "/compact", … typed in the editor run
+		// the command instead of going to the model.
+		if cmd, ok := a.slashCommand(msg.Text); ok {
+			return a, cmd
+		}
 
 	case dialog.CommandSelectedMsg:
 		a.showCommandDialog = false
@@ -514,6 +547,12 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.currentPage == page.ChatPage && !a.showQuit && !a.showPermissions && !a.showSessionDialog && !a.showCommandDialog {
 				a.showModelDialog = true
 				return a, nil
+			}
+			return a, nil
+		case key.Matches(msg, keys.ToggleMode):
+			if a.currentPage == page.ChatPage && !a.showQuit && !a.showPermissions && !a.showSessionDialog &&
+				!a.showCommandDialog && !a.showModelDialog && !a.showThemeDialog && !a.showFilepicker && !a.showInitDialog {
+				return a, a.setMode(toggledMode(a.app.CoderAgent.Mode()))
 			}
 			return a, nil
 		case key.Matches(msg, keys.SwitchTheme):
@@ -672,6 +711,69 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // RegisterCommand adds a command to the command dialog
 func (a *appModel) RegisterCommand(cmd dialog.Command) {
 	a.commands = append(a.commands, cmd)
+}
+
+// slashCommands maps what the user may type in the editor to a command ID.
+var slashCommands = map[string]string{
+	"/plan":    "mode-plan",
+	"/build":   "mode-build",
+	"/mode":    "mode",
+	"/compact": "compact",
+	"/undo":    "undo",
+}
+
+// slashCommand runs a registered command typed as "/name". Anything else
+// (including unknown "/words") goes to the model unchanged.
+func (a *appModel) slashCommand(text string) (tea.Cmd, bool) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return nil, false
+	}
+	id, ok := slashCommands[strings.ToLower(fields[0])]
+	if !ok {
+		return nil, false
+	}
+	cmd, ok := a.findCommand(id)
+	if !ok || cmd.Handler == nil {
+		return nil, false
+	}
+	cmd.Args = fields[1:]
+	return cmd.Handler(cmd), true
+}
+
+func toggledMode(current string) string {
+	if current == "plan" {
+		return "build"
+	}
+	return "plan"
+}
+
+// setMode switches the agent between Plan and Build for the next message.
+func (a *appModel) setMode(mode string) tea.Cmd {
+	if err := a.app.CoderAgent.SetMode(mode); err != nil {
+		return util.ReportError(err)
+	}
+	config.Get().Mode = a.app.CoderAgent.Mode()
+	if mode == "plan" {
+		return util.ReportInfo("Plan mode: read-only — the agent investigates and proposes a plan (shift+tab for Build)")
+	}
+	return util.ReportInfo("Build mode: the agent may edit files and run commands, each with your approval")
+}
+
+// undo reverts the agent's file changes in the current session.
+func (a *appModel) undo(all bool) tea.Cmd {
+	id := a.selectedSession.ID
+	if id == "" {
+		return util.ReportWarn("No active session to undo")
+	}
+	summary, err := a.app.CoderAgent.Undo(context.Background(), id, all)
+	if err != nil {
+		return util.ReportError(err)
+	}
+	if strings.Contains(summary, "conflict") {
+		return util.ReportWarn(summary)
+	}
+	return util.ReportInfo(summary)
 }
 
 func (a *appModel) findCommand(id string) (dialog.Command, bool) {
@@ -948,9 +1050,44 @@ If there are Cursor rules (in .cursor/rules/ or .cursorrules) or Copilot rules (
 	})
 
 	model.RegisterCommand(dialog.Command{
+		ID:          "mode",
+		Title:       "Toggle Plan/Build Mode",
+		Description: "Plan is read-only and asks for a plan; Build applies approved edits (shift+tab, /plan, /build)",
+		Handler: func(cmd dialog.Command) tea.Cmd {
+			return model.setMode(toggledMode(model.app.CoderAgent.Mode()))
+		},
+	})
+	model.RegisterCommand(dialog.Command{
+		ID:          "mode-plan",
+		Title:       "Plan Mode",
+		Description: "Read-only: the agent investigates and proposes a plan with affected files and checks",
+		Handler: func(cmd dialog.Command) tea.Cmd {
+			return model.setMode("plan")
+		},
+	})
+	model.RegisterCommand(dialog.Command{
+		ID:          "mode-build",
+		Title:       "Build Mode",
+		Description: "The agent may edit files and run commands, each with your approval",
+		Handler: func(cmd dialog.Command) tea.Cmd {
+			return model.setMode("build")
+		},
+	})
+
+	model.RegisterCommand(dialog.Command{
+		ID:          "undo",
+		Title:       "Undo Last Run",
+		Description: "Revert the files the agent changed in its last run (/undo all: the whole session); your later edits are kept",
+		Handler: func(cmd dialog.Command) tea.Cmd {
+			all := len(cmd.Args) > 0 && strings.EqualFold(cmd.Args[0], "all")
+			return util.CmdHandler(undoMsg{all: all})
+		},
+	})
+
+	model.RegisterCommand(dialog.Command{
 		ID:          "compact",
 		Title:       "Compact Session",
-		Description: "Summarize the current session and create a new one with the summary",
+		Description: "Summarize the session (goal, decisions, files, next steps); the agent continues from the summary with less context",
 		Handler: func(cmd dialog.Command) tea.Cmd {
 			return func() tea.Msg {
 				return startCompactSessionMsg{}

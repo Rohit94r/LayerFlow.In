@@ -1,9 +1,13 @@
 package dialog
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/layerflow/terminal/internal/ui/layout"
 	"github.com/layerflow/terminal/internal/ui/session"
 	"github.com/layerflow/terminal/internal/ui/styles"
@@ -121,8 +125,8 @@ func (s *sessionDialogCmp) View() string {
 	// Calculate max width needed for session titles
 	maxWidth := 40 // Minimum width
 	for _, sess := range s.sessions {
-		if len(sess.Title) > maxWidth-4 { // Account for padding
-			maxWidth = len(sess.Title) + 4
+		if w := len(sess.Title) + len(sess.Status) + 4; w > maxWidth-4 { // padding + status
+			maxWidth = w + 4
 		}
 	}
 
@@ -159,7 +163,11 @@ func (s *sessionDialogCmp) View() string {
 				Bold(true)
 		}
 
-		sessionItems = append(sessionItems, itemStyle.Padding(0, 1).Render(sess.Title))
+		label := sess.Title
+		if sess.Status != "" {
+			label = fmt.Sprintf("%s  [%s]", sess.Title, strings.ReplaceAll(sess.Status, "_", " "))
+		}
+		sessionItems = append(sessionItems, itemStyle.Padding(0, 1).Render(ansi.Truncate(label, maxWidth-2, "…")))
 	}
 
 	title := baseStyle.

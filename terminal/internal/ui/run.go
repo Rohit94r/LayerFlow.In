@@ -122,6 +122,9 @@ func setupSubscriptions(a *app.App, ctx context.Context) (chan tea.Msg, func()) 
 	setupSubscriber(subCtx, &wg, "messages", a.Messages.Subscribe, ch)
 	setupSubscriber(subCtx, &wg, "permissions", a.Permissions.Subscribe, ch)
 	setupSubscriber(subCtx, &wg, "coderAgent", a.CoderAgent.Subscribe, ch)
+	if a.History != nil {
+		setupSubscriber(subCtx, &wg, "history", a.History.Subscribe, ch)
+	}
 
 	cleanup := func() {
 		cancel()

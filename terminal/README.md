@@ -7,8 +7,47 @@ A coding agent for your terminal, connected to your LayerFlow projects.
 - **Coding agent TUI** — streaming answers, tool-call cards, diffs for every edit
 - **Approval before action** — reads inside the project run freely; every write
   (shown as a diff) and every command needs Allow / Allow for session / Deny
+- **Plan and Build modes** — Plan mode is read-only: the agent only gets read
+  tools (files, grep, `git_status` / `git_diff` / `git_log`) and answers with a
+  plan (goal, affected files, steps, acceptance checks). Build mode (the
+  default) applies approved edits. `shift+tab`, `/plan`, `/build` or
+  `lf --plan` / `lf chat --plan`
+- **Checkpoints and undo** — before every approved write the previous content
+  is saved locally. `lf undo` (or `/undo` in the TUI) reverts the last run's
+  file changes, `--all` the whole session. A file you edited since the agent
+  wrote it is reported as a conflict and never overwritten. If a file changes
+  while its diff waits for approval, the write is refused and the agent
+  re-reads it. Changes made by shell commands (`run_command`) are not tracked.
+- **Test and repair** — after a Build-mode run that changed files, the agent
+  runs the project's tests (`test_command` in `.layerflow/config.yaml`, else
+  detected: `npm`/`pnpm`/`yarn test` from package.json, `go test ./...`,
+  `cargo test`, `pytest`). The test command is approved like any command
+  (`--yes` lets it run). Failures go back to the model for up to 3 repair
+  attempts (`test_max_attempts`), within the step budget. The run ends as
+  `completed` (tests pass, or nothing to verify), `failed` (still failing),
+  `blocked` (the tests could not run) or `cancelled`. Edits that delete test
+  functions/cases or add skips to test files are flagged "weakens tests" in
+  the approval prompt and are never auto-approved, not even with `--yes`.
+  `--no-verify` turns the test run off.
+- **Resume and run status** — each session records its last run's status
+  (`running`, `awaiting_approval`, `completed`, `failed`, `cancelled`,
+  `blocked`), shown by `lf sessions` and in the TUI session picker (`Ctrl+S`).
+  `lf resume [id]` reopens a session in the TUI; `lf chat --continue "…"`
+  continues the latest one headless.
+- **Context compaction** — `/compact` (TUI) or `lf compact` asks the model for
+  a structured summary (goal, decisions, constraints, files touched, open
+  questions, next steps); later turns send the summary plus newer messages.
+  The original request and every file path the tools touched are kept
+  verbatim. Runs compact automatically once the history passes 70% of the
+  model's context window (estimated at ~4 characters per token).
 - **Confined to the project** — no tool can read or write outside the project
   folder (symlinks, `..`, absolute and Windows drive/UNC paths are rejected)
+- **Project instructions** — `AGENTS.md`, `LAYERFLOW.md` and
+  `.layerflow/instructions.md` in the project root are added to the agent's
+  system prompt (up to 32 KB; files symlinked from outside the project are
+  ignored). Reusable prompts: Markdown files in `.layerflow/commands/`
+  (project) or `~/.config/layerflow/commands/` (user) appear in `Ctrl+K`;
+  `$NAME` placeholders are asked for when you run one.
 - **Project context** — `lf link` / `lf init` connect a folder to a LayerFlow
   project; its brief and memories are loaded into every session
 - **Sync** — sessions and messages sync to the linked project
@@ -110,15 +149,20 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 
 | Command | Description |
 |---------|-------------|
-| `lf` | Coding agent TUI in the current project |
-| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands) |
+| `lf` | Coding agent TUI in the current project (`--plan` starts in Plan mode; `--no-verify` skips the test run) |
+| `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands; `--plan` read-only plan; `--verify`/`--no-verify` test-and-repair, on by default when a test command is found). Exits non-zero when the run ends `failed` or `blocked` |
 | `lf link [projectId]` | Link this folder to a LayerFlow project (`.layerflow/project.json`) |
 | `lf init [name]` | Create a project for this folder and link it |
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
 | `lf logout` | Revoke the key on the server and delete it locally |
 | `lf sync` | Force push/pull sync |
-| `lf doctor` | Diagnostics |
+| `lf doctor [--audit]` | Diagnostics; `--audit` verifies the tool-call audit log's hash chain |
 | `lf cost` | Token & cost usage |
+| `lf sessions [-l N]` | Recent sessions of this project: id, title, updated, last run status |
+| `lf resume [id]` | Reopen a session in the TUI (default: the latest in this project) |
+| `lf chat --continue "…"` | Continue the latest session of this project (`--id <id>` for a specific one) |
+| `lf compact [--session id]` | Summarize a long session; later turns continue from the summary |
+| `lf undo [--session id] [--all] [--dry-run] [--yes]` | Revert the agent's file changes from the last run (or the whole session); lists the files and asks first; refuses files you changed since |
 | `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |
 | `lf approve [id]` | Approve a step waiting on you and continue the run |
 | `lf reject [id] --note "…"` | Reject a step (a note is required) |
@@ -249,12 +293,16 @@ volume gets a site deindexed.
 | `Ctrl+N` | New session |
 | `Ctrl+S` | Switch session |
 | `Ctrl+K` | Commands |
+| `Shift+Tab` | Toggle Plan (read-only) / Build mode — shown in the status bar |
 | `Ctrl+O` | Switch model |
 | `Ctrl+T` | Switch theme |
 | `Ctrl+E` | Write the message in `$EDITOR` |
 | `PgUp` / `PgDn`, `End` | Scroll the conversation / jump to the bottom |
 | `Ctrl+?` | All key bindings |
 | `Ctrl+C` | Quit |
+
+Commands can also be typed in the message box: `/plan`, `/build`, `/mode`
+(toggle), `/undo` (`/undo all` for the whole session) and `/compact`.
 
 ## Configuration
 
@@ -264,6 +312,27 @@ volume gets a site deindexed.
 - **Project**: `.layerflow/config.yaml` — may only choose the model and make
   tool permissions stricter. It cannot set the API URL or key, or allow a
   tool, because it comes with the repository you cloned.
+
+`.layerflow/config.yaml` may also set `test_command` (e.g. `make test`) and
+`test_max_attempts`. The test command never runs without approval (or
+`--yes`), like any command the agent proposes.
+
+Permissions (`permissions:` in the user config) map a tool name, or `all`, to
+`allow`, `ask` or `deny`. `allow` only skips the prompt in an interactive
+session; non-interactive runs (`-n`) still refuse writes and commands unless
+you pass `--yes`. Destructive actions — a forced `git_push` (which uses
+`--force-with-lease`) and `run_command` lines such as `rm -rf`, `git reset
+--hard`, `git clean -f`, `git push --force`, `find -delete`, `sudo` or
+`DROP TABLE` — are never covered by `allow` (including `run_command: allow`)
+or by "allow for session": the TUI and `lf chat` ask every time, and
+`lf chat -n` refuses them unless you pass `--yes` explicitly. Detecting
+destructive command lines is a heuristic over the words of the command; it
+cannot see inside scripts it runs.
+
+Every tool call the agent executes (or that is refused) is appended to the
+local hash-chained audit log (`tool_run` / `tool_deny`, with the session, the
+tool, its path and its arguments, capped at 4 KB). `lf doctor --audit` checks
+the chain.
 - **Link**: `.layerflow/project.json` — written by `lf link` / `lf init`
   (project id, workspace id, name; never secrets).
 

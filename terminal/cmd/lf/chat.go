@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/session"
@@ -29,17 +32,50 @@ type chatOptions struct {
 	provider       string
 	sessionID      string
 	nonInteractive bool
-	yes            bool // --yes: approve every write and command without asking
+	yes            bool       // --yes: approve every write and command without asking
+	mode           tools.Mode // --plan: read-only Plan mode
+	noVerify       bool       // --no-verify: do not run the tests after changes
+	forceVerify    bool       // --verify given explicitly
+	continueLatest bool       // --continue / lf resume: the latest session of this project
+}
+
+// planMode is tools.ModePlan, for flag parsing.
+const planMode = tools.ModePlan
+
+// resolveContinue fills opts.sessionID with the project's latest session for
+// --continue / lf resume.
+func resolveContinue(ctx context.Context, env *agentEnv, opts *chatOptions) error {
+	if !opts.continueLatest || opts.sessionID != "" {
+		return nil
+	}
+	latest, err := env.store.Latest(ctx, env.root)
+	if err != nil {
+		return err
+	}
+	if latest == nil {
+		return fmt.Errorf("no session to continue in %s yet", env.root)
+	}
+	opts.sessionID = latest.ID
+	return nil
 }
 
 // runTUI opens the coding agent TUI in the current project.
-func runTUI(model, provider string) error {
-	env, err := openAgentEnv(context.Background(), model, provider, os.Stderr)
+func runTUI(opts chatOptions) error {
+	env, err := openAgentEnv(context.Background(), opts.model, opts.provider, os.Stderr)
 	if err != nil {
 		return err
 	}
 	defer env.close()
-	return ui.Run(buildVersion, env.backendState())
+	if err := resolveContinue(context.Background(), env, &opts); err != nil {
+		return err
+	}
+	st := env.backendState()
+	st.Mode = opts.mode
+	st.InitialSession = opts.sessionID
+	if opts.noVerify {
+		st.TestCommand = ""
+	}
+	return ui.Run(buildVersion, st)
 }
 
 // runChat runs `lf chat`. Without a message it opens the TUI. With one it
@@ -51,7 +87,7 @@ func runChat(opts chatOptions) error {
 		if opts.nonInteractive {
 			return errors.New("non-interactive chat needs a message: lf chat -n \"your message\"")
 		}
-		return runTUI(opts.model, opts.provider)
+		return runTUI(opts)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -64,17 +100,37 @@ func runChat(opts chatOptions) error {
 	if env.client == nil {
 		return errors.New("no credentials: run `lf login` or set LF_API_KEY")
 	}
+	if err := resolveContinue(ctx, env, &opts); err != nil {
+		return err
+	}
 
 	approver := &tools.Approver{Policy: tools.PolicyFromConfig(env.cfg.Permissions), AutoYes: opts.yes}
 	if !opts.nonInteractive && isTerminal(os.Stdin) {
 		approver.Prompt = terminalApproval(os.Stdin, os.Stderr)
 	}
-	return runHeadless(ctx, env, approver, opts.sessionID, query, os.Stdout, os.Stderr)
+	run := headlessRun{sessionID: opts.sessionID, query: query, mode: opts.mode}
+	if !opts.noVerify && opts.mode == tools.ModeBuild {
+		if env.testCommand != "" {
+			run.verify = &agent.Verifier{Command: env.testCommand, MaxAttempts: env.cfg.TestMaxAttempts}
+		} else if opts.forceVerify {
+			fmt.Fprintln(os.Stderr, "  (--verify: no test command found — set test_command in .layerflow/config.yaml)")
+		}
+	}
+	return runHeadless(ctx, env, approver, run, os.Stdout, os.Stderr)
+}
+
+// headlessRun is one `lf chat "message"` request.
+type headlessRun struct {
+	sessionID string // continue this session ("" = new)
+	query     string
+	mode      tools.Mode
+	verify    *agent.Verifier // nil: do not run the tests
 }
 
 // runHeadless runs one agent request, streams the answer to out and
 // persists (and syncs) the exchange.
-func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, sessionID, query string, out, info io.Writer) error {
+func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, run headlessRun, out, info io.Writer) error {
+	sessionID, query := run.sessionID, run.query
 	store := env.store
 	var sess *session.Session
 	var err error
@@ -92,9 +148,22 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, s
 	if err != nil {
 		return fmt.Errorf("load session: %w", err)
 	}
+	userAt := time.Now().UnixMilli()
+	probe := append([]cloud.Message{{Role: "system", Content: env.systemPrompt()}}, history...)
+	probe = append(probe, cloud.Message{Role: "user", Content: query})
+	if agent.NeedsCompaction(probe, env.contextWindow) {
+		fmt.Fprintln(info, "  (the session is long — compacting it into a summary first)")
+		sum, err := backend.CompactHistory(ctx, store, env.compactor(), sess.ID, history, 0)
+		if err != nil {
+			fmt.Fprintf(info, "  (compaction failed, continuing with the full history: %v)\n", err)
+		} else {
+			history = []cloud.Message{backend.SummaryMessage(sum)}
+			userAt = max(time.Now().UnixMilli(), sum.CreatedAt+1) // the new message sorts after the summary
+		}
+	}
 
 	rec := env.recorder()
-	userMsg := &session.Message{SessionID: sess.ID, Role: "user", Content: query, Model: env.model}
+	userMsg := &session.Message{SessionID: sess.ID, Role: "user", Content: query, Model: env.model, CreatedAt: userAt}
 	if err := store.AddMessage(ctx, userMsg); err != nil {
 		return fmt.Errorf("save message: %w", err)
 	}
@@ -112,9 +181,35 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, s
 		Approver:  approver,
 		ProjectID: env.projectID(),
 		JobID:     env.jobID,
+		Mode:      run.mode,
+		Verify:    run.verify,
+		// One run per lf chat invocation: lf undo reverts exactly this.
+		Checkpoints: checkpoints.New(env.db).Recorder(env.root, sess.ID, uuid.New().String()),
+		Audit:       env.auditLog(),
+		SessionID:   sess.ID,
+	}
+	if run.mode == tools.ModePlan {
+		fmt.Fprintln(info, "  (plan mode: read-only — the agent proposes a plan and changes nothing)")
 	}
 	var usage cloud.Usage
-	added, runErr := ag.Run(ctx, msgs, agent.Handlers{
+	added, outcome, runErr := ag.RunTask(ctx, msgs, agent.Handlers{
+		OnStatus: func(s agent.Status) {
+			if err := store.SetStatus(context.Background(), sess.ID, string(s)); err != nil {
+				slog.Warn("set session status", "err", err)
+			}
+		},
+		OnVerify: func(ev agent.VerifyEvent) {
+			switch {
+			case ev.Run.Passed:
+				fmt.Fprintf(info, "  ✓ tests pass: %s\n", ev.Command)
+			case ev.Run.Blocked:
+				fmt.Fprintf(info, "  ⊘ tests not run: %s (not approved)\n", ev.Command)
+			case ev.Repair != "":
+				fmt.Fprintf(info, "  ✗ tests failed: %s — asking the agent to repair (run %d of at most %d)\n", ev.Command, ev.Attempt, ev.MaxAttempts)
+			default:
+				fmt.Fprintf(info, "  ✗ tests failed: %s\n", ev.Command)
+			}
+		},
 		OnDelta: func(d string) { fmt.Fprint(out, d) },
 		OnTurn: func(m cloud.Message, u cloud.Usage) {
 			if m.Content != "" && !strings.HasSuffix(m.Content, "\n") {
@@ -133,7 +228,7 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, s
 	// is valid (every tool call has a result). The session's own context may
 	// be cancelled by now.
 	bg := context.Background()
-	ts := time.Now().UnixMilli()
+	ts := max(time.Now().UnixMilli(), userMsg.CreatedAt+1)
 	for i, m := range added {
 		row := &session.Message{
 			SessionID:  sess.ID,
@@ -168,6 +263,10 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, s
 		return runErr
 	}
 	fmt.Fprintf(info, "\n  [%s · %d in / %d out tokens · session %s]\n", env.model, usage.PromptTokens, usage.CompletionTokens, sess.ID)
+	fmt.Fprintf(info, "  [status: %s]\n", outcome)
+	if outcome.Status == agent.StatusFailed || outcome.Status == agent.StatusBlocked {
+		return fmt.Errorf("run %s", outcome)
+	}
 	return nil
 }
 
@@ -207,6 +306,12 @@ func terminalApproval(in io.Reader, out io.Writer) func(context.Context, tools.A
 	r := bufio.NewReader(in)
 	return func(_ context.Context, req tools.ApprovalRequest) tools.Decision {
 		fmt.Fprintf(out, "\n  %s: %s\n", req.Tool, req.Description)
+		if req.Warning != "" {
+			fmt.Fprintf(out, "  ⚠ WARNING: %s\n", req.Warning)
+		}
+		if req.Risk == tools.RiskDestructive {
+			fmt.Fprintln(out, "  ⚠ DESTRUCTIVE: this cannot be undone with lf undo")
+		}
 		if req.Command != "" {
 			fmt.Fprintf(out, "    $ %s\n", req.Command)
 		}

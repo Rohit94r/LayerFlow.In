@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/audit"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/config"
 	"github.com/layerflow/terminal/internal/link"
@@ -40,11 +42,44 @@ type agentEnv struct {
 	link        *link.Link // nil when the folder is not linked
 	projectName string
 	contextText string // shared project context for the system prompt
-	model       string
-	models      []string // gateway models available to this workspace
-	jobID       string
+	// instructions come from AGENTS.md / LAYERFLOW.md /
+	// .layerflow/instructions.md in the project root.
+	instructions string
+	model        string
+	models       []string // gateway models available to this workspace
+	jobID        string
+	// contextWindow is the model's context window in tokens (0: default);
+	// history above agent.CompactThreshold of it is compacted first.
+	contextWindow int
+	// testCommand verifies Build-mode changes: test_command from config,
+	// else detected from the project's manifests ("" when none).
+	testCommand string
 
 	pushMu gosync.Mutex
+
+	auditOnce gosync.Once
+	audit     *audit.Log
+}
+
+// auditLog is the hash-chained audit log every executed tool call is
+// written to (verified by lf doctor --audit). nil when it cannot be opened:
+// auditing then degrades to off rather than blocking the session.
+func (e *agentEnv) auditLog() agent.Auditor {
+	e.auditOnce.Do(func() {
+		if e.db == nil {
+			return
+		}
+		l, err := audit.New(e.db)
+		if err != nil {
+			slog.Warn("open audit log", "err", err)
+			return
+		}
+		e.audit = l
+	})
+	if e.audit == nil {
+		return nil
+	}
+	return e.audit
 }
 
 // openAgentEnv loads config for the project root, opens local storage and,
@@ -78,6 +113,8 @@ func openAgentEnv(ctx context.Context, modelFlag, providerFlag string, warn io.W
 	if l != nil {
 		e.projectName = l.Name
 	}
+	e.testCommand = agent.ResolveTestCommand(cfg.TestCommand, root)
+	e.instructions, _ = agent.LoadInstructions(root)
 
 	if key, keyErr := cloud.ResolveAPIKey(cfg); keyErr == nil {
 		e.baseURL, e.key = cloud.ResolveBaseURL(cfg), key
@@ -141,12 +178,18 @@ func (e *agentEnv) projectID() string {
 
 func (e *agentEnv) systemPrompt() string {
 	return agent.SystemPrompt(agent.Env{
-		Root:        e.root,
-		OS:          runtime.GOOS,
-		Shell:       tools.ShellName(),
-		ProjectName: e.projectName,
-		ContextText: e.contextText,
+		Root:         e.root,
+		OS:           runtime.GOOS,
+		Shell:        tools.ShellName(),
+		ProjectName:  e.projectName,
+		ContextText:  e.contextText,
+		Instructions: e.instructions,
 	})
+}
+
+// compactor summarizes sessions with the agent's model client.
+func (e *agentEnv) compactor() *agent.Compactor {
+	return &agent.Compactor{Client: e.client, Model: e.model, ProjectID: e.projectID(), JobID: e.jobID}
 }
 
 // recorder journals sessions and messages for sync. Only gateway sessions
@@ -174,17 +217,23 @@ func (e *agentEnv) push(ctx context.Context) {
 // backendState prepares the TUI backend.
 func (e *agentEnv) backendState() *backend.State {
 	return &backend.State{
-		Client:       e.client,
-		Sessions:     e.store,
-		Project:      e.root,
-		Model:        e.model,
-		Models:       e.models,
-		ProjectID:    e.projectID(),
-		ProjectName:  e.projectName,
-		SystemPrompt: e.systemPrompt(),
-		JobID:        e.jobID,
-		Policy:       tools.PolicyFromConfig(e.cfg.Permissions),
-		Recorder:     e.recorder(),
-		AfterTurn:    e.push,
+		Client:        e.client,
+		Sessions:      e.store,
+		Project:       e.root,
+		Model:         e.model,
+		Models:        e.models,
+		ProjectID:     e.projectID(),
+		ProjectName:   e.projectName,
+		SystemPrompt:  e.systemPrompt(),
+		JobID:         e.jobID,
+		Policy:        tools.PolicyFromConfig(e.cfg.Permissions),
+		Recorder:      e.recorder(),
+		AfterTurn:     e.push,
+		Checkpoints:   checkpoints.New(e.db),
+		Audit:         e.auditLog(),
+		ContextWindow: e.contextWindow,
+
+		TestCommand:     e.testCommand,
+		TestMaxAttempts: e.cfg.TestMaxAttempts,
 	}
 }

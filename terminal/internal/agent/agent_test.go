@@ -269,6 +269,79 @@ func TestRunStopsAtMaxSteps(t *testing.T) {
 	}
 }
 
+// sentToolNames lists the function names in one recorded request.
+func sentToolNames(req map[string]any) map[string]bool {
+	names := map[string]bool{}
+	sent, _ := req["tools"].([]any)
+	for _, raw := range sent {
+		fn, _ := raw.(map[string]any)["function"].(map[string]any)
+		names[fn["name"].(string)] = true
+	}
+	return names
+}
+
+// Plan mode: only read tools are offered, the system prompt asks for a plan,
+// and a write the model tries anyway is refused without asking the user.
+func TestPlanModeOffersReadToolsAndRefusesWrites(t *testing.T) {
+	root := t.TempDir()
+	gw := &fakeGateway{t: t}
+	gw.turns = []func(http.ResponseWriter){
+		func(w http.ResponseWriter) {
+			sse(w, toolCallChunk(0, "c1", "write_file", `{"path":"x.txt","content":"x"}`))
+		},
+		func(w http.ResponseWriter) { sse(w, textChunk("1. Goal: …")) },
+	}
+	srv := httptest.NewServer(gw)
+	defer srv.Close()
+
+	user := &recordingUser{answer: tools.AllowSession}
+	a := &Agent{Client: cloud.NewClient(srv.URL, "k"), Model: "m", Root: root,
+		Approver: &tools.Approver{Prompt: user.prompt, AutoYes: true}, Mode: tools.ModePlan}
+	msgs := []cloud.Message{{Role: "system", Content: "sys"}, {Role: "user", Content: "add x"}}
+	added, err := a.Run(context.Background(), msgs, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(user.asked) != 0 {
+		t.Errorf("plan mode asked for approval: %+v", user.asked)
+	}
+	if _, err := os.Stat(filepath.Join(root, "x.txt")); !os.IsNotExist(err) {
+		t.Fatal("plan mode wrote a file")
+	}
+	if !strings.Contains(added[1].Content, "Plan mode") {
+		t.Errorf("refusal fed back = %q", added[1].Content)
+	}
+	names := sentToolNames(gw.requests[0])
+	for _, banned := range []string{"write_file", "edit_file", "run_command", "git_push", "git_pull"} {
+		if names[banned] {
+			t.Errorf("plan mode offered %s", banned)
+		}
+	}
+	if !names["read_file"] || !names["grep"] || !names["git_diff"] {
+		t.Errorf("plan mode tools = %v", names)
+	}
+	sys := gw.requests[0]["messages"].([]any)[0].(map[string]any)["content"].(string)
+	if !strings.HasPrefix(sys, "sys") || !strings.Contains(sys, "PLAN MODE") || !strings.Contains(sys, "Acceptance checks") {
+		t.Errorf("plan system prompt = %q", sys)
+	}
+	if msgs[0].Content != "sys" {
+		t.Error("Run modified the caller's messages")
+	}
+}
+
+func TestBuildModeKeepsPromptAndTools(t *testing.T) {
+	out := WithModePrompt([]cloud.Message{{Role: "system", Content: "sys"}}, tools.ModeBuild)
+	if out[0].Content != "sys" {
+		t.Errorf("build prompt = %q", out[0].Content)
+	}
+	if len(ToolsFor(tools.ModeBuild)) != len(Tools()) || len(ToolsFor(tools.ModePlan)) >= len(Tools()) {
+		t.Error("tool filtering by mode is wrong")
+	}
+	if got := WithModePrompt([]cloud.Message{{Role: "user", Content: "hi"}}, tools.ModePlan); got[0].Role != "system" || len(got) != 2 {
+		t.Errorf("plan prompt without a system message = %+v", got)
+	}
+}
+
 func TestSystemPromptCarriesProjectContext(t *testing.T) {
 	p := SystemPrompt(Env{Root: "/work/app", OS: "linux", Shell: "sh", ProjectName: "Demo", ContextText: "Brief: build a todo app"})
 	for _, want := range []string{"/work/app", "Demo", "Brief: build a todo app", "sh"} {
