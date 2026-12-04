@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, ne, sql } from "drizzle-orm";
 import type { ChatMessageRecord, ChatSession } from "@layerflow/contracts";
 import { getModel } from "@layerflow/model-registry";
 import { db } from "../../db/client";
@@ -147,13 +147,18 @@ export async function sessionExtrasFor(
 
 export async function listChatSessions(
   workspaceId: string,
-  opts: { limit?: number; offset?: number; q?: string; projectId?: string } = {},
+  opts: { limit?: number; offset?: number; q?: string; projectId?: string; origin?: "web" | "cli" } = {},
 ): Promise<ChatSession[]> {
   const where = and(
     eq(aiChatSessions.workspaceId, workspaceId),
     eq(aiChatSessions.status, "active"),
     opts.q ? ilike(aiChatSessions.title, `%${opts.q}%`) : undefined,
     opts.projectId ? eq(aiChatSessions.projectId, opts.projectId) : undefined,
+    opts.origin === "cli"
+      ? eq(aiChatSessions.origin, "cli")
+      : opts.origin === "web"
+        ? ne(aiChatSessions.origin, "cli")
+        : undefined,
   );
   const rows = await db.query.aiChatSessions.findMany({
     where,

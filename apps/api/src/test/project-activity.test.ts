@@ -87,6 +87,13 @@ describe("project activity", () => {
     await h.push(A, [session, h.op("message", "cli_msg_1", { session_id: "cli_sess_1", role: "user", content: "hi", created_at: Date.now() })]);
     await h.push(A, [h.op("session", "cli_sess_1", { title: "Fix flaky test (renamed)", project_id: project.id })]);
 
+    // The terminal page lists CLI sessions only.
+    const cliChats = (await h.call("GET", "/api/chat?origin=cli", { cookie: A.cookie })).json.sessions as Json[];
+    expect(cliChats.map((s) => s.title)).toEqual(["Fix flaky test (renamed)"]);
+    const webChats = (await h.call("GET", "/api/chat?origin=web", { cookie: A.cookie })).json.sessions as Json[];
+    expect(webChats.length).toBeGreaterThan(0);
+    expect(webChats.every((s) => s.origin !== "cli")).toBe(true);
+
     const events = await feed(A, project.id);
     const types = events.map((e) => e.type);
     expect(types).toContain("chat.created");

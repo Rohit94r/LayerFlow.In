@@ -127,6 +127,7 @@ async function listSessions(c: Context<AppEnv>) {
     offset: query.offset,
     q: query.q,
     projectId: query.projectId,
+    origin: query.origin,
   });
   const response: ListChatSessionsResponse = { sessions };
   return c.json(response);

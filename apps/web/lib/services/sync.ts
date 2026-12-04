@@ -19,6 +19,8 @@ const listOperationsSchema = z.object({
   server_watermark: z.number(),
 });
 
+export type SyncDevice = z.infer<typeof listDevicesSchema>["devices"][number];
+
 const listDevicesSchema = z.object({
   devices: z.array(
     z.object({
@@ -48,6 +50,9 @@ export const syncService = {
       listOperationsSchema,
     );
   },
+
+  /** Registered lf CLI devices, most recently seen first. */
+  devices: async () => apiFetch("/api/v1/sync/devices", {}, listDevicesSchema),
 
   devicesServer: async () => {
     const headers = await getServerCookieHeader();

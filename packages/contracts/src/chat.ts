@@ -106,6 +106,8 @@ export const listChatSessionsQuerySchema = z.object({
   q: z.string().max(200).optional(),
   /** V1: only chats attached to this project (web and CLI). */
   projectId: idSchema.optional(),
+  /** Only chats from this surface ("cli" = synced from the lf CLI). */
+  origin: z.enum(["web", "cli"]).optional(),
 });
 
 export const listChatSessionsResponseSchema = z.object({

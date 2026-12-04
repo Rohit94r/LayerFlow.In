@@ -7,6 +7,7 @@ import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { PageHeader } from "@/components/shared/page-header";
 import { CliConnect } from "@/components/features/projects/cli-connect";
 import { REMOTE_TERMINAL_ENABLED } from "@/lib/config/flags";
+import { CliStatus } from "./cli-status";
 
 /**
  * The terminal page.
@@ -125,7 +126,9 @@ async function TerminalActivity() {
 
 /**
  * With the remote terminal off (NEXT_PUBLIC_REMOTE_TERMINAL_ENABLED is not
- * "true"), this route is where the lf CLI is set up instead.
+ * "true"), this route is where the lf CLI is set up instead, plus what the CLI
+ * has really done: linked devices (last seen, never "connected"), recent CLI
+ * sessions and the tasks offered to or running in a terminal.
  */
 function CliPage() {
   return (
@@ -134,6 +137,7 @@ function CliPage() {
         title="Terminal"
         description="Code from your own terminal with the lf CLI, LayerFlow models and your project's brief. CLI sessions show up on the project page next to your chats."
       />
+      <CliStatus />
       <Panel className="max-w-3xl">
         <PanelHeader
           title="Connect the CLI"

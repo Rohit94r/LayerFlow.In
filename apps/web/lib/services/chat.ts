@@ -48,10 +48,10 @@ export type CreateChatSessionInput = CreateChatSessionRequest & { projectId?: st
  * Answers stream over SSE; the rest are normal JSON calls through apiFetch.
  */
 export const chatService = {
-  list: async (opts: { q?: string; limit?: number; offset?: number } = {}) =>
+  list: async (opts: { q?: string; limit?: number; offset?: number; origin?: "web" | "cli" } = {}) =>
     apiFetch<ListChatSessionsResponse>(
       "/api/chat",
-      { query: { q: opts.q, limit: opts.limit, offset: opts.offset } },
+      { query: { q: opts.q, limit: opts.limit, offset: opts.offset, origin: opts.origin } },
       listChatSessionsResponseSchema,
     ),
 
