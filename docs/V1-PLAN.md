@@ -197,7 +197,9 @@ Chromium runtime libs or drop Chromium; migrations step.
 | INFRA | merged (b2b82fc) | 17 | compose config + healthcheck scripts | KVM 8 compose + Caddy, bootstrap/deploy/rollback/backup scripts, mock-llm, local E2E compose, k6 (scenarios 3/6/7 not written) |
 | Integration + E2E | done | 3b8c571..HEAD | API 602/602, web 81/81, Go 12/12 pkgs, `next build` ok, **acceptance 51/51** (twice, fresh stack) | wiring c037557, 7332e64, 5caf50e, 5dd897a, 54e2fc8, f05b06f, bb7d02e; bugs the acceptance run found: 8acc831 (chat said `no_provider` while AI paused), 5097880 (`lf logout` without a keyring); scenario d0722aa |
 
-Migration order: 0036 foundation → 0037 AGENTS → 0038 GW → 0039 CTX → 0040 SEC.
+| Commercial + removals | done (branch `worktree-agent-a24085c5718ff734f`) | 8 | API 632/632, web 93/93, registry 6/6, `db:verify`, `next build` ok | migration 0041 (`plan_cap_max_micro`, min_plan 'max', `subscriptions.dodo_plan`); Free ₹0 / Pro ₹999 / Max ₹1,999 in `contracts/plans.ts` with `scheduledAgentLimit` 1/2/5 (enforcement is the AGENTS stream's); caps pro $4.50 / max $10 / trial $0.50; `DODO_PRODUCT_MAX`, INR default; change-plan + portal routes; invoices per workspace in ₹; OpenCode Zen removed; `ide.ts` + `routes/compare.ts` deleted; `FEATURE_TEAM` / `FEATURE_PROMPT_LIBRARY` default off; account export + delete |
+
+Migration order: 0036 foundation → 0037 AGENTS → 0038 GW → 0039 CTX → 0040 SEC → 0041 plans/billing.
 Acceptance: `docker compose -f infra/compose.local-e2e.yml down -v && … up -d --wait`, then
 `node tools/e2e/acceptance.mjs <lf> <scratch-dir> <lf-linux>` (needs a fresh stack: the admin sign-up runs once).
 Run the API suite with `--maxWorkers=4` (V8 "Zone" OOM on the default worker count on 8-core laptops).
