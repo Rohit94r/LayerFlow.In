@@ -41,9 +41,12 @@ type agentEnv struct {
 	link        *link.Link // nil when the folder is not linked
 	projectName string
 	contextText string // shared project context for the system prompt
-	model       string
-	models      []string // gateway models available to this workspace
-	jobID       string
+	// instructions come from AGENTS.md / LAYERFLOW.md /
+	// .layerflow/instructions.md in the project root.
+	instructions string
+	model        string
+	models       []string // gateway models available to this workspace
+	jobID        string
 	// contextWindow is the model's context window in tokens (0: default);
 	// history above agent.CompactThreshold of it is compacted first.
 	contextWindow int
@@ -86,6 +89,7 @@ func openAgentEnv(ctx context.Context, modelFlag, providerFlag string, warn io.W
 		e.projectName = l.Name
 	}
 	e.testCommand = agent.ResolveTestCommand(cfg.TestCommand, root)
+	e.instructions, _ = agent.LoadInstructions(root)
 
 	if key, keyErr := cloud.ResolveAPIKey(cfg); keyErr == nil {
 		e.baseURL, e.key = cloud.ResolveBaseURL(cfg), key
@@ -149,11 +153,12 @@ func (e *agentEnv) projectID() string {
 
 func (e *agentEnv) systemPrompt() string {
 	return agent.SystemPrompt(agent.Env{
-		Root:        e.root,
-		OS:          runtime.GOOS,
-		Shell:       tools.ShellName(),
-		ProjectName: e.projectName,
-		ContextText: e.contextText,
+		Root:         e.root,
+		OS:           runtime.GOOS,
+		Shell:        tools.ShellName(),
+		ProjectName:  e.projectName,
+		ContextText:  e.contextText,
+		Instructions: e.instructions,
 	})
 }
 

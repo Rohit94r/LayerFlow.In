@@ -37,6 +37,12 @@ A coding agent for your terminal, connected to your LayerFlow projects.
   model's context window (estimated at ~4 characters per token).
 - **Confined to the project** — no tool can read or write outside the project
   folder (symlinks, `..`, absolute and Windows drive/UNC paths are rejected)
+- **Project instructions** — `AGENTS.md`, `LAYERFLOW.md` and
+  `.layerflow/instructions.md` in the project root are added to the agent's
+  system prompt (up to 32 KB; files symlinked from outside the project are
+  ignored). Reusable prompts: Markdown files in `.layerflow/commands/`
+  (project) or `~/.config/layerflow/commands/` (user) appear in `Ctrl+K`;
+  `$NAME` placeholders are asked for when you run one.
 - **Project context** — `lf link` / `lf init` connect a folder to a LayerFlow
   project; its brief and memories are loaded into every session
 - **Sync** — sessions and messages sync to the linked project

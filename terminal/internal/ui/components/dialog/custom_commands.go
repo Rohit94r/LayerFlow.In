@@ -21,72 +21,63 @@ const (
 // namedArgPattern is a regex pattern to find named arguments in the format $NAME
 var namedArgPattern = regexp.MustCompile(`\$([A-Z][A-Z0-9_]*)`)
 
-// LoadCustomCommands loads custom commands from both XDG_CONFIG_HOME and project data directory
+// LoadCustomCommands loads custom commands (*.md prompts):
+//
+//   - user commands from ~/.config/layerflow/commands (XDG_CONFIG_HOME is
+//     honoured), with the older ~/.config/opencode/commands and
+//     ~/.opencode/commands as fallbacks;
+//   - project commands from <project>/.layerflow/commands.
+//
+// Missing directories are simply empty; nothing is created. Symlinked and
+// non-regular files are skipped, so a cloned repository cannot point a
+// "command" at a file outside the project.
 func LoadCustomCommands() ([]Command, error) {
 	cfg := config.Get()
 	if cfg == nil {
 		return nil, fmt.Errorf("config not loaded")
 	}
-
 	var commands []Command
-
-	// Load user commands from XDG_CONFIG_HOME/opencode/commands
-	xdgConfigHome := os.Getenv("XDG_CONFIG_HOME")
-	if xdgConfigHome == "" {
-		// Default to ~/.config if XDG_CONFIG_HOME is not set
-		home, err := os.UserHomeDir()
-		if err == nil {
-			xdgConfigHome = filepath.Join(home, ".config")
-		}
-	}
-
-	if xdgConfigHome != "" {
-		userCommandsDir := filepath.Join(xdgConfigHome, "opencode", "commands")
-		userCommands, err := loadCommandsFromDir(userCommandsDir, UserCommandPrefix)
+	var firstErr error
+	load := func(dir, prefix string) {
+		cmds, err := loadCommandsFromDir(dir, prefix)
 		if err != nil {
-			// Log error but continue - we'll still try to load other commands
-			fmt.Printf("Warning: failed to load user commands from XDG_CONFIG_HOME: %v\n", err)
-		} else {
-			commands = append(commands, userCommands...)
+			if firstErr == nil {
+				firstErr = err
+			}
+			return
 		}
+		commands = append(commands, cmds...)
 	}
-
-	// Load commands from $HOME/.opencode/commands
-	home, err := os.UserHomeDir()
-	if err == nil {
-		homeCommandsDir := filepath.Join(home, ".opencode", "commands")
-		homeCommands, err := loadCommandsFromDir(homeCommandsDir, UserCommandPrefix)
-		if err != nil {
-			// Log error but continue - we'll still try to load other commands
-			fmt.Printf("Warning: failed to load home commands: %v\n", err)
-		} else {
-			commands = append(commands, homeCommands...)
-		}
+	for _, dir := range userCommandDirs() {
+		load(dir, UserCommandPrefix)
 	}
-
-	// Load project commands from data directory
-	projectCommandsDir := filepath.Join(cfg.Data.Directory, "commands")
-	projectCommands, err := loadCommandsFromDir(projectCommandsDir, ProjectCommandPrefix)
-	if err != nil {
-		// Log error but return what we have so far
-		fmt.Printf("Warning: failed to load project commands: %v\n", err)
-	} else {
-		commands = append(commands, projectCommands...)
+	if cfg.WorkingDir != "" {
+		load(filepath.Join(cfg.WorkingDir, ".layerflow", "commands"), ProjectCommandPrefix)
 	}
+	return commands, firstErr
+}
 
-	return commands, nil
+// userCommandDirs lists the user-level command directories, preferred first.
+func userCommandDirs() []string {
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	home, _ := os.UserHomeDir()
+	if configHome == "" && home != "" {
+		configHome = filepath.Join(home, ".config")
+	}
+	var dirs []string
+	if configHome != "" {
+		dirs = append(dirs, filepath.Join(configHome, "layerflow", "commands"), filepath.Join(configHome, "opencode", "commands"))
+	}
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".opencode", "commands"))
+	}
+	return dirs
 }
 
 // loadCommandsFromDir loads commands from a specific directory with the given prefix
 func loadCommandsFromDir(commandsDir string, prefix string) ([]Command, error) {
-	// Check if the commands directory exists
-	if _, err := os.Stat(commandsDir); os.IsNotExist(err) {
-		// Create the commands directory if it doesn't exist
-		if err := os.MkdirAll(commandsDir, 0755); err != nil {
-			return nil, fmt.Errorf("failed to create commands directory %s: %w", commandsDir, err)
-		}
-		// Return empty list since we just created the directory
-		return []Command{}, nil
+	if st, err := os.Stat(commandsDir); err != nil || !st.IsDir() {
+		return nil, nil // no commands here
 	}
 
 	var commands []Command
@@ -97,8 +88,8 @@ func loadCommandsFromDir(commandsDir string, prefix string) ([]Command, error) {
 			return err
 		}
 
-		// Skip directories
-		if info.IsDir() {
+		// Skip directories, symlinks and anything that is not a plain file.
+		if info.IsDir() || !info.Mode().IsRegular() {
 			return nil
 		}
 
