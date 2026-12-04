@@ -540,9 +540,13 @@ func (t *RunCommandTool) Plan(req Request) (*Plan, error) {
 	if _, err := optionalDir(req, "cwd"); err != nil {
 		return nil, err
 	}
+	desc, risk := "Run: "+command, RiskExec
+	if why := destructiveCommand(command); why != "" {
+		desc, risk = "Run (destructive: "+why+"): "+command, RiskDestructive
+	}
 	return &Plan{
-		Description:  "Run: " + command,
-		Risk:         RiskExec,
+		Description:  desc,
+		Risk:         risk,
 		Args:         req.Args,
 		Command:      command,
 		GrantKey:     "run_command:" + command,
