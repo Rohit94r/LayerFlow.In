@@ -205,6 +205,21 @@ export const envSchema = z.object({
     .enum(["true", "false", "1", "0"])
     .default("false")
     .transform((v) => v === "true" || v === "1"),
+
+  // Deferred features (PRODUCT-V1 §2): off by default, data kept.
+  /**
+   * Team workspaces UI/API (members, roles, invites). Off: /api/team* answers
+   * 404, except accepting an invitation that was already sent.
+   */
+  FEATURE_TEAM: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
+  /** Standalone prompt library. Off: /api/prompts* answers 404; saved prompts are kept. */
+  FEATURE_PROMPT_LIBRARY: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
 });
 
 export type Env = z.infer<typeof envSchema>;

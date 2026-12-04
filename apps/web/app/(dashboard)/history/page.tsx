@@ -8,6 +8,7 @@ import { JobsTable } from "@/components/features/jobs/jobs-table";
 import { workspaceService } from "@/lib/services/workspace";
 import { promptService } from "@/lib/services/prompts";
 import { jobsService } from "@/lib/services/jobs";
+import { promptLibraryEnabled } from "@/lib/config/server-flags";
 
 export const metadata = { title: "Activity" };
 
@@ -18,6 +19,8 @@ export const metadata = { title: "Activity" };
  * redirects here; a single job still opens at /jobs/[id].
  */
 export default async function ActivityPage() {
+  // The standalone prompt library is deferred (FEATURE_PROMPT_LIBRARY, off by default).
+  const showPrompts = promptLibraryEnabled();
   const [jobs, events, learnings, prompts] = await Promise.all([
     jobsService
       .list({ limit: 50 })
@@ -25,14 +28,18 @@ export default async function ActivityPage() {
       .catch(() => null),
     workspaceService.listTimeline(),
     workspaceService.listLearnings(),
-    promptService.listPrompts().catch(() => []),
+    showPrompts ? promptService.listPrompts().catch(() => []) : Promise.resolve([]),
   ]);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Activity"
-        description="Every job, session, learning and saved prompt — one time-ordered record of your AI work."
+        description={
+          showPrompts
+            ? "Every job, session, learning and saved prompt — one time-ordered record of your AI work."
+            : "Every job, session and learning — one time-ordered record of your AI work."
+        }
       />
 
       <Panel>
@@ -89,12 +96,14 @@ export default async function ActivityPage() {
         </Panel>
       </div>
 
-      <Panel>
-        <PanelHeader title="Saved prompts" description="Prompts you kept for reuse" />
-        <PanelBody>
-          <SavedPromptsPanel initial={prompts} />
-        </PanelBody>
-      </Panel>
+      {showPrompts ? (
+        <Panel>
+          <PanelHeader title="Saved prompts" description="Prompts you kept for reuse" />
+          <PanelBody>
+            <SavedPromptsPanel initial={prompts} />
+          </PanelBody>
+        </Panel>
+      ) : null}
     </div>
   );
 }

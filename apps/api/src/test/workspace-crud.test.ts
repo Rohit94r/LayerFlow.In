@@ -10,6 +10,9 @@ import { startTestDb } from "./helpers/integration-db";
  * over TCP, so parallel vitest workers never share data or race migrations.
  */
 
+// The prompt library is a deferred feature (off by default); this suite tests it on.
+process.env.FEATURE_PROMPT_LIBRARY = "true";
+
 const stopDb = await startTestDb();
 
 describe("workspace CRUD APIs", () => {

@@ -9,6 +9,9 @@ import { startTestDb } from "./helpers/integration-db";
  * message if pgvector queries fail.
  */
 
+// Prompt clone lives under the prompt library, a deferred feature (off by default).
+process.env.FEATURE_PROMPT_LIBRARY = "true";
+
 const stopDb = await startTestDb();
 
 describe("memory / search / community integration", () => {

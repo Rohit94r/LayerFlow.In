@@ -43,6 +43,7 @@ import { adminSecurityRouter } from "./admin/security";
 import { adminPlatformRouter } from "./admin/platform";
 import { adminMeRouter, adminUsersRouter } from "./admin/users";
 import { refuseSuspended } from "../middleware/suspended";
+import { requireFeature } from "../middleware/feature-flag";
 import { wsRouter } from "./ws/ws";
 import { deviceAuthRouter } from "./auth/device";
 import { waitlistRouter } from "./waitlist/waitlist";
@@ -61,6 +62,17 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   // /api/auth/* is answered earlier, so sign-in/out still work).
   app.use("/api/*", refuseSuspended);
   app.use("/v1/*", refuseSuspended);
+  // Deferred features (PRODUCT-V1 §2): 404 unless FEATURE_TEAM /
+  // FEATURE_PROMPT_LIBRARY is on. Data stays; a pending invitation can still
+  // be accepted so existing invitees keep their way in.
+  const teamGate = requireFeature("FEATURE_TEAM", {
+    keepOpen: [{ method: "POST", path: "/api/team/invitations/accept" }],
+  });
+  app.use("/api/team", teamGate);
+  app.use("/api/team/*", teamGate);
+  const promptsGate = requireFeature("FEATURE_PROMPT_LIBRARY");
+  app.use("/api/prompts", promptsGate);
+  app.use("/api/prompts/*", promptsGate);
   // /api/admin/me is session-only: mounted before the admin-guarded routers.
   app.route("/api/admin", adminMeRouter);
   app.route("/api/admin", adminRouter);
