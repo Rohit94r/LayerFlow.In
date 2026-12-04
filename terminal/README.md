@@ -264,6 +264,14 @@ volume gets a site deindexed.
 - **Project**: `.layerflow/config.yaml` — may only choose the model and make
   tool permissions stricter. It cannot set the API URL or key, or allow a
   tool, because it comes with the repository you cloned.
+
+Permissions (`permissions:` in the user config) map a tool name, or `all`, to
+`allow`, `ask` or `deny`. `allow` only skips the prompt in an interactive
+session; non-interactive runs (`-n`) still refuse writes and commands unless
+you pass `--yes`. Destructive actions — today a forced `git_push`, which uses
+`--force-with-lease` — are never covered by `allow` or by "allow for session":
+the TUI and `lf chat` ask every time, and `lf chat -n` refuses them unless you
+pass `--yes` explicitly.
 - **Link**: `.layerflow/project.json` — written by `lf link` / `lf init`
   (project id, workspace id, name; never secrets).
 

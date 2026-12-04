@@ -82,11 +82,17 @@ type ApprovalRequest struct {
 // from AutoYes (the --yes flag). Without a Prompt (non-interactive) and
 // without AutoYes they are always denied — a config "allow" policy does not
 // change that. A "deny" policy refuses the tool outright.
+//
+// Destructive actions (RiskDestructive, e.g. a forced git push) are never
+// approved by a config "allow" policy or by an earlier "allow for session"
+// answer: interactively they are asked every time, and without a Prompt
+// they run only under an explicit AutoYes (--yes).
 type Approver struct {
 	Policy PolicyMap
 	// Prompt asks the user. nil means non-interactive.
 	Prompt func(ctx context.Context, req ApprovalRequest) Decision
 	// AutoYes approves every non-denied call. Only set from an explicit --yes.
+	// In an interactive session destructive actions still ask.
 	AutoYes bool
 
 	mu      sync.Mutex
@@ -105,6 +111,9 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 	if plan.Risk == RiskRead && policy != PolicyAsk {
 		return true
 	}
+	if plan.Risk == RiskDestructive {
+		return a.allowDestructive(ctx, spec, plan)
+	}
 
 	key := plan.GrantKey
 	if key == "" {
@@ -122,14 +131,7 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 		return true // explicit user-level allow, interactive sessions only
 	}
 
-	switch a.Prompt(ctx, ApprovalRequest{
-		Tool:        spec.Name,
-		Risk:        plan.Risk,
-		Description: plan.Description,
-		Path:        plan.Path,
-		Command:     plan.Command,
-		Diff:        plan.Diff,
-	}) {
+	switch a.ask(ctx, spec, plan) {
 	case AllowSession:
 		a.mu.Lock()
 		if a.granted == nil {
@@ -143,6 +145,28 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 	default:
 		return false
 	}
+}
+
+// allowDestructive approves a destructive action: interactively only by an
+// answer to this very prompt ("allow for session" counts once and is not
+// remembered); non-interactively only under an explicit --yes.
+func (a *Approver) allowDestructive(ctx context.Context, spec Spec, plan *Plan) bool {
+	if a.Prompt == nil {
+		return a.AutoYes
+	}
+	d := a.ask(ctx, spec, plan)
+	return d == AllowOnce || d == AllowSession
+}
+
+func (a *Approver) ask(ctx context.Context, spec Spec, plan *Plan) Decision {
+	return a.Prompt(ctx, ApprovalRequest{
+		Tool:        spec.Name,
+		Risk:        plan.Risk,
+		Description: plan.Description,
+		Path:        plan.Path,
+		Command:     plan.Command,
+		Diff:        plan.Diff,
+	})
 }
 
 // CallResult is the outcome of one model tool call.

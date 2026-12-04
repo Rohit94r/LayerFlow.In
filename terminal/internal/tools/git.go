@@ -147,7 +147,7 @@ func (t *GitPushTool) Spec() Spec {
 				},
 				"force": map[string]any{
 					"type":        "boolean",
-					"description": "Force push (dangerous, requires higher permission)",
+					"description": "Force push with --force-with-lease. Destructive: the user is asked every time, and it is refused non-interactively unless lf ran with --yes. Do not use it unless the user asked for a force push.",
 				},
 			},
 		},
@@ -170,13 +170,13 @@ func (t *GitPushTool) Plan(req Request) (*Plan, error) {
 	}
 	force, _ := req.Args["force"].(bool)
 	risk := RiskWrite
-	if force {
-		risk = RiskDestructive
-	}
 	desc := "git push in " + relToRoot(req.Root, path)
 	key := "git_push"
 	if force {
-		desc += " (force)"
+		// Destructive: never auto-approved by policy or a session grant
+		// (see Approver.Allow), so no grant key is shared with plain pushes.
+		risk = RiskDestructive
+		desc += " (force, with lease: rewrites the remote branch)"
 		key = "git_push:force"
 	}
 	return &Plan{
@@ -194,7 +194,9 @@ func (t *GitPushTool) Execute(ctx context.Context, req Request) (*Result, error)
 	}
 	args := []string{"push"}
 	if force, _ := req.Args["force"].(bool); force {
-		args = append(args, "--force")
+		// --force-with-lease refuses to overwrite remote commits this clone
+		// has not seen, so a forced push cannot silently drop someone's work.
+		args = append(args, "--force-with-lease")
 	}
 	if setUpstream, _ := req.Args["set_upstream"].(bool); setUpstream {
 		args = append(args, "-u")

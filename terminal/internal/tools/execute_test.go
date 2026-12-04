@@ -195,3 +195,96 @@ func TestExecuteReportsBadInput(t *testing.T) {
 		}
 	}
 }
+
+// destructiveSpec/destructivePlan are what git_push with force plans.
+var (
+	destructiveSpec = Spec{Name: "git_push", Risk: RiskDestructive}
+	destructivePlan = &Plan{Description: "git push (force)", Risk: RiskDestructive, GrantKey: "git_push:force"}
+)
+
+// A config "allow" (for the tool or for everything) never auto-approves a
+// destructive action: interactively it asks every time, even after "allow
+// for session"; non-interactively it is refused unless --yes.
+func TestDestructiveIsNeverAutoApprovedByPolicy(t *testing.T) {
+	ctx := context.Background()
+	policies := []PolicyMap{
+		{"all": PolicyAllow},
+		{"git_push": PolicyAllow},
+		{"run_command": PolicyAllow, "all": PolicyAllow},
+	}
+	for _, pol := range policies {
+		user := &promptRecorder{answer: AllowSession}
+		ap := &Approver{Policy: pol, Prompt: user.prompt}
+		for i := 0; i < 3; i++ {
+			if !ap.Allow(ctx, destructiveSpec, destructivePlan) {
+				t.Fatalf("policy %v: the user allowed it, but it was refused", pol)
+			}
+		}
+		if len(user.seen) != 3 {
+			t.Errorf("policy %v: destructive action prompted %d times, want 3 (every time)", pol, len(user.seen))
+		}
+		if len(user.seen) > 0 && user.seen[0].Risk != RiskDestructive {
+			t.Errorf("prompt risk = %v, want destructive", user.seen[0].Risk)
+		}
+
+		// Interactive + --yes still asks for destructive actions.
+		asker := &promptRecorder{answer: Deny}
+		ap = &Approver{Policy: pol, Prompt: asker.prompt, AutoYes: true}
+		if ap.Allow(ctx, destructiveSpec, destructivePlan) || len(asker.seen) != 1 {
+			t.Errorf("policy %v: interactive --yes approved a destructive action without asking (prompts=%d)", pol, len(asker.seen))
+		}
+
+		// Non-interactive: refused without --yes, whatever the policy says.
+		if (&Approver{Policy: pol}).Allow(ctx, destructiveSpec, destructivePlan) {
+			t.Errorf("policy %v: non-interactive destructive action approved without --yes", pol)
+		}
+		if !(&Approver{Policy: pol, AutoYes: true}).Allow(ctx, destructiveSpec, destructivePlan) {
+			t.Errorf("policy %v: explicit --yes did not approve a destructive action under -n", pol)
+		}
+	}
+	// A deny policy still wins over --yes.
+	if (&Approver{Policy: PolicyMap{"git_push": PolicyDeny}, AutoYes: true}).Allow(ctx, destructiveSpec, destructivePlan) {
+		t.Error("deny policy did not refuse a destructive action")
+	}
+}
+
+// Ordinary writes keep the documented behaviour: an interactive "allow"
+// policy approves them without asking.
+func TestAllowPolicyStillCoversOrdinaryWrites(t *testing.T) {
+	user := &promptRecorder{answer: Deny}
+	ap := &Approver{Policy: PolicyMap{"all": PolicyAllow}, Prompt: user.prompt}
+	if !ap.Allow(context.Background(), Spec{Name: "write_file", Risk: RiskWrite}, &Plan{Risk: RiskWrite}) || len(user.seen) != 0 {
+		t.Errorf("allow policy on a write: prompts=%d", len(user.seen))
+	}
+}
+
+// git_push with force plans as destructive (with --force-with-lease) and
+// goes through the destructive path end to end; without force it is a write.
+func TestGitPushForceIsGatedAsDestructive(t *testing.T) {
+	dir := t.TempDir()
+	tool := &GitPushTool{}
+	forced, err := tool.Plan(Request{Args: map[string]any{"force": true}, Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forced.Risk != RiskDestructive || forced.GrantKey != "git_push:force" {
+		t.Errorf("forced push plan = %+v", forced)
+	}
+	plain, err := tool.Plan(Request{Args: map[string]any{}, Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Risk != RiskWrite {
+		t.Errorf("plain push risk = %v, want write", plain.Risk)
+	}
+
+	user := &promptRecorder{answer: Deny}
+	ap := &Approver{Policy: PolicyMap{"all": PolicyAllow}, Prompt: user.prompt}
+	res := Execute(context.Background(), "git_push", `{"force":true}`, dir, ap)
+	if !res.Denied || len(user.seen) != 1 {
+		t.Errorf("forced push under allow-all: result=%+v prompts=%d, want one prompt and a denial", res, len(user.seen))
+	}
+	if res := Execute(context.Background(), "git_push", `{"force":true}`, dir, &Approver{Policy: PolicyMap{"all": PolicyAllow}}); !res.Denied {
+		t.Errorf("forced push ran non-interactively without --yes: %+v", res)
+	}
+}
