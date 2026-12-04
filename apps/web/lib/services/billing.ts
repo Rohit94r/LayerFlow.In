@@ -4,12 +4,18 @@
 // ─────────────────────────────────────────────────────────────
 
 import { z } from "zod";
+import type { PaidPlanId, PlanId } from "@layerflow/contracts";
 import { apiFetch, getServerCookieHeader } from "@/lib/api/client";
 
 const portalResponseSchema = z.object({ url: z.string().url() });
+const changePlanResponseSchema = z.object({
+  plan: z.enum(["pro", "max"]),
+  effective_at: z.enum(["immediately", "next_billing_date"]),
+  payment_url: z.string().url().nullable(),
+});
 
 export interface BillingPlanDisplay {
-  id: "pro";
+  id: PaidPlanId;
   name: string;
   priceLabel: string;
   description: string;
@@ -19,7 +25,7 @@ export interface BillingPlanDisplay {
 }
 
 export interface SubscriptionStatus {
-  plan: "free" | "pro";
+  plan: PlanId;
   status: string;
   currentPeriodEnd: string | null;
   provider: "dodo" | null;
@@ -74,7 +80,15 @@ export const billingService = {
     return apiFetch("/api/billing/portal", { method: "POST" }, portalResponseSchema);
   },
 
-  async startCheckout(plan: "pro"): Promise<{ checkout_url: string }> {
+  /**
+   * POST /api/billing/change-plan — move a paying workspace between Pro and
+   * Max. The plan switches when Dodo's webhook confirms it. Browser-side.
+   */
+  async changePlan(plan: PaidPlanId): Promise<z.infer<typeof changePlanResponseSchema>> {
+    return apiFetch("/api/billing/change-plan", { method: "POST", body: { plan } }, changePlanResponseSchema);
+  },
+
+  async startCheckout(plan: PaidPlanId): Promise<{ checkout_url: string }> {
     const headers = await getServerCookieHeader();
     return apiFetch<{ checkout_url: string }>(
       "/api/billing/checkout",

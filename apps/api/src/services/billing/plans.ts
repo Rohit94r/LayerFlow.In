@@ -1,9 +1,11 @@
 import { AppError } from "../../middleware/app-error";
 import { getEnv } from "../../config/env";
 import {
+  PAID_PLAN_IDS,
   PLAN_IDS,
   PLAN_LABELS,
-  PLAN_PRICES,
+  formatPlanPrice,
+  type PaidPlanId,
   type PlanId,
 } from "@layerflow/contracts";
 
@@ -12,7 +14,7 @@ import {
  * here. Do not re-declare prices, labels or features in this file — that is
  * how we ended up with three price sheets that disagreed.
  */
-export type BillingPlanId = Extract<PlanId, "pro">;
+export type BillingPlanId = PaidPlanId;
 
 export interface BillingPlan {
   id: BillingPlanId;
@@ -20,12 +22,16 @@ export interface BillingPlan {
   priceLabel: string;
 }
 
-/** Self-serve paid plans. Team is sales-led and has no Dodo product. */
-export const BILLING_PLANS: BillingPlan[] = (["pro"] as const).map((id) => ({
+/** Self-serve paid plans (Pro, Max), each sold as its own Dodo product. */
+export const BILLING_PLANS: BillingPlan[] = PAID_PLAN_IDS.map((id) => ({
   id,
   name: PLAN_LABELS[id],
-  priceLabel: `$${PLAN_PRICES[id]}/mo`,
+  priceLabel: `${formatPlanPrice(id)}/mo`,
 }));
+
+export function isBillingPlanId(id: unknown): id is BillingPlanId {
+  return typeof id === "string" && (PAID_PLAN_IDS as readonly string[]).includes(id);
+}
 
 export function getBillingPlan(id: string): BillingPlan {
   const plan = BILLING_PLANS.find((p) => p.id === id);
@@ -36,9 +42,14 @@ export function getBillingPlan(id: string): BillingPlan {
 /** Every plan id the API accepts. Free is legitimate; it just isn't chargeable. */
 export const VALID_PLAN_IDS = PLAN_IDS;
 
-/** True when the id names a plan we actually sell. */
+/** True when the id names a plan we know (including legacy values). */
 export function isKnownPlan(id: string): id is PlanId {
   return (PLAN_IDS as readonly string[]).includes(id);
+}
+
+function productIds(): Record<BillingPlanId, string | undefined> {
+  const env = getEnv();
+  return { pro: env.DODO_PRODUCT_PRO, max: env.DODO_PRODUCT_MAX };
 }
 
 /**
@@ -46,11 +57,7 @@ export function isKnownPlan(id: string): id is PlanId {
  * up in env — deliberately loud, so we never silently charge the wrong amount.
  */
 export function getPlanProductId(plan: BillingPlanId | string): string {
-  const env = getEnv();
-  const ids: Record<BillingPlanId, string | undefined> = {
-    pro: env.DODO_PRODUCT_PRO,
-  };
-  const productId = ids[plan as BillingPlanId];
+  const productId = productIds()[plan as BillingPlanId];
   if (!productId) {
     throw new AppError(
       503,
@@ -61,4 +68,11 @@ export function getPlanProductId(plan: BillingPlanId | string): string {
     );
   }
   return productId;
+}
+
+/** Map a purchased Dodo product id back to its plan; undefined when unknown. */
+export function derivePlanFromProduct(productId: string | null | undefined): BillingPlanId | undefined {
+  if (!productId) return undefined;
+  const ids = productIds();
+  return PAID_PLAN_IDS.find((plan) => ids[plan] === productId);
 }

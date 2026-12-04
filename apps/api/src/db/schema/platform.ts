@@ -1,5 +1,6 @@
 import { boolean, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { PlanId } from "@layerflow/contracts";
 import { microDollars } from "./_helpers";
 
 /**
@@ -39,7 +40,7 @@ export const platformModels = pgTable(
     toolCalling: boolean("tool_calling").notNull().default(true),
     vision: boolean("vision").notNull().default(false),
     enabled: boolean("enabled").notNull().default(true),
-    minPlan: text("min_plan").$type<"free" | "pro" | "team">().notNull().default("free"),
+    minPlan: text("min_plan").$type<PlanId>().notNull().default("free"),
     isDefault: boolean("is_default").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -55,6 +56,8 @@ export const platformSettings = pgTable("platform_settings", {
   globalMonthlyCapMicro: microDollars("global_monthly_cap_micro").notNull(),
   planCapFreeMicro: microDollars("plan_cap_free_micro").notNull(),
   planCapProMicro: microDollars("plan_cap_pro_micro").notNull(),
+  /** Added in 0041 (Max plan). */
+  planCapMaxMicro: microDollars("plan_cap_max_micro").notNull().default(10_000_000),
   planCapTeamMicro: microDollars("plan_cap_team_micro").notNull(),
   trialCreditMicro: microDollars("trial_credit_micro").notNull(),
   aiPaused: boolean("ai_paused").notNull().default(false),

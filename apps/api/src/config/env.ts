@@ -88,11 +88,15 @@ export const envSchema = z.object({
   DODO_PAYMENTS_ENVIRONMENT: z.enum(["test_mode", "live_mode"]).default("test_mode"),
   /** Where to send the customer after the hosted checkout (defaults to WEB_URL/billing). */
   DODO_PAYMENTS_RETURN_URL: z.string().optional(),
-  /** Billing currency for checkout (ISO 4217). Defaults to USD (Pro ~$9). Test ₹
-  pricing by setting INR + a matching test product. */
-  DODO_BILLING_CURRENCY: z.string().default("USD"),
-  /** Dodo product ID for the Pro plan (the only paid plan). */
+  /**
+   * Billing currency for checkout (ISO 4217). Defaults to INR: plan prices
+   * are listed in rupees (packages/contracts/src/plans.ts).
+   */
+  DODO_BILLING_CURRENCY: z.string().default("INR"),
+  /** Dodo product ID for the Pro plan (₹999/month subscription). */
   DODO_PRODUCT_PRO: z.string().optional(),
+  /** Dodo product ID for the Max plan (₹1,999/month subscription). */
+  DODO_PRODUCT_MAX: z.string().optional(),
   /** Resend (transactional email). Without it the email service logs a no-op. */
   RESEND_API_KEY: z.string().optional(),
   /** Sender for all outgoing email, e.g. `LayerFlow <alerts@layerflow.dev>`. */

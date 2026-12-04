@@ -1,10 +1,13 @@
 import { Hono } from "hono";
+import { paidPlanIdSchema } from "@layerflow/contracts";
 import { z } from "zod";
 import { requireAuth } from "../../middleware/auth";
+import { requireRole } from "../../middleware/require-role";
 import { AppError } from "../../middleware/app-error";
 import { logger } from "../../config/logger";
 import { db } from "../../db/client";
 import {
+  changeSubscriptionPlan,
   createCheckoutSession,
   getCurrentSubscription,
   getBillingInvoices,
@@ -13,18 +16,19 @@ import {
 } from "../../services/billing/dodo";
 import type { AppEnv } from "../../types";
 
-const checkoutSchema = z.object({
-  plan: z.enum(["pro"]),
-});
+const planSchema = z.object({ plan: paidPlanIdSchema });
 
 /**
  * Billing routes (Dodo Payments).
  *
-  *   POST /api/billing/checkout — create a hosted checkout session (auth)
- *   GET  /api/billing/status   — current plan + subscription state (auth)
- *   GET  /api/billing/plans    — paid-plan catalog with features (auth)
- *   GET  /api/billing/invoices — payment history (auth)
- *   POST /api/billing/webhook  — Dodo webhook receiver (signed, no auth)
+ *   POST /api/billing/checkout    — hosted checkout for Pro or Max (owner/admin)
+ *   POST /api/billing/change-plan — switch a paying workspace between Pro and Max (owner/admin)
+ *   GET  /api/billing/status      — current plan + subscription state (auth)
+ *   GET  /api/billing/plans       — paid-plan catalog with features (auth)
+ *   GET  /api/billing/invoices    — payment history (auth)
+ *   POST /api/billing/webhook     — Dodo webhook receiver (signed, no auth)
+ *
+ * Plan access never changes from these calls: only a verified webhook does.
  */
 export const billingRouter = new Hono<AppEnv>();
 
@@ -44,8 +48,8 @@ billingRouter.get("/invoices", requireAuth, async (c) => {
   return c.json({ invoices });
 });
 
-billingRouter.post("/checkout", requireAuth, async (c) => {
-  const { plan } = checkoutSchema.parse(await c.req.json());
+billingRouter.post("/checkout", requireAuth, requireRole("admin"), async (c) => {
+  const { plan } = planSchema.parse(await c.req.json());
 
   const user = await db.query.users.findFirst({
     where: (u, { eq }) => eq(u.id, c.get("userId")),
@@ -58,6 +62,17 @@ billingRouter.post("/checkout", requireAuth, async (c) => {
     name: user.name,
   });
   return c.json({ checkout_url: session.checkoutUrl, session_id: session.sessionId });
+});
+
+// POST /api/billing/change-plan — upgrade/downgrade an existing subscription.
+billingRouter.post("/change-plan", requireAuth, requireRole("admin"), async (c) => {
+  const { plan } = planSchema.parse(await c.req.json());
+  const result = await changeSubscriptionPlan(c.get("workspaceId"), plan);
+  return c.json({
+    plan: result.plan,
+    effective_at: result.effectiveAt,
+    payment_url: result.paymentUrl,
+  });
 });
 
 billingRouter.post("/webhook", async (c) => {

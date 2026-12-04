@@ -9,7 +9,7 @@ import { billingService } from "@/lib/services/billing";
 import { CheckoutButton } from "@/components/billing/checkout-button";
 import { CheckoutReturn } from "@/components/billing/checkout-return";
 import { ManageSubscriptionButton } from "@/components/billing/manage-subscription-button";
-import { PLAN_LABELS, PLAN_PRICES, planIdSchema } from "@layerflow/contracts";
+import { PLAN_LABELS, PLAN_PRICES, PLAN_RANK, formatPlanPrice, planIdSchema } from "@layerflow/contracts";
 import { cn } from "@/lib/utils";
 
 export default async function BillingPage({
@@ -24,6 +24,8 @@ export default async function BillingPage({
   // Labels and prices come from @layerflow/contracts (plans.ts), the one price sheet.
   const planId = planIdSchema.catch("free").parse(subscription.plan);
   const planLabel = PLAN_LABELS[planId];
+  // A paying Dodo customer switches plans on the existing subscription.
+  const paying = subscription.provider === "dodo" && subscription.active && !isFree;
 
   return (
     <div className="space-y-6">
@@ -31,7 +33,7 @@ export default async function BillingPage({
         title="Plan & billing"
         description={
           isFree
-            ? "Choose Pro to unlock unlimited gateway requests, cost exports, and full spend control."
+            ? "Choose Pro or Max for managed AI models, shared project context and scheduled agents."
             : `You're on the ${planLabel} plan.`
         }
         action={!isFree && subscription.provider ? <ManageSubscriptionButton /> : undefined}
@@ -55,7 +57,7 @@ export default async function BillingPage({
         )}
         <Stat
           label="Price"
-          value={PLAN_PRICES[planId] > 0 ? `$${PLAN_PRICES[planId]}/mo` : isFree ? "$0" : "Per contract"}
+          value={PLAN_PRICES[planId] > 0 ? `${formatPlanPrice(planId)}/mo` : isFree ? formatPlanPrice("free") : "Per contract"}
           icon={<Shield className="h-4 w-4" />}
         />
       </div>
@@ -64,7 +66,7 @@ export default async function BillingPage({
         <Panel>
           <PanelHeader
             title="Billing not configured"
-            description="LayerFlow uses Dodo Payments. An admin needs to set DODO_PRODUCT_PRO in the API environment."
+            description="LayerFlow uses Dodo Payments. An admin needs to set DODO_PAYMENTS_API_KEY, DODO_PRODUCT_PRO and DODO_PRODUCT_MAX in the API environment."
           />
           <PanelBody>
             <p className="text-sm text-muted">
@@ -119,7 +121,14 @@ export default async function BillingPage({
                 ) : (
                   <CheckoutButton
                     plan={plan.id}
-                    label={isFree ? "Choose" : "Upgrade"}
+                    mode={paying ? "change" : "checkout"}
+                    label={
+                      isFree || !paying
+                        ? "Choose"
+                        : PLAN_RANK[plan.id] > PLAN_RANK[planId]
+                          ? "Upgrade"
+                          : "Switch at renewal"
+                    }
                     variant={plan.highlighted ? "primary" : "outline"}
                     className="w-full"
                   />

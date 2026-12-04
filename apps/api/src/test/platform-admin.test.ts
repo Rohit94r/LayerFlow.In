@@ -358,7 +358,7 @@ describe("admin platform API", () => {
       expect((await res.json()) as PlatformSettings).toEqual({
         globalDailyCapMicro: 20_000_000,
         globalMonthlyCapMicro: 300_000_000,
-        planMonthlyCapMicro: { free: 0, pro: 10_000_000, team: 40_000_000 },
+        planMonthlyCapMicro: { free: 0, pro: 4_500_000, max: 10_000_000, team: 10_000_000 },
         trialCreditMicro: 500_000,
         aiPaused: false,
         agentsPaused: false,
@@ -370,7 +370,8 @@ describe("admin platform API", () => {
         body: JSON.stringify({
           agentsPaused: true,
           requireEmailVerification: false,
-          planMonthlyCapMicro: { free: 0, pro: 5_000_000, team: 40_000_000 },
+          // A partial cap patch keeps the other plans' caps.
+          planMonthlyCapMicro: { pro: 5_000_000 },
         }),
       });
       expect(put.status).toBe(200);
@@ -379,7 +380,7 @@ describe("admin platform API", () => {
         agentsPaused: true,
         aiPaused: false,
         requireEmailVerification: true,
-        planMonthlyCapMicro: { free: 0, pro: 5_000_000, team: 40_000_000 },
+        planMonthlyCapMicro: { free: 0, pro: 5_000_000, max: 10_000_000, team: 10_000_000 },
         globalDailyCapMicro: 20_000_000,
       });
       const { getPlatformSettings } = await import("../services/platform/settings");
@@ -395,7 +396,7 @@ describe("admin platform API", () => {
         method: "PUT",
         body: JSON.stringify({
           agentsPaused: false,
-          planMonthlyCapMicro: { free: 0, pro: 10_000_000, team: 40_000_000 },
+          planMonthlyCapMicro: { free: 0, pro: 4_500_000, max: 10_000_000, team: 10_000_000 },
         }),
       });
     });
@@ -449,19 +450,26 @@ describe("admin platform API", () => {
       const { createTestSession } = await import("./auth");
       const target = await createTestSession({ name: "Early Customer" });
       const expires = new Date(Date.now() + 30 * 86_400_000).toISOString();
-      const res = await call(admin, `/api/admin/users/${target.userId}`, {
+      // Legacy Team is readable but can no longer be granted.
+      const legacy = await call(admin, `/api/admin/users/${target.userId}`, {
         method: "PATCH",
         body: JSON.stringify({ plan: "team", planExpiresAt: expires }),
       });
+      expect(legacy.status).toBe(400);
+
+      const res = await call(admin, `/api/admin/users/${target.userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ plan: "max", planExpiresAt: expires }),
+      });
       expect(res.status).toBe(200);
       expect((await res.json()) as AdminUser).toMatchObject({
-        plan: "team",
+        plan: "max",
         planSource: "admin",
         planExpiresAt: expires,
         workspaceId: target.workspaceId,
       });
       const { effectivePlan } = await import("../services/platform/access");
-      expect(await effectivePlan(target.workspaceId)).toBe("team");
+      expect(await effectivePlan(target.workspaceId)).toBe("max");
 
       const past = await call(admin, `/api/admin/users/${target.userId}`, {
         method: "PATCH",

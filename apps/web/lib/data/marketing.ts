@@ -1,10 +1,12 @@
 import type { Plan, PlanId, Testimonial, FaqItem, RoadmapPhase, UseCase } from "@/lib/types";
 import {
-  PLAN_IDS,
+  PUBLIC_PLAN_IDS,
   PLAN_LABELS,
   PLAN_PRICES,
   PLAN_DESCRIPTIONS,
   PLAN_FEATURES,
+  formatPlanPrice,
+  type PublicPlanId,
 } from "@layerflow/contracts";
 
 export const site = {
@@ -21,7 +23,7 @@ export const site = {
 // that is how the site and the server ended up quoting different numbers.
 
 const PRICING_META: Record<
-  PlanId,
+  PublicPlanId,
   { cta: string; href: string; highlighted: boolean; badge?: string }
 > = {
   free: { cta: "Start free", href: "/sign-up", highlighted: false },
@@ -31,14 +33,15 @@ const PRICING_META: Record<
     highlighted: true,
     badge: "Most popular",
   },
-  team: { cta: "Talk to us", href: "/sign-in", highlighted: false },
+  max: { cta: "Go Max", href: "/sign-up?next=%2Fbilling", highlighted: false },
 };
 
-export const PLANS: Plan[] = PLAN_IDS.map((id) => ({
+/** The plans on sale (legacy Team is never listed), in display order. */
+export const PLANS: Plan[] = PUBLIC_PLAN_IDS.map((id) => ({
   id: id as PlanId,
   name: PLAN_LABELS[id],
-  price: id === "team" ? "Custom" : `$${PLAN_PRICES[id]}`,
-  period: id === "team" ? "" : "/month",
+  price: formatPlanPrice(id),
+  period: PLAN_PRICES[id] > 0 ? "/month" : "",
   description: PLAN_DESCRIPTIONS[id],
   features: [...PLAN_FEATURES[id]],
   ...PRICING_META[id],

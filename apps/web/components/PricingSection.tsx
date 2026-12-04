@@ -16,7 +16,7 @@ export default function PricingSection() {
         <PlanCards />
       </div>
       <p className="mt-8 text-sm text-faint">
-        Prices in USD.{" "}
+        Prices in Indian rupees (₹), billed monthly.{" "}
         <Link href="/pricing" className="text-brand hover:underline">
           Compare plans in full
         </Link>
