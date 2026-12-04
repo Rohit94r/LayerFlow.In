@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { microDollarsSchema } from "./common";
-import { planIdSchema } from "./plans";
+import { PUBLIC_PLAN_IDS, planIdSchema } from "./plans";
 
 /**
  * Admin-managed platform AI ("managed mode").
@@ -23,7 +23,6 @@ export const PLATFORM_PROVIDER_IDS = [
   "xai",
   "kimi",
   "openrouter",
-  "opencode",
 ] as const;
 export const platformProviderIdSchema = z.enum(PLATFORM_PROVIDER_IDS);
 export type PlatformProviderId = z.infer<typeof platformProviderIdSchema>;
@@ -123,6 +122,8 @@ export const platformSettingsSchema = z.object({
   planMonthlyCapMicro: z.object({
     free: microDollarsSchema,
     pro: microDollarsSchema,
+    max: microDollarsSchema,
+    /** Legacy plan, kept for stored grants. */
     team: microDollarsSchema,
   }),
   /** One-time managed credit for a new verified account on the free plan. */
@@ -135,7 +136,9 @@ export const platformSettingsSchema = z.object({
   requireEmailVerification: z.boolean(),
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;
-export const updatePlatformSettingsRequestSchema = platformSettingsSchema.partial();
+export const updatePlatformSettingsRequestSchema = platformSettingsSchema
+  .extend({ planMonthlyCapMicro: platformSettingsSchema.shape.planMonthlyCapMicro.partial() })
+  .partial();
 export type UpdatePlatformSettingsRequest = z.infer<typeof updatePlatformSettingsRequestSchema>;
 
 // -------------------------------------------------------------------- users
@@ -166,8 +169,11 @@ export type ListAdminUsersResponse = z.infer<typeof listAdminUsersResponseSchema
 /** PATCH /api/admin/users/:id */
 export const updateAdminUserRequestSchema = z.object({
   suspended: z.boolean().optional(),
-  /** Grant a plan without payment (early customers, invoices paid offline). */
-  plan: planIdSchema.optional(),
+  /**
+   * Grant a plan without payment (early customers, invoices paid offline).
+   * Only plans on sale can be granted; legacy Team stays readable only.
+   */
+  plan: z.enum(PUBLIC_PLAN_IDS).optional(),
   /** ISO date; null = no expiry. Only meaningful with `plan`. */
   planExpiresAt: z.string().datetime().nullable().optional(),
 });

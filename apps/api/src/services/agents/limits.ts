@@ -1,26 +1,17 @@
 import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { PLAN_IDS, PLAN_LABELS, scheduledAgentLimit, type PlanId } from "@layerflow/contracts";
 import type { db as Db } from "../../db/client";
 import { agents } from "../../db/schema/agents";
 import { AppError } from "../../middleware/app-error";
 import { effectivePlan } from "../platform/access";
 
 /**
- * Scheduled cloud agents per plan (PRODUCT-V1 §5.5: Pro "two scheduled
- * agents", Max "more agents").
- *
- * TODO: switch to the contract's per-plan `scheduledAgentLimit`
- * (packages/contracts/src/plans.ts) once it exists, and delete this map.
+ * Scheduled cloud agents per plan (PRODUCT-V1 §5.5). The number comes from
+ * the plans contract, the same one the pricing page renders; an unknown plan
+ * gets the Free limit.
  */
-const SCHEDULED_AGENT_LIMITS: Record<string, number> = {
-  free: 1,
-  pro: 2,
-  max: 5,
-  team: 5,
-};
-const UNKNOWN_PLAN_LIMIT = 1;
-
 export function scheduledAgentLimitFor(plan: string): number {
-  return SCHEDULED_AGENT_LIMITS[plan] ?? UNKNOWN_PLAN_LIMIT;
+  return (PLAN_IDS as readonly string[]).includes(plan) ? scheduledAgentLimit(plan as PlanId) : scheduledAgentLimit("free");
 }
 
 /** The plan the limit is read from: the workspace's effective plan, as managed access reads it. */
@@ -65,7 +56,7 @@ export async function assertScheduledAgentSlot(
     );
   const limit = scheduledAgentLimitFor(plan);
   if (n >= limit) {
-    const label = plan.charAt(0).toUpperCase() + plan.slice(1);
+    const label = PLAN_LABELS[plan as PlanId] ?? plan.charAt(0).toUpperCase() + plan.slice(1);
     throw new AppError(
       403,
       SCHEDULED_AGENT_LIMIT_CODE,

@@ -1,16 +1,18 @@
 import {
   DEFAULT_MODEL_ID,
   MODELS,
+  PROVIDERS,
   getModel,
   resolveProvider,
   type ModelInfo,
   type Provider,
 } from "@layerflow/model-registry";
-import type {
-  PatchPlatformModelRequest,
-  PlanId,
-  PlatformModel,
-  UpsertPlatformModelRequest,
+import {
+  planIncludes,
+  type PatchPlatformModelRequest,
+  type PlanId,
+  type PlatformModel,
+  type UpsertPlatformModelRequest,
 } from "@layerflow/contracts";
 import { eq } from "drizzle-orm";
 import { db } from "../../db/client";
@@ -21,9 +23,10 @@ import { AppError } from "../../middleware/app-error";
  * The managed model catalog: the shipped registry merged with admin rows.
  *
  * Catalog defaults when the admin has not touched a model:
- *   - enabled, except OpenCode Zen models and models priced at $0 (unpriced
- *     models can never be billed, so they are never served on platform keys);
- *   - minPlan "free" for cheap models, "pro" when input > $1/M or output > $5/M;
+ *   - enabled, except models priced at $0 (unpriced models can never be
+ *     billed, so they are never served on platform keys);
+ *   - minPlan "free" for cheap models, "max" (premium models are a Max
+ *     feature, PRODUCT-V1 §5.5) when input > $1/M or output > $5/M;
  *   - DeepSeek V4.1 Flash (DEFAULT_MODEL_ID) is the default until an admin
  *     marks another model.
  * An admin row for a catalog id overrides it; any other id is an admin model
@@ -31,13 +34,15 @@ import { AppError } from "../../middleware/app-error";
  */
 
 const PREMIUM_INPUT_MICRO = 1_000_000;
+
+function isKnownProvider(provider: string): provider is Provider {
+  return (PROVIDERS as readonly string[]).includes(provider);
+}
 const PREMIUM_OUTPUT_MICRO = 5_000_000;
 
-const PLAN_RANK: Record<PlanId, number> = { free: 0, pro: 1, team: 2 };
-
-/** True when `plan` may use a model whose lowest plan is `minPlan`. */
+/** True when `plan` may use a model whose lowest plan is `minPlan` (legacy Team ranks with Max). */
 export function planAllows(plan: PlanId, minPlan: PlanId): boolean {
-  return PLAN_RANK[plan] >= PLAN_RANK[minPlan];
+  return planIncludes(plan, minPlan);
 }
 
 /** A model with no price can never be metered, so platform keys refuse it. */
@@ -59,8 +64,8 @@ function catalogDefaults(m: ModelInfo): PlatformModel {
     maxOutputTokens: m.maxOutputTokens ?? null,
     toolCalling: m.capabilities.toolCalling,
     vision: m.capabilities.vision,
-    enabled: m.provider !== "opencode" && isPriced(m),
-    minPlan: premium ? "pro" : "free",
+    enabled: isPriced(m),
+    minPlan: premium ? "max" : "free",
     isDefault: false,
     origin: "catalog",
   };
@@ -96,7 +101,13 @@ export function invalidatePlatformModelsCache(): void {
 
 async function load(): Promise<{ models: PlatformModel[]; byId: Map<string, PlatformModel> }> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache;
-  const rows = new Map((await db.select().from(platformModels)).map((r) => [r.id, r]));
+  // A row for a provider that no longer exists (the removed OpenCode Zen
+  // slot) is ignored, so it can never be listed, routed or billed.
+  const rows = new Map(
+    (await db.select().from(platformModels))
+      .filter((r) => isKnownProvider(r.provider))
+      .map((r) => [r.id, r]),
+  );
   const models: PlatformModel[] = MODELS.map((m) => {
     const row = rows.get(m.id);
     return row ? fromRow(row) : catalogDefaults(m);

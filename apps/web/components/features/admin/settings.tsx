@@ -1,7 +1,15 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { PLAN_LABELS, type PlatformSettings, type UpdatePlatformSettingsRequest } from "@layerflow/contracts";
+import {
+  PLAN_IDS,
+  PLAN_LABELS,
+  PLAN_PRICES,
+  formatPlanPrice,
+  type PlanId,
+  type PlatformSettings,
+  type UpdatePlatformSettingsRequest,
+} from "@layerflow/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -14,7 +22,7 @@ import { microToUsdInput, parseUsdToMicro } from "@/lib/api/money";
 import { adminService } from "@/lib/services/admin";
 import { adminErrorMessage, InlineStatus, useResource } from "./shared";
 
-type MoneyKey = "daily" | "monthly" | "free" | "pro" | "team" | "trial";
+type MoneyKey = "daily" | "monthly" | PlanId | "trial";
 
 function toForm(s: PlatformSettings): Record<MoneyKey, string> {
   return {
@@ -22,6 +30,7 @@ function toForm(s: PlatformSettings): Record<MoneyKey, string> {
     monthly: microToUsdInput(s.globalMonthlyCapMicro),
     free: microToUsdInput(s.planMonthlyCapMicro.free),
     pro: microToUsdInput(s.planMonthlyCapMicro.pro),
+    max: microToUsdInput(s.planMonthlyCapMicro.max),
     team: microToUsdInput(s.planMonthlyCapMicro.team),
     trial: microToUsdInput(s.trialCreditMicro),
   };
@@ -65,7 +74,7 @@ function SettingsForm({ settings, onSaved }: { settings: PlatformSettings; onSav
     const patch: UpdatePlatformSettingsRequest = {
       globalDailyCapMicro: v.daily,
       globalMonthlyCapMicro: v.monthly,
-      planMonthlyCapMicro: { free: v.free, pro: v.pro, team: v.team },
+      planMonthlyCapMicro: { free: v.free, pro: v.pro, max: v.max, team: v.team },
       trialCreditMicro: v.trial,
     };
     setBusy("caps");
@@ -164,10 +173,14 @@ function SettingsForm({ settings, onSaved }: { settings: PlatformSettings; onSav
                 <Input inputMode="decimal" value={form.monthly} onChange={set("monthly")} />
               </Field>
             </fieldset>
-            <fieldset className="grid gap-3 sm:grid-cols-3">
+            <fieldset className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <legend className="mb-2 text-xs font-semibold uppercase tracking-widest text-faint">Per workspace, per month</legend>
-              {(["free", "pro", "team"] as const).map((plan) => (
-                <Field key={plan} label={`${PLAN_LABELS[plan]} plan ($)`}>
+              {PLAN_IDS.map((plan) => (
+                <Field
+                  key={plan}
+                  label={`${PLAN_LABELS[plan]} plan ($)`}
+                  hint={PLAN_PRICES[plan] > 0 ? `Keep below the ${formatPlanPrice(plan)}/month price.` : undefined}
+                >
                   <Input inputMode="decimal" value={form[plan]} onChange={set(plan)} />
                 </Field>
               ))}

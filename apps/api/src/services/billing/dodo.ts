@@ -1,5 +1,5 @@
 import DodoPayments from "dodopayments";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../../db/client";
 import { billingEvents, subscriptions } from "../../db/schema";
 import { AppError } from "../../middleware/app-error";
@@ -7,8 +7,10 @@ import { getEnv } from "../../config/env";
 import { logger } from "../../config/logger";
 import {
   BILLING_PLANS,
+  derivePlanFromProduct,
   getBillingPlan,
   getPlanProductId,
+  isBillingPlanId,
   type BillingPlanId,
 } from "./plans";
 // Plan copy/features live in contracts so the pricing page renders the exact
@@ -16,6 +18,7 @@ import {
 import {
   PLAN_DESCRIPTIONS,
   PLAN_FEATURES,
+  PLAN_RANK,
   type PlanId,
 } from "@layerflow/contracts";
 
@@ -24,6 +27,7 @@ import {
 type DodoClient = InstanceType<typeof DodoPayments>;
 type DodoWebhookEvent = ReturnType<DodoClient["webhooks"]["unwrap"]>;
 type CheckoutSessionParams = NonNullable<Parameters<DodoClient["checkoutSessions"]["create"]>[0]>;
+type ChangePlanParams = Parameters<DodoClient["subscriptions"]["changePlan"]>[1];
 
 export interface CheckoutUser {
   id: string;
@@ -55,7 +59,10 @@ export interface SubscriptionStatusResult {
 export interface BillingInvoice {
   id: string;
   date: string;
+  /** Formatted in the payment's currency, e.g. "₹999.00". */
   amount: string;
+  /** ISO 4217 code of the payment. */
+  currency: string;
   status: "paid";
 }
 
@@ -103,6 +110,19 @@ export async function createCheckoutSession(
   const plan = getBillingPlan(planId);
   const productId = getPlanProductId(plan.id); // throws 503 if not wired up
 
+  // One subscription per workspace: a paying customer switches plans through
+  // changeSubscriptionPlan, never a second checkout (that would bill twice).
+  const existing = await db.query.subscriptions.findFirst({
+    where: (s, { eq }) => eq(s.workspaceId, workspaceId),
+  });
+  if (existing && isPayingSubscription(existing)) {
+    throw new AppError(
+      409,
+      "subscription_exists",
+      "This workspace already has a subscription. Change plans from the billing page instead.",
+    );
+  }
+
   const client = getDodoClient();
   const returnUrl = (env.DODO_PAYMENTS_RETURN_URL ?? `${env.WEB_URL}/billing`).replace(/\/+$/, "");
   const body: CheckoutSessionParams = {
@@ -127,6 +147,78 @@ export async function createCheckoutSession(
   }
 
   return { checkoutUrl: session.checkout_url, sessionId: session.session_id };
+}
+
+export interface ChangePlanResult {
+  plan: BillingPlanId;
+  /** "immediately" for an upgrade, "next_billing_date" for a downgrade. */
+  effectiveAt: "immediately" | "next_billing_date";
+  /** Set when Dodo needs the customer to pay the difference on a hosted page. */
+  paymentUrl: string | null;
+}
+
+/**
+ * Move a paying workspace between Pro and Max with Dodo's change-plan API
+ * (POST /subscriptions/{id}/change-plan). Nothing changes here: the plan
+ * switches when the verified `subscription.plan_changed` webhook arrives,
+ * exactly like a first purchase waits for `subscription.active`.
+ *
+ * Upgrades apply now and bill the prorated difference; downgrades are
+ * scheduled for the next billing date and bill nothing now, so the customer
+ * keeps the Max allowance they already paid for.
+ */
+export async function changeSubscriptionPlan(
+  workspaceId: string,
+  planId: BillingPlanId,
+): Promise<ChangePlanResult> {
+  const plan = getBillingPlan(planId);
+  const productId = getPlanProductId(plan.id);
+  const sub = await db.query.subscriptions.findFirst({
+    where: (s, { eq }) => eq(s.workspaceId, workspaceId),
+  });
+  if (!sub || !sub.dodoSubscriptionId || !isPayingSubscription(sub)) {
+    throw new AppError(409, "no_subscription", "No active subscription to change. Start a checkout instead.");
+  }
+  const current: BillingPlanId = sub.dodoPlan ?? (isBillingPlanId(sub.plan) ? sub.plan : "pro");
+  if (current === plan.id) {
+    throw new AppError(409, "same_plan", `This workspace is already on ${plan.name}.`);
+  }
+  const upgrade = PLAN_RANK[plan.id] > PLAN_RANK[current];
+  const body: ChangePlanParams = {
+    product_id: productId,
+    quantity: 1,
+    proration_billing_mode: upgrade ? "prorated_immediately" : "do_not_bill",
+    effective_at: upgrade ? "immediately" : "next_billing_date",
+    metadata: { workspace_id: workspaceId, plan: plan.id },
+  };
+  const res = await getDodoClient().subscriptions.changePlan(sub.dodoSubscriptionId, body);
+  return {
+    plan: plan.id,
+    effectiveAt: body.effective_at ?? "immediately",
+    paymentUrl: res?.payment_link ?? null,
+  };
+}
+
+/**
+ * A one-time link to Dodo's hosted customer portal (change card, cancel,
+ * invoices) for the workspace's Dodo customer.
+ */
+export async function createPortalSession(workspaceId: string): Promise<{ url: string }> {
+  const env = getEnv();
+  const sub = await db.query.subscriptions.findFirst({
+    where: (s, { eq }) => eq(s.workspaceId, workspaceId),
+  });
+  if (!sub?.dodoCustomerId) {
+    throw new AppError(404, "no_billing_customer", "This workspace has no billing account yet.");
+  }
+  const returnUrl = (env.DODO_PAYMENTS_RETURN_URL ?? `${env.WEB_URL}/billing`).replace(/\/+$/, "");
+  const session = await getDodoClient().customers.customerPortal.create(sub.dodoCustomerId, {
+    return_url: returnUrl,
+  });
+  if (!session?.link) {
+    throw new AppError(502, "portal_failed", "The billing portal did not return a link.");
+  }
+  return { url: session.link };
 }
 
 /**
@@ -188,15 +280,15 @@ export async function getCurrentSubscription(
     return { ...base, plan: sub.plan, status: "active", active: true, planSource: "admin" };
   }
 
-  // Dodo sells one plan (pro). An expired admin grant falls back to it when
-  // the workspace also pays through Dodo.
+  // An expired admin grant falls back to the plan the workspace pays for
+  // through Dodo (dodo_plan, 0041; before Max existed only Pro was sold).
   // A non-free row without a recorded source predates plan_source and is
   // Dodo-driven (the 0038 backfill marks those "dodo").
   const paidPlan: PlanId | null =
     sub && sub.planSource !== "admin" && sub.plan !== "free"
       ? sub.plan
       : sub?.planSource === "admin" && sub.dodoSubscriptionId
-        ? "pro"
+        ? (sub.dodoPlan ?? "pro")
         : null;
   if (!sub || !paidPlan) {
     return {
@@ -236,44 +328,74 @@ export function getBillingPlansDisplay(): BillingPlanDisplay[] {
     priceLabel: p.priceLabel,
     description: PLAN_DESCRIPTIONS[p.id],
     features: PLAN_FEATURES[p.id],
-    highlighted: i === 0, // Pro is the only paid plan — the entry point
+    highlighted: i === 0, // Pro is the entry paid plan
     trialPeriodDays: undefined,
   }));
 }
 
-/** List invoices from processed payment.succeeded webhook events. */
-export async function getBillingInvoices(workspaceId: string): Promise<BillingInvoice[]> {
+/**
+ * Format an amount in the currency's minor unit (paise, cents) for display:
+ * formatMinorUnits(99900, "INR") → "₹999.00" (Indian digit grouping).
+ * Unknown currency codes fall back to "<amount> <CODE>".
+ */
+export function formatMinorUnits(amountMinor: number, currency: string): string {
+  const code = currency.toUpperCase();
+  try {
+    const locale = code === "INR" ? "en-IN" : "en-US";
+    const fmt = new Intl.NumberFormat(locale, { style: "currency", currency: code });
+    const digits = fmt.resolvedOptions().maximumFractionDigits ?? 2;
+    return fmt.format(amountMinor / 10 ** digits);
+  } catch {
+    return `${(amountMinor / 100).toFixed(2)} ${code}`;
+  }
+}
+
+/** Amount (minor units) and currency of a stored payment.succeeded event. */
+function invoiceAmount(payload: unknown): { amount: number; currency: string } | null {
+  const event = (payload ?? {}) as Record<string, unknown>;
+  // The stored payload is the whole webhook body; the payment is under `data`.
+  const data = (event.data ?? event) as Record<string, unknown>;
+  const amount =
+    typeof data.total_amount === "number"
+      ? data.total_amount
+      : typeof data.amount === "number"
+        ? data.amount
+        : null;
+  if (amount == null) return null;
+  const currency =
+    typeof data.currency === "string" && /^[A-Za-z]{3}$/.test(data.currency)
+      ? data.currency
+      : getEnv().DODO_BILLING_CURRENCY;
+  return { amount, currency };
+}
+
+/**
+ * Paid invoices for one workspace, newest first, from processed
+ * payment.succeeded webhook events. Filtered by workspace in SQL, before the
+ * limit, so other workspaces' payments can never crowd this one out.
+ */
+export async function getBillingInvoices(workspaceId: string, limit = 50): Promise<BillingInvoice[]> {
   if (!isBillingConfigured()) return [];
   const rows = await db
     .select({
       eventId: billingEvents.eventId,
-      type: billingEvents.type,
-      workspaceId: billingEvents.workspaceId,
       payload: billingEvents.payload,
       processedAt: billingEvents.processedAt,
     })
     .from(billingEvents)
-    .where(eq(billingEvents.type, "payment.succeeded"))
+    .where(and(eq(billingEvents.type, "payment.succeeded"), eq(billingEvents.workspaceId, workspaceId)))
     .orderBy(desc(billingEvents.processedAt))
-    .limit(50);
+    .limit(limit);
 
   const invoices: BillingInvoice[] = [];
   for (const r of rows) {
-    if (r.workspaceId !== workspaceId) continue;
-    const payload = r.payload as Record<string, unknown> | null;
-    const amountMicro =
-      typeof payload?.amount_available === "number"
-        ? payload.amount_available
-        : typeof payload?.amount === "number"
-          ? payload.amount
-          : null;
-    if (amountMicro == null) continue;
-    // Dodo amounts are in the minor currency unit (e.g. cents); Pro is $9.
-    const dollars = amountMicro / 100;
+    const money = invoiceAmount(r.payload);
+    if (!money) continue;
     invoices.push({
       id: `INV-${r.processedAt.toISOString().slice(0, 10).replace(/-/g, "")}-${r.eventId.slice(0, 8)}`,
       date: r.processedAt.toISOString().slice(0, 10),
-      amount: `$${dollars.toFixed(2)}`,
+      amount: formatMinorUnits(money.amount, money.currency),
+      currency: money.currency.toUpperCase(),
       status: "paid",
     });
   }
@@ -326,7 +448,7 @@ export async function handleWebhook(
     .values({
       eventId,
       type,
-      workspaceId: resolveWorkspaceId(event),
+      workspaceId: resolveWorkspaceId(event) ?? (await workspaceForEvent(event)),
       payload: JSON.parse(rawBody),
     })
     .onConflictDoNothing({ target: billingEvents.eventId })
@@ -359,6 +481,17 @@ function eventTime(event: DodoWebhookEvent, headerSeconds: string | undefined): 
   return new Date();
 }
 
+/** Workspace for an event without metadata: match the Dodo customer / subscription. */
+async function workspaceForEvent(event: DodoWebhookEvent): Promise<string | null> {
+  const data = (event as unknown as { data?: Record<string, unknown> }).data ?? {};
+  const customerId = (data.customer as { customer_id?: unknown } | undefined)?.customer_id;
+  const subscriptionId = data.subscription_id;
+  return findWorkspaceByDodoId(
+    typeof customerId === "string" ? customerId : null,
+    typeof subscriptionId === "string" ? subscriptionId : null,
+  );
+}
+
 /** Pull our workspace id out of the checkout metadata (best-effort). */
 function resolveWorkspaceId(event: DodoWebhookEvent): string | null {
   const data = (event as unknown as { data?: { metadata?: Record<string, unknown> } }).data;
@@ -376,13 +509,11 @@ async function applyWebhookEvent(event: DodoWebhookEvent, eventAt: Date): Promis
   const data = (event as unknown as { data?: Record<string, unknown> }).data ?? {};
   const metadata = (data.metadata as Record<string, unknown> | undefined) ?? {};
   const nextBillingDate = (data.next_billing_date as string | undefined) ?? null;
-  const plan = (
-    metadata.plan === "pro"
-      ? metadata.plan
-      : undefined
-  ) as BillingPlanId | undefined;
-
   const productId = (data.product_id as string | undefined) ?? null;
+  // The purchased product is authoritative: after a plan change the
+  // subscription's metadata still names the plan of the original checkout.
+  const metadataPlan = isBillingPlanId(metadata.plan) ? metadata.plan : undefined;
+  const productPlan = derivePlanFromProduct(productId);
 
   const customerId = ((data.customer as { customer_id?: unknown } | undefined)?.customer_id ??
     null) as string | null;
@@ -394,8 +525,10 @@ async function applyWebhookEvent(event: DodoWebhookEvent, eventAt: Date): Promis
     if (workspaceId) {
       await upsertSubscription({
         workspaceId,
-        plan,
-        productId,
+        // A payment carries no product id and its metadata may be stale after
+        // a plan change, so the metadata only names the plan on first activation.
+        plan: productPlan,
+        planHint: metadataPlan,
         status: "active",
         dodoCustomerId: customerId,
         dodoSubscriptionId: subscriptionId,
@@ -431,8 +564,7 @@ async function applyWebhookEvent(event: DodoWebhookEvent, eventAt: Date): Promis
 
   await upsertSubscription({
     workspaceId,
-    plan,
-    productId,
+    plan: productPlan ?? metadataPlan,
     status: newStatus,
     dodoCustomerId: customerId,
     dodoSubscriptionId: subscriptionId,
@@ -443,8 +575,10 @@ async function applyWebhookEvent(event: DodoWebhookEvent, eventAt: Date): Promis
 
 interface UpsertParams {
   workspaceId: string;
+  /** The plan the event proves (product id, or subscription-event metadata). */
   plan?: BillingPlanId;
-  productId?: string | null;
+  /** Used only when the workspace has no Dodo plan yet (first payment). */
+  planHint?: BillingPlanId;
   status: string;
   dodoCustomerId: string | null;
   dodoSubscriptionId?: string | null;
@@ -473,16 +607,17 @@ async function upsertSubscription(p: UpsertParams): Promise<void> {
     return;
   }
   const keepGrant = existing ? isGrantActive(existing) : false;
-  // Never downgrade an existing plan because an event lacked plan metadata —
-  // preserve the current plan (or derive from the purchased product).
-  const dodoPlan =
-    p.plan ??
-    derivePlanFromProduct(p.productId ?? null) ??
-    (existing?.planSource === "dodo" && existing.plan !== "free" ? existing.plan : "pro");
+  // Never change a plan because an event lacked plan information: keep the
+  // current Dodo plan; the first activation may use the checkout metadata.
+  const previousDodoPlan: BillingPlanId | undefined =
+    existing?.dodoPlan ??
+    (existing?.planSource === "dodo" && isBillingPlanId(existing.plan) ? existing.plan : undefined);
+  const dodoPlan: BillingPlanId = p.plan ?? previousDodoPlan ?? p.planHint ?? "pro";
   const planFields = keepGrant
     ? {}
     : { plan: dodoPlan, planSource: "dodo" as const, planExpiresAt: null };
   const dodoFields = {
+    dodoPlan,
     status: p.status,
     dodoCustomerId: p.dodoCustomerId ?? existing?.dodoCustomerId ?? null,
     dodoSubscriptionId: p.dodoSubscriptionId ?? existing?.dodoSubscriptionId ?? null,
@@ -514,7 +649,7 @@ export async function grantPlan(
   const fields =
     plan === "free"
       ? existing?.dodoSubscriptionId
-        ? { plan: "pro" as const, planSource: "dodo" as const, planExpiresAt: null }
+        ? { plan: existing.dodoPlan ?? ("pro" as const), planSource: "dodo" as const, planExpiresAt: null }
         : { plan: "free" as const, planSource: "default" as const, planExpiresAt: null }
       : { plan, planSource: "admin" as const, planExpiresAt: expiresAt };
   await db
@@ -524,13 +659,6 @@ export async function grantPlan(
       target: subscriptions.workspaceId,
       set: { ...fields, updatedAt: new Date() },
     });
-}
-
-/** Map a purchased product id back to a plan when event metadata is absent. */
-function derivePlanFromProduct(productId: string | null): BillingPlanId | undefined {
-  if (!productId || !getEnv().DODO_PRODUCT_PRO) return undefined;
-  if (productId === getEnv().DODO_PRODUCT_PRO) return "pro";
-  return undefined;
 }
 
 /** Back-fill a workspace id by matching on provider customer / subscription ids. */

@@ -512,7 +512,7 @@ so the nightly backup and the monthly restore drill (§1.7) are not optional.
 | `workspace` | 4 | `projects`, `folders`, `domains`, `activity_events` |
 | `community` | 8 | `profiles`, `collections`, `follows`, `likes`, `comments`, `prompt_clones` |
 | `auth` | 4 | `users`, `sessions`, `accounts`, `verification_tokens` |
-| the rest | 19 | memory, runs, sync, learning, files, email, rescue, terminal, autosubmit, waitlist |
+| the rest | 19 | memory, runs, sync, learning, files, email, rescue, terminal, waitlist |
 
 ### Why `gen_random_uuid()` and `text` ids
 

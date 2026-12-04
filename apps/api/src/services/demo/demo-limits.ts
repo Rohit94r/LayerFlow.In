@@ -1,3 +1,4 @@
+import type { PlanId } from "@layerflow/contracts";
 import { getEnv } from "../../config/env";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/app-error";
@@ -39,7 +40,7 @@ export function dayLabel(date = new Date()): string {
  * Resolve the workspace's demo tier. Free plan or beta mode (billing not
  * configured) → subject to demo caps. Paid plans → not applicable.
  */
-async function demoPlan(workspaceId: string): Promise<"free" | "pro" | "team"> {
+async function demoPlan(workspaceId: string): Promise<PlanId> {
   const sub = await getCurrentSubscription(workspaceId);
   return sub.active ? sub.plan : "free";
 }
@@ -60,7 +61,7 @@ export async function enforceDemoLimit(
     globalLimit?: number;
     /** Tests only — pin the day so counters never cross runs. */
     date?: Date;
-    plan?: "free" | "pro" | "team";
+    plan?: PlanId;
   },
 ): Promise<DemoLimitInfo> {
   const env = getEnv();

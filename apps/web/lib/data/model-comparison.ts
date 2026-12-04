@@ -19,7 +19,6 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   xai: "xAI",
   kimi: "Moonshot",
   openrouter: "OpenRouter",
-  opencode: "OpenCode Zen",
 };
 
 export const PROVIDER_BADGE_COLOR: Record<Provider, string> = {
@@ -31,7 +30,6 @@ export const PROVIDER_BADGE_COLOR: Record<Provider, string> = {
   xai: "bg-zinc-600",
   kimi: "bg-amber-500",
   openrouter: "bg-purple-500",
-  opencode: "bg-cyan-600",
 };
 
 export interface PriceRow {
@@ -53,16 +51,7 @@ function microToUsd(micro: number): number {
   return micro / 1_000_000;
 }
 
-/**
- * Providers kept out of the public price pages. OpenCode Zen is a promotional
- * endpoint LayerFlow has no rights to resell (docs/PRODUCT-V1.md §2), so it
- * must not appear as something LayerFlow offers.
- */
-const HIDDEN_PUBLIC_PROVIDERS: ReadonlySet<Provider> = new Set<Provider>(["opencode"]);
-
-export const PRICE_ROWS: PriceRow[] = REGISTRY_MODELS.filter(
-  (m) => !HIDDEN_PUBLIC_PROVIDERS.has(m.provider),
-).map((m) => ({
+export const PRICE_ROWS: PriceRow[] = REGISTRY_MODELS.map((m) => ({
   id: m.id,
   provider: m.provider,
   providerLabel: PROVIDER_LABEL[m.provider],

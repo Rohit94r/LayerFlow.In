@@ -1,3 +1,4 @@
+import type { PlanId } from "@layerflow/contracts";
 import {
   index,
   integer,
@@ -74,7 +75,9 @@ export const subscriptions = pgTable(
     /** Dodo Payments provider IDs (used by the billing service). */
     dodoCustomerId: text("dodo_customer_id"),
     dodoSubscriptionId: text("dodo_subscription_id"),
-    plan: text("plan").$type<"free" | "pro" | "team">().notNull().default("free"),
+    /** Plan paid for through Dodo (migration 0041); `plan` may be an admin grant on top. */
+    dodoPlan: text("dodo_plan").$type<"pro" | "max">(),
+    plan: text("plan").$type<PlanId>().notNull().default("free"),
     status: text("status").notNull().default("active"),
     currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
     /**

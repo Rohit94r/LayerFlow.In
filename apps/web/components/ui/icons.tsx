@@ -60,6 +60,7 @@ export const Wallet = createIcon(H.Wallet01Icon);
 export const FileDown = createIcon(H.FileDownIcon);
 export const FileText = createIcon(H.File01Icon);
 export const CloudUpload = createIcon(H.CloudUploadIcon);
+export const Download = createIcon(H.Download01Icon);
 export const Hammer = createIcon(H.HammerIcon);
 export const CircleDashed = createIcon(H.CircleDashedIcon);
 export const Star = createIcon(H.StarIcon);
