@@ -309,6 +309,13 @@
       "when": 1792459210000,
       "tag": "0043_v1_dev_agents_github",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1792459211000,
+      "tag": "0044_v1_repo_index",
+      "breakpoints": true
     }
   ]
 }

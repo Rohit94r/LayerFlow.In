@@ -11,6 +11,7 @@ import { processEmbeddingsBackfill } from "./embed-backfill";
 import { processExample } from "./example";
 import { processMemoryExtract } from "./memory-extract";
 import { processOrchestrate } from "./orchestrate";
+import { processRepoEmbed, processRepoIndexGithub } from "./repo-index";
 import { processRescue } from "./rescue";
 import { processUsageRollup } from "./usage-rollup";
 import { processWeeklyDigest } from "./weekly-digest";
@@ -33,4 +34,6 @@ export const processors: Partial<Record<JobName, JobProcessor>> = {
   "agent-reaper": processAgentReaper,
   "embeddings-backfill": processEmbeddingsBackfill,
   orchestrate: processOrchestrate,
+  "repo-embed": processRepoEmbed,
+  "repo-index-github": processRepoIndexGithub,
 };

@@ -36,3 +36,4 @@ export * from "./mcp";
 export * from "./admin-platform";
 export * from "./project-context";
 export * from "./task";
+export * from "./repo-index";
