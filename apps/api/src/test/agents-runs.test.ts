@@ -386,6 +386,24 @@ describe("V1 agent runs", () => {
     expect((await getJob(s.workspaceId, run.jobId!)).state).toBe("failed");
   });
 
+  it("a cancel pressed during the final model call (no tool) is not reported as a success", async () => {
+    const { runAgent } = await import("../jobs/processors/agent");
+    const { cancelAgentRun, RUN_CANCELLED_MESSAGE } = await import("../services/agents/agents");
+    const { s, agent } = await setup("CancelFinal");
+    const { run, payload } = await queue(s, agent.id);
+
+    M.executeRun.mockImplementationOnce(async () => {
+      await cancelAgentRun(s.workspaceId, agent.id, run.id);
+      return modelReply("All done, nothing to call.");
+    });
+    await runAgent(payload);
+
+    const row = await loadRun(run.id);
+    expect(row.status).toBe("failed");
+    expect(row.errorMessage).toBe(RUN_CANCELLED_MESSAGE);
+    expect(M.sendEmail).not.toHaveBeenCalled();
+  });
+
   it("cancel route: queued and waiting runs stop now, finished is 409, unknown is 404", async () => {
     const { createApp } = await import("../app");
     const { runAgent } = await import("../jobs/processors/agent");
