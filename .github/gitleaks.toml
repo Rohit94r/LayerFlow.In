@@ -1,0 +1,45 @@
+# gitleaks config for CI (.github/workflows/ci.yml, job `security`).
+#
+# Every default rule stays on. The allowlist below names the LABELLED FAKES in
+# this repo (test fixtures and documentation placeholders) by their exact
+# value, not by file, so a real secret pasted into a test file is still found.
+# Add a value here only if it is obviously fake and says so (sk-test-..., YOUR_KEY).
+#
+# A real secret is never allowlisted: rotate it at the provider, then (only
+# because it still sits in history) add its fingerprint, as `<commit>:<file>:<rule>:<line>`
+# from the gitleaks report, to .github/gitleaksignore. See docs/DEPLOYMENT.md.
+title = "LayerFlow gitleaks"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Labelled test fakes and documentation placeholders (matched on the secret itself)"
+regexTarget = "secret"
+regexes = [
+  '''^(sk-)?abcdefghijklmnop1234$''',
+  '''^zen-key-123456\d*$''',
+  '''^dGhlIHNhbXBsZSBub25jZQ==$''', # RFC 6455's sample Sec-WebSocket-Key
+  '''^sk-or-12345678\w*$''',
+  '''^sk-rotation-se[\w-]*$''',
+  '''^sk-groq-[\w-]*$''',
+  '''^sk-test-groq-[\w-]*$''',
+  '''^sk-(deep|dd|oai)-1234567\w*$''',
+  '''^lf_live_YOUR_K\w*$''',
+  '''^lf_live_your_k[\w-]*$''',
+  '''^lf_\.\.\.your-secret\.\.\.$''',
+  '''^lf_prod_abc123$''',
+]
+
+[[allowlists]]
+description = "A throwaway RSA key generated inside the repo-index test to prove private keys are never indexed"
+targetRules = ["private-key"]
+paths = ['''^terminal/internal/repoindex/repoindex_test\.go$''']
+
+[[allowlists]]
+description = "Blog slugs that look like high-entropy keys to the generic rule"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^apps/web/content/blog/.*\.ts$''',
+  '''^content/blog/.*\.ts$''',
+]

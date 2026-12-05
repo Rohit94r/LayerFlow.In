@@ -89,6 +89,19 @@ api.layerflow.dev {
 	}
 }
 
+# Other projects on this shared box, routed through THIS Caddy (docs/DEPLOYMENT.md
+# §1.13, option a). Drop one file per project into /etc/layerflow/sites.d/ (root-
+# owned; mounted read-only). Each is an ordinary site block, e.g.
+#
+#   other.example.com {
+#       import common
+#       reverse_proxy host.docker.internal:8081
+#   }
+#
+# No matching file is fine (the glob matches nothing). After adding one:
+#   caddy validate, then reload (the two commands at the top of this file).
+import /etc/caddy/sites.d/*.caddy
+
 # Uncomment once www.layerflow.dev's DNS points at this box. Until then Caddy
 # would keep failing to get a certificate for it.
 # www.layerflow.dev {

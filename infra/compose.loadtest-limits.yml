@@ -1,0 +1,64 @@
+# Resource limits for the E2E / load-test stack that mirror what the same
+# services get in production (infra/compose.kvm8.yml), so a load-test number
+# on the shared KVM 8 means something and the test cannot take more than a
+# production LayerFlow would. Layer it over the E2E file:
+#
+#   docker compose -f infra/compose.local-e2e.yml -f infra/compose.loadtest-limits.yml up -d --wait
+#
+# tools/loadtest/run-kvm8.sh does this for you. The LF_* variables are the same
+# ones compose.kvm8.yml reads, so one set of overrides moves both.
+#
+# Extra to the production budget: postgres (the load test uses a local one even
+# when production uses Neon), mock-llm and mailpit.
+
+services:
+  web:
+    cpus: ${LF_WEB_CPUS:-1.0}
+    mem_limit: ${LF_WEB_MEM:-2g}
+    memswap_limit: ${LF_WEB_MEM:-2g}
+    mem_reservation: ${LF_WEB_MEM_RESERVE:-768m}
+    pids_limit: 1024
+    environment:
+      NODE_OPTIONS: --max-old-space-size=1536
+  api:
+    cpus: ${LF_API_CPUS:-0.5}
+    mem_limit: ${LF_API_MEM:-1g}
+    memswap_limit: ${LF_API_MEM:-1g}
+    mem_reservation: ${LF_API_MEM_RESERVE:-384m}
+    pids_limit: 1024
+    environment:
+      NODE_OPTIONS: --max-old-space-size=768
+  worker:
+    cpus: ${LF_WORKER_CPUS:-1.0}
+    mem_limit: ${LF_WORKER_MEM:-2g}
+    memswap_limit: ${LF_WORKER_MEM:-2g}
+    mem_reservation: ${LF_WORKER_MEM_RESERVE:-768m}
+    pids_limit: 1024
+    environment:
+      NODE_OPTIONS: --max-old-space-size=1536
+  redis:
+    cpus: ${LF_REDIS_CPUS:-0.25}
+    mem_limit: ${LF_REDIS_MEM:-768m}
+    memswap_limit: ${LF_REDIS_MEM:-768m}
+    mem_reservation: ${LF_REDIS_MEM_RESERVE:-128m}
+    pids_limit: 1024
+  postgres:
+    cpus: ${LF_POSTGRES_CPUS:-1.0}
+    mem_limit: ${LF_POSTGRES_MEM:-4g}
+    memswap_limit: ${LF_POSTGRES_MEM:-4g}
+    mem_reservation: ${LF_POSTGRES_MEM_RESERVE:-1g}
+    pids_limit: 1024
+  mock-llm:
+    cpus: 0.5
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 512
+  mailpit:
+    cpus: ${LF_MAILPIT_CPUS:-0.25}
+    mem_limit: ${LF_MAILPIT_MEM:-256m}
+    memswap_limit: ${LF_MAILPIT_MEM:-256m}
+    pids_limit: 512
+  migrate:
+    cpus: ${LF_MIGRATE_CPUS:-0.5}
+    mem_limit: ${LF_MIGRATE_MEM:-512m}
+    memswap_limit: ${LF_MIGRATE_MEM:-512m}

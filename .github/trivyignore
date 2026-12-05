@@ -1,0 +1,2 @@
+# Accepted vulnerabilities for the Trivy scan in docker.yml, one CVE id per line.
+# Every entry needs a comment above it: why it does not apply, and until when.
