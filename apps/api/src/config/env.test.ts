@@ -28,6 +28,13 @@ describe("parseEnv", () => {
     expect(env.WORKER_CONCURRENCY).toBe(5);
   });
 
+  it("refuses the test-only SSRF allow-list knob in production", () => {
+    expect(parseEnv({ ...validEnv, E2E_SSRF_ALLOW_HOSTS: "127.0.0.1:4399" }).E2E_SSRF_ALLOW_HOSTS).toBe("127.0.0.1:4399");
+    expect(() => parseEnv({ ...validEnv, NODE_ENV: "production", E2E_SSRF_ALLOW_HOSTS: "127.0.0.1:4399" })).toThrow(
+      /test-only/,
+    );
+  });
+
   it("splits CORS_ORIGINS into a trimmed array", () => {
     const env = parseEnv(validEnv);
     expect(env.CORS_ORIGINS).toEqual(["http://localhost:3000", "https://layerflow.dev"]);

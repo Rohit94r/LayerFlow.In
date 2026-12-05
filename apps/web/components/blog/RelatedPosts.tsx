@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { BlogPost } from "@/lib/blog/types";
-import { coverImageFor } from "@/lib/blog";
+import { coverImagePathFor } from "@/lib/blog";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", {
@@ -25,7 +25,7 @@ export default function RelatedPosts({ posts }: { posts: BlogPost[] }) {
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={coverImageFor(post)}
+              src={coverImagePathFor(post)}
               alt={post.title}
               className="aspect-[16/9] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />

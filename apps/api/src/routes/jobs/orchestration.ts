@@ -29,7 +29,7 @@ export const orchestrationRouter = new Hono<AppEnv>();
 orchestrationRouter.use(requireAuth);
 
 // Starting a run costs money — limit it far harder than reads.
-orchestrationRouter.use("/:jobId/start", rateLimit({ requestsPerMinute: 5 }));
+orchestrationRouter.use("/:jobId/start", rateLimit({ requestsPerMinute: 5, scope: "jobs-start" }));
 
 const stepSchema = z.object({
   role: z.string().trim().min(1).max(64),

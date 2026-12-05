@@ -96,11 +96,11 @@ terminalPatchesRouter.use(requireAuth);
  */
 terminalPatchesRouter.use(
   "/files",
-  rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }),
+  rateLimit({ requestsPerMinute: 20, scope: "patches-files", keyFn: (c) => String(c.get("userId")) }),
 );
 terminalPatchesRouter.use(
   "/read-files",
-  rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }),
+  rateLimit({ requestsPerMinute: 20, scope: "patches-read", keyFn: (c) => String(c.get("userId")) }),
 );
 
 // GET /api/v1/terminal/patches — newest first, diff bodies omitted.

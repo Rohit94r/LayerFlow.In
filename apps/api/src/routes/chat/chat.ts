@@ -48,7 +48,7 @@ chatRouter.use((c, next) =>
 );
 
 // Spend-generating endpoint: 30 streaming messages/min per user.
-chatRouter.use("/:id/messages", rateLimit({ requestsPerMinute: 30, keyFn: (c) => String(c.get("userId")) }));
+chatRouter.use("/:id/messages", rateLimit({ requestsPerMinute: 30, scope: "chat-messages", keyFn: (c) => String(c.get("userId")) }));
 
 // POST /api/chat (alias POST /api/chat/sessions) — new session, optionally
 // attached to a project or imported from a rescue report.
@@ -122,11 +122,17 @@ async function recordChatActivity(
 async function listSessions(c: Context<AppEnv>) {
   const workspaceId = c.get("workspaceId");
   const query = listChatSessionsQuerySchema.parse(c.req.query());
+  // A project-bound key only ever sees its own project's chats.
+  const boundProject = c.get("apiKeyProjectId") ?? null;
+  if (boundProject && query.projectId && query.projectId !== boundProject) {
+    const empty: ListChatSessionsResponse = { sessions: [] };
+    return c.json(empty);
+  }
   const sessions = await listChatSessions(workspaceId, {
     limit: query.limit,
     offset: query.offset,
     q: query.q,
-    projectId: query.projectId,
+    projectId: boundProject ?? query.projectId,
     origin: query.origin,
   });
   const response: ListChatSessionsResponse = { sessions };
@@ -137,7 +143,10 @@ async function listSessions(c: Context<AppEnv>) {
 async function getSession(c: Context<AppEnv>) {
   const workspaceId = c.get("workspaceId");
   const result = await getChatSession(workspaceId, c.req.param("id")!);
-  if (!result) throw new AppError(404, "not_found", "Chat session not found");
+  const boundProject = c.get("apiKeyProjectId") ?? null;
+  if (!result || (boundProject && result.session.projectId !== boundProject)) {
+    throw new AppError(404, "not_found", "Chat session not found");
+  }
   const response: GetChatSessionResponse = result;
   return c.json(response);
 }

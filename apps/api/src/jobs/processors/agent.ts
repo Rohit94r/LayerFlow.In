@@ -769,6 +769,10 @@ async function runToolLoop(input: {
       totalCostMicro += executed.costMicro ?? 0;
       lastProvider = executed.provider ?? lastProvider;
 
+      // A cancel pressed while the model call was in flight must stop the run
+      // here, not let it finish "succeeded" and notify as if it had not been asked.
+      await checkpoint(agentRunId);
+
       if (executed.status !== "succeeded" || !executed.output) {
         throw new Error(executed.errorMessage ?? "Agent run did not produce output");
       }

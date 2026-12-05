@@ -8,7 +8,7 @@ import type { AppEnv } from "../../types";
 export const improveRouter = new Hono<AppEnv>();
 improveRouter.use(requireAuth);
 // Improve runs a paid LLM call per request.
-improveRouter.use("/", rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }));
+improveRouter.use("/", rateLimit({ requestsPerMinute: 20, scope: "improve", keyFn: (c) => String(c.get("userId")) }));
 
 // POST /api/improve — improve a rough prompt into a sharp, low-token prompt.
 improveRouter.post("/", async (c) => {

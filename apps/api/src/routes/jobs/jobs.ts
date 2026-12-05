@@ -24,7 +24,7 @@ import type { AppEnv } from "../../types";
 
 export const jobsRouter = new Hono<AppEnv>();
 jobsRouter.use(requireAuth);
-jobsRouter.use(rateLimit({ requestsPerMinute: 120 }));
+jobsRouter.use(rateLimit({ requestsPerMinute: 120, scope: "jobs" }));
 
 /**
  * Job READS, which also accept an `lf_live_` key (the `lf` CLI polls these).
@@ -34,7 +34,7 @@ jobsRouter.use(rateLimit({ requestsPerMinute: 120 }));
  */
 export const jobsReadRouter = new Hono<AppEnv>();
 const readAuth = requireSessionOrApiKey;
-const readLimit = rateLimit({ requestsPerMinute: 120 });
+const readLimit = rateLimit({ requestsPerMinute: 120, scope: "jobs-read" });
 
 // ── jobs ──────────────────────────────────────────────────────────────
 

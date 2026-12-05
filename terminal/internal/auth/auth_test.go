@@ -144,6 +144,24 @@ func TestClearAPIKeyWithoutUsableKeyring(t *testing.T) {
 	}
 }
 
+func TestLFNoKeyringNeverTouchesTheKeyring(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("LF_NO_KEYRING", "1")
+	if err := SetAPIKey("lf_live_x"); !errors.Is(err, errKeyringDisabled) {
+		t.Fatalf("SetAPIKey = %v, want errKeyringDisabled so login falls back to the config file", err)
+	}
+	if _, err := GetAPIKey(); err == nil {
+		t.Fatal("GetAPIKey must not read the keyring when disabled")
+	}
+	if err := ClearAPIKey(); err != nil {
+		t.Fatalf("ClearAPIKey = %v", err)
+	}
+	t.Setenv("LF_NO_KEYRING", "")
+	if err := SetAPIKey("lf_live_x"); err != nil {
+		t.Fatalf("keyring works again when unset: %v", err)
+	}
+}
+
 func TestClearAPIKeyRemovesStoredKey(t *testing.T) {
 	keyring.MockInit()
 	if err := SetAPIKey("lf_live_test"); err != nil {

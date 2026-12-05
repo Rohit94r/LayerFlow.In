@@ -85,6 +85,14 @@ check("non-stream reply with usage", async () => {
   assert.ok(body.usage.prompt_tokens > 0 && body.usage.completion_tokens > 0);
 });
 
+check("a [[reply:..]] answers the first turn only (agent loops end)", async () => {
+  const mk = (extra) =>
+    post("/v1/chat/completions", { model: "mock-chat", messages: [{ role: "user", content: "[[reply:TOOL_CALL: x({})]]" }, ...extra] });
+  const first = await (await mk([])).json();
+  assert.equal(first.choices[0].message.content, "TOOL_CALL: x({})");
+  const second = await (await mk([{ role: "assistant", content: "TOOL_CALL: x({})" }, { role: "tool", content: "ok" }])).json();
+  assert.ok(!second.choices[0].message.content.includes("TOOL_CALL"));
+});
 check("stream reply; usage in the final chunk", async () => {
   const res = await post("/v1/chat/completions", {
     model: "mock-chat",
@@ -165,6 +173,23 @@ check("deterministic: same input, same output", async () => {
   const b = await (await post("/v1/chat/completions", body)).json();
   assert.equal(a.choices[0].message.content, b.choices[0].message.content);
   assert.equal(a.id, b.id);
+});
+
+check("/_requests records what the app sent, and DELETE clears it", async () => {
+  await fetch(`${base}/_requests`, { method: "DELETE" });
+  await post("/v1/chat/completions", {
+    model: "m1",
+    messages: [
+      { role: "system", content: "SYS-MARKER" },
+      { role: "user", content: "hello inspect" },
+    ],
+  });
+  const seen = (await (await fetch(`${base}/_requests?limit=5`)).json()).requests;
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].model, "m1");
+  assert.equal(seen[0].messages[0].content, "SYS-MARKER");
+  await fetch(`${base}/_requests`, { method: "DELETE" });
+  assert.equal((await (await fetch(`${base}/_requests`)).json()).requests.length, 0);
 });
 
 check("POST /v1/embeddings", async () => {

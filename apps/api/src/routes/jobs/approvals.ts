@@ -32,7 +32,7 @@ export const approvalsRouter = new Hono<AppEnv>();
 const auth = requireAuth;
 
 // Decisions are rare and consequential; a tight limit is the right shape.
-const decideLimit = rateLimit({ requestsPerMinute: 30 });
+const decideLimit = rateLimit({ requestsPerMinute: 30, scope: "jobs-decide" });
 
 approvalsRouter.get("/:jobId/approvals", auth, async (c) => {
   const workspaceId = c.get("workspaceId");

@@ -51,7 +51,7 @@ import type {
 export const gatewayRouter = new Hono<AppEnv>();
 
 gatewayRouter.use(requireApiKey);
-gatewayRouter.use(rateLimit({ requestsPerMinute: 60 }));
+gatewayRouter.use(rateLimit({ requestsPerMinute: 60, scope: "gateway" }));
 
 // Paused keys are rejected up-front so even cache-hit requests don't slip
 // through while a key is kill-switched.

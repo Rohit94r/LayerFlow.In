@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -30,13 +31,30 @@ const (
 	slowDownStep    = 5 * time.Second
 )
 
+// errKeyringDisabled is what the keyring calls return when LF_NO_KEYRING is
+// set; callers treat it like any unusable keyring and use the config file.
+var errKeyringDisabled = errors.New("OS keyring disabled by LF_NO_KEYRING")
+
+// keyringDisabled reports LF_NO_KEYRING=1 (CI, containers, tests): never touch
+// the OS keyring, keep the key in the config file instead.
+func keyringDisabled() bool {
+	v := strings.TrimSpace(os.Getenv("LF_NO_KEYRING"))
+	return v != "" && v != "0" && !strings.EqualFold(v, "false")
+}
+
 // GetAPIKey returns the stored workspace API key (lf_live_...), if any.
 func GetAPIKey() (string, error) {
+	if keyringDisabled() {
+		return "", errKeyringDisabled
+	}
 	return keyring.Get(keyringService, keyringAPIKey)
 }
 
 // SetAPIKey stores the workspace API key in the OS keyring.
 func SetAPIKey(key string) error {
+	if keyringDisabled() {
+		return errKeyringDisabled
+	}
 	return keyring.Set(keyringService, keyringAPIKey, key)
 }
 
@@ -45,6 +63,9 @@ func SetAPIKey(key string) error {
 // no usable keyring (headless Linux without D-Bus): `lf login` stored the key
 // in the config file there, so there is nothing in a keyring to remove.
 func ClearAPIKey() error {
+	if keyringDisabled() {
+		return nil
+	}
 	if _, err := keyring.Get(keyringService, keyringAPIKey); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}

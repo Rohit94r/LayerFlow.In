@@ -230,6 +230,12 @@ export function coverImageFor(post: BlogPost): string {
   return image.startsWith("http") ? image : `${SITE_URL}${image}`;
 }
 
+/** Same image as a site-relative path for in-page <img> tags (works on any host). */
+export function coverImagePathFor(post: BlogPost): string {
+  const image = coverImageFor(post);
+  return image.startsWith(SITE_URL) ? image.slice(SITE_URL.length) : image;
+}
+
 export const BLOG_AUTHOR = "LayerFlow Team";
 
 /** Max characters a page keyword/title can use before " | LayerFlow" is appended (60 - 12). */

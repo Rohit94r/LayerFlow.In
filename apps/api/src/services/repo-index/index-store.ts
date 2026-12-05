@@ -1,7 +1,12 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
+  INDEX_GITHUB_MAX_BYTES,
+  INDEX_GITHUB_MAX_FILES,
+  INDEX_LOCAL_MAX_BYTES,
+  INDEX_LOCAL_MAX_FILES,
   INDEX_MAX_CHUNK_CHARS,
   INDEX_MAX_FILE_BYTES,
+  type IndexFileInput,
   type IndexFileResponse,
   type IndexFilesRequest,
   type IndexFilesResponse,
@@ -62,37 +67,27 @@ export async function ingestFiles(
   scope: IndexScope,
   projectId: string,
   body: IndexFilesRequest,
-  opts: { scheduleEmbedding?: boolean } = {},
+  opts: {
+    scheduleEmbedding?: boolean;
+    /** The caller bounds its own totals (the GitHub job trims to the caps and sends deletes in its last batch). */
+    skipCapCheck?: boolean;
+  } = {},
 ): Promise<IndexFilesResponse> {
   await requireIndexProject(scope, projectId);
   const { workspaceId } = scope;
   const result: IndexFilesResponse = { accepted: 0, skipped: 0, deleted: 0, rejected: [] };
 
+  // The per-project cap is checked up front, for the whole request, so a
+  // refused request writes nothing.
+  if (!opts.skipCapCheck) await enforceProjectCap(projectId, body);
+
   for (const file of body.files) {
-    const checked = checkIndexPath(file.path);
+    const checked = validateIndexFile(file);
     if (!checked.ok) {
-      result.rejected.push({ path: file.path, reason: checked.reason });
+      result.rejected.push({ path: checked.path, reason: checked.reason });
       continue;
     }
     const path = checked.path;
-    if (file.size > INDEX_MAX_FILE_BYTES) {
-      result.rejected.push({ path, reason: "file_too_large" });
-      continue;
-    }
-    let totalChars = 0;
-    let bad: string | null = null;
-    const seen = new Set<number>();
-    for (const c of file.chunks) {
-      totalChars += c.content.length;
-      if (c.content.length > INDEX_MAX_CHUNK_CHARS) bad = "chunk_too_large";
-      else if (c.endLine < c.startLine || seen.has(c.idx)) bad = "invalid_chunks";
-      seen.add(c.idx);
-    }
-    if (!bad && totalChars > INDEX_MAX_FILE_BYTES * 2) bad = "file_too_large";
-    if (bad) {
-      result.rejected.push({ path, reason: bad });
-      continue;
-    }
 
     const existing = await db.query.projectFiles.findFirst({
       where: and(eq(projectFiles.projectId, projectId), eq(projectFiles.source, body.source), eq(projectFiles.path, path)),
@@ -156,6 +151,102 @@ export async function ingestFiles(
 
   if (result.accepted > 0 && opts.scheduleEmbedding !== false) await scheduleChunkEmbedding(projectId, workspaceId);
   return result;
+}
+
+/** Per-project, per-source totals. A const object so tests can shrink them. */
+export const indexCaps: Record<IndexSource, { files: number; bytes: number }> = {
+  local: { files: INDEX_LOCAL_MAX_FILES, bytes: INDEX_LOCAL_MAX_BYTES },
+  github: { files: INDEX_GITHUB_MAX_FILES, bytes: INDEX_GITHUB_MAX_BYTES },
+};
+
+/** Every per-file rule that does not need the database. */
+function validateIndexFile(file: IndexFileInput): { ok: true; path: string } | { ok: false; path: string; reason: string } {
+  const checked = checkIndexPath(file.path);
+  if (!checked.ok) return { ok: false, path: file.path, reason: checked.reason };
+  const path = checked.path;
+  if (file.size > INDEX_MAX_FILE_BYTES) return { ok: false, path, reason: "file_too_large" };
+  let totalChars = 0;
+  let bad: string | null = null;
+  const seen = new Set<number>();
+  for (const c of file.chunks) {
+    totalChars += c.content.length;
+    if (c.content.length > INDEX_MAX_CHUNK_CHARS) bad = "chunk_too_large";
+    else if (c.endLine < c.startLine || seen.has(c.idx)) bad = "invalid_chunks";
+    seen.add(c.idx);
+  }
+  if (!bad && totalChars > INDEX_MAX_FILE_BYTES * 2) bad = "file_too_large";
+  if (bad) return { ok: false, path, reason: bad };
+  return { ok: true, path };
+}
+
+/**
+ * Refuse (413 `index_cap_exceeded`) a request that would take one source of one
+ * project over its file-count or byte cap. Net effect is computed: a changed
+ * file replaces its old size, an unchanged one costs nothing, and `deletePaths`
+ * free their space.
+ */
+async function enforceProjectCap(projectId: string, body: IndexFilesRequest): Promise<void> {
+  const { files: maxFiles, bytes: maxBytes } = indexCaps[body.source];
+
+  const incoming = new Map<string, IndexFileInput>();
+  for (const f of body.files) {
+    const v = validateIndexFile(f);
+    if (v.ok) incoming.set(v.path, f);
+  }
+  if (incoming.size === 0) return;
+  const deletes = new Set<string>();
+  for (const p of body.deletePaths ?? []) {
+    const c = checkIndexPath(p);
+    if (c.ok) deletes.add(c.path);
+  }
+
+  const [totals] = await db
+    .select({ files: sql<number>`count(*)::int`, bytes: sql<number>`coalesce(sum(${projectFiles.size}), 0)::float8` })
+    .from(projectFiles)
+    .where(and(eq(projectFiles.projectId, projectId), eq(projectFiles.source, body.source)));
+  let files = Number(totals?.files ?? 0);
+  let bytes = Number(totals?.bytes ?? 0);
+
+  const touched = [...new Set([...incoming.keys(), ...deletes])];
+  const existing = new Map<string, { size: number; sha256: string }>();
+  for (let i = 0; i < touched.length; i += 500) {
+    const rows = await db
+      .select({ path: projectFiles.path, size: projectFiles.size, sha256: projectFiles.sha256 })
+      .from(projectFiles)
+      .where(
+        and(
+          eq(projectFiles.projectId, projectId),
+          eq(projectFiles.source, body.source),
+          inArray(projectFiles.path, touched.slice(i, i + 500)),
+        ),
+      );
+    for (const r of rows) existing.set(r.path, { size: Number(r.size), sha256: r.sha256 });
+  }
+  for (const p of deletes) {
+    const row = existing.get(p);
+    if (row && !incoming.has(p)) {
+      files -= 1;
+      bytes -= row.size;
+    }
+  }
+  for (const [path, f] of incoming) {
+    const row = existing.get(path);
+    if (row && row.sha256 === f.sha256) continue; // unchanged: skipped, costs nothing
+    if (row) bytes += f.size - row.size;
+    else {
+      files += 1;
+      bytes += f.size;
+    }
+  }
+  if (files > maxFiles || bytes > maxBytes) {
+    throw new AppError(
+      413,
+      "index_cap_exceeded",
+      `A project's ${body.source} index holds at most ${maxFiles.toLocaleString("en-US")} files and ${Math.round(maxBytes / (1024 * 1024))} MB. ` +
+        `This request would bring it to ${files.toLocaleString("en-US")} files and ${(bytes / (1024 * 1024)).toFixed(1)} MB. ` +
+        "Narrow what is indexed (.layerflowignore) or clear the index first.",
+    );
+  }
 }
 
 export interface RepoEmbedPayload {

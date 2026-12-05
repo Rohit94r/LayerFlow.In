@@ -9,7 +9,7 @@
 //   [[tool:write_file {"path":"a.txt","content":"hi\n"}]]
 //   [[tool:run_command {"command":"echo ok"}]]
 //   [[parallel]]          emit every [[tool:...]] in ONE turn (default: one per turn)
-//   [[reply:any text]]    reply with exactly this text
+//   [[reply:any text]]    reply with exactly this text (first turn only; agent loops get a plain answer next)
 //   [[echo:system]]       reply with the system prompt (to assert injected context)
 //   [[echo:user]]         reply with the last user message
 //   [[tokens:200]]        reply with exactly 200 words (load tests)
@@ -176,8 +176,13 @@ export function planTurn(messages) {
     return turn;
   }
 
-  // 3. Plain replies.
-  if (mk.reply !== undefined) {
+  // 3. Plain replies. A [[reply:..]] answers the first turn only: an agent that
+  // loops (text TOOL_CALL protocol) gets a plain final answer on the next turn
+  // instead of the same reply forever.
+  const answered = after.some((m) => m?.role === "assistant");
+  if (mk.reply !== undefined && answered) {
+    turn.content = "Mock agent: done. The tool result was received.";
+  } else if (mk.reply !== undefined) {
     turn.content = mk.reply;
   } else if (mk.echo === "system") {
     turn.content = systemText ? systemText.slice(0, 4000) : "(no system prompt)";
@@ -216,6 +221,14 @@ function checkAuth(req, res, apiKey) {
   return false;
 }
 
+/**
+ * Ring buffer of the chat requests the mock received (what the app really sent:
+ * system prompt, messages, tools), for E2E assertions such as "the repository
+ * chunk reached the model". GET /_requests?limit=N, DELETE /_requests.
+ */
+const RECEIVED_MAX = 200;
+const received = [];
+
 async function handleChat(req, res, cfg) {
   let body;
   try {
@@ -226,6 +239,8 @@ async function handleChat(req, res, cfg) {
   if (!Array.isArray(body?.messages) || body.messages.length === 0) {
     return openAiError(res, 400, "'messages' must be a non-empty array.");
   }
+  received.push({ at: new Date().toISOString(), model: body.model ?? null, stream: !!body.stream, messages: body.messages, tools: body.tools ?? null });
+  if (received.length > RECEIVED_MAX) received.shift();
   const model = typeof body.model === "string" && body.model ? body.model : cfg.models[0];
   const turn = planTurn(body.messages);
 
@@ -363,6 +378,14 @@ export function createHandler(cfg) {
     try {
       if (req.method === "GET" && (route === "/health" || route === "/")) {
         return json(res, 200, { status: "ok", service: "mock-llm" });
+      }
+      if (route === "/_requests") {
+        if (req.method === "DELETE") {
+          received.length = 0;
+          return json(res, 200, { cleared: true });
+        }
+        const limit = Math.max(1, Math.min(RECEIVED_MAX, Number(url.searchParams.get("limit") ?? RECEIVED_MAX)));
+        return json(res, 200, { requests: received.slice(-limit) });
       }
       if (!checkAuth(req, res, cfg.apiKey)) return;
       if (req.method === "GET" && route === "/models") {

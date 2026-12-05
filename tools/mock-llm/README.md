@@ -26,6 +26,7 @@ docker run --rm -p 4010:4010 -e MOCK_API_KEY=sk-mock layerflow/mock-llm
 | GET | `/v1/models` | ids from `MOCK_MODELS` |
 | POST | `/v1/chat/completions` | non-stream, or SSE with `"stream": true` |
 | POST | `/v1/embeddings` | deterministic vectors, `MOCK_EMBED_DIM` wide |
+| GET / DELETE | `/_requests?limit=N` | the last 200 chat requests the mock received (`messages`, `tools`, `model`), no auth; DELETE clears. For E2E assertions on what the app really sent (system prompt, injected context) |
 
 The `/v1` prefix is optional. Any model id is accepted.
 
@@ -44,7 +45,7 @@ always gives the same output.
 | `[[tool:write_file {"path":"hello.txt","content":"hi\n"}]]` | same, `write_file` |
 | `[[tool:run_command {"command":"echo ok"}]]` | same, `run_command` |
 | `[[parallel]]` | emit all `[[tool:...]]` calls in one turn (default: one per turn) |
-| `[[reply:any text]]` | reply with exactly this text |
+| `[[reply:any text]]` | reply with exactly this text on the first turn. Once the assistant has already spoken after that user message (an agent loop), the next turn is a plain answer, so a text `TOOL_CALL: name({...})` reply runs the tool once and then finishes |
 | `[[echo:system]]` | reply with the system prompt (check that project context was injected) |
 | `[[echo:user]]` | reply with the last user message |
 | `[[tokens:200]]` | reply with exactly 200 words (one stream chunk each) |

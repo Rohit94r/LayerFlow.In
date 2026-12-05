@@ -12,6 +12,7 @@ import {
   getCategorySlug,
   buildMetaTitle,
   coverImageFor,
+  coverImagePathFor,
   SITE_URL,
 } from "@/lib/blog";
 
@@ -209,7 +210,7 @@ export default async function BlogPostPage({ params }: { params: Params }) {
         <div className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={coverImageFor(post)}
+            src={coverImagePathFor(post)}
             alt={`${post.title} — LayerFlow blog illustration`}
             className="h-52 w-full object-cover sm:h-72"
           />

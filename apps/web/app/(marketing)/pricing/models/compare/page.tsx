@@ -42,7 +42,7 @@ export default function ComparePage() {
   }));
 
   return (
-    <div className="mx-auto max-w-6xl px-5 pb-16 pt-16 sm:px-8 sm:pb-24 sm:pt-24">
+    <div className="mx-auto w-full min-w-0 max-w-6xl px-5 pb-16 pt-16 sm:px-8 sm:pb-24 sm:pt-24">
       <div>
         <div className="mx-auto max-w-3xl text-center">
           <p className="text-sm text-faint">

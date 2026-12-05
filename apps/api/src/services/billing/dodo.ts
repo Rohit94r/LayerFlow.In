@@ -76,6 +76,26 @@ export interface WebhookHandleResult {
  * Lazily built Dodo Payments client (bearer token + webhook secret + mode).
  * Throws 503 "billing_not_configured" until DODO_PAYMENTS_API_KEY is set.
  */
+/**
+ * Run a Dodo SDK call. A provider that is unreachable or refuses the request
+ * is a 502 with a plain message, not an anonymous 500 (found by the browser
+ * sweep: the Upgrade button answered 500 when the provider said 401).
+ */
+export async function callDodo<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    const detail = err instanceof Error ? err.message.slice(0, 200) : "unknown error";
+    logger.error({ err: detail }, "dodo call failed");
+    throw new AppError(
+      502,
+      "billing_provider_error",
+      "The payment provider could not complete this request. Nothing was charged. Try again shortly.",
+    );
+  }
+}
+
 export function getDodoClient(): DodoPayments {
   const env = getEnv();
   if (!env.DODO_PAYMENTS_API_KEY) {
@@ -83,7 +103,10 @@ export function getDodoClient(): DodoPayments {
   }
   return new DodoPayments({
     bearerToken: env.DODO_PAYMENTS_API_KEY,
-    environment: env.DODO_PAYMENTS_ENVIRONMENT,
+    // The SDK refuses `environment` together with a base URL; the base URL is a test-only knob.
+    ...(env.DODO_PAYMENTS_BASE_URL
+      ? { baseURL: env.DODO_PAYMENTS_BASE_URL }
+      : { environment: env.DODO_PAYMENTS_ENVIRONMENT }),
     webhookKey: env.DODO_PAYMENTS_WEBHOOK_KEY,
   });
 }
@@ -136,7 +159,7 @@ export async function createCheckoutSession(
     billing_currency: env.DODO_BILLING_CURRENCY as CheckoutSessionParams["billing_currency"],
     metadata: { workspace_id: workspaceId, plan: plan.id },
   };
-  const session = await client.checkoutSessions.create(body);
+  const session = await callDodo(() => client.checkoutSessions.create(body));
 
   if (!session.checkout_url) {
     throw new AppError(
@@ -191,7 +214,7 @@ export async function changeSubscriptionPlan(
     effective_at: upgrade ? "immediately" : "next_billing_date",
     metadata: { workspace_id: workspaceId, plan: plan.id },
   };
-  const res = await getDodoClient().subscriptions.changePlan(sub.dodoSubscriptionId, body);
+  const res = await callDodo(() => getDodoClient().subscriptions.changePlan(sub.dodoSubscriptionId as string, body));
   return {
     plan: plan.id,
     effectiveAt: body.effective_at ?? "immediately",
@@ -212,9 +235,11 @@ export async function createPortalSession(workspaceId: string): Promise<{ url: s
     throw new AppError(404, "no_billing_customer", "This workspace has no billing account yet.");
   }
   const returnUrl = (env.DODO_PAYMENTS_RETURN_URL ?? `${env.WEB_URL}/billing`).replace(/\/+$/, "");
-  const session = await getDodoClient().customers.customerPortal.create(sub.dodoCustomerId, {
-    return_url: returnUrl,
-  });
+  const session = await callDodo(() =>
+    getDodoClient().customers.customerPortal.create(sub.dodoCustomerId as string, {
+      return_url: returnUrl,
+    }),
+  );
   if (!session?.link) {
     throw new AppError(502, "portal_failed", "The billing portal did not return a link.");
   }
