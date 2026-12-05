@@ -120,7 +120,14 @@ export async function improvePrompt(
       throw new Error(run.errorMessage ?? "Improvement run did not produce output");
     }
 
-    const parsed = improveJsonSchema.safeParse(JSON.parse(stripJsonFences(run.output)));
+    // A model that answers in plain prose instead of the JSON envelope still gives a usable rewrite.
+    let envelope: unknown = null;
+    try {
+      envelope = JSON.parse(stripJsonFences(run.output));
+    } catch {
+      envelope = null;
+    }
+    const parsed = improveJsonSchema.safeParse(envelope);
     const improvedPrompt = parsed.success ? parsed.data.improvedPrompt : run.output;
 
     const afterTokens = estimateTokens(improvedPrompt);

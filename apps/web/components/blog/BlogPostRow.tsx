@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { BlogPost } from "@/lib/blog/types";
-import { getCategorySlug, coverImageFor } from "@/lib/blog";
+import { getCategorySlug, coverImagePathFor } from "@/lib/blog";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", {
@@ -17,7 +17,7 @@ export default function BlogPostRow({ post }: { post: BlogPost }) {
         <Link href={`/blog/${post.slug}`} aria-label={`Read ${post.title}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={coverImageFor(post)}
+            src={coverImagePathFor(post)}
             alt={post.title}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
           />

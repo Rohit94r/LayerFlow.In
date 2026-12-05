@@ -80,6 +80,19 @@ describe("billing — customer portal", () => {
     });
   });
 
+  it("answers 502 with a plain message when the provider fails (not an anonymous 500)", async () => {
+    const { createTestSession } = await import("./auth");
+    const owner = await createTestSession();
+    await subscribe(owner.workspaceId);
+    dodo.portalCreate.mockRejectedValue(new Error("401 Unauthorized"));
+
+    const res = await portal(owner.cookie);
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("billing_provider_error");
+    expect(JSON.stringify(body)).not.toContain("401 Unauthorized");
+  });
+
   it("is 404 when the workspace has never paid", async () => {
     const { createTestSession } = await import("./auth");
     const owner = await createTestSession();

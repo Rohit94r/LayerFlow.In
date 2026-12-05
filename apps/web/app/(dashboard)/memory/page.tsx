@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { memoryService } from "@/lib/services/memory";
 import { AddMemoryForm } from "@/components/features/memory/add-memory-form";
+import { MEMORY_PAGE_LIMIT } from "@/lib/config/memory-page";
 import { timeAgo } from "@/lib/data/providers";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -17,7 +18,7 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 export default async function MemoryPage() {
-  const memories = (await memoryService.list({ limit: 200 })).memories;
+  const memories = (await memoryService.list({ limit: MEMORY_PAGE_LIMIT })).memories;
 
   return (
     <div className="space-y-6">
