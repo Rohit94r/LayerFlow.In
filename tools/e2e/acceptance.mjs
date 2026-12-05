@@ -49,6 +49,15 @@ function check(step, name, ok, detail = "") {
   results.push({ step, name, ok: !!ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  [${step}] ${name}${detail ? `  — ${detail}` : ""}`);
 }
+// A check this stack cannot exercise (e.g. the Docker CI stack runs in
+// production mode, where the test-only knobs are refused). Never counts as a pass.
+function skip(step, name, reason) {
+  results.push({ step, name, ok: true, skipped: true, detail: reason });
+  console.log(`SKIP  [${step}] ${name}  — ${reason}`);
+}
+// Only the native stack (tools/e2e/native-stack.sh) gives the worker the
+// local-site SSRF allowance and lets the script kill and restart the worker.
+const NATIVE_ONLY = "needs the native stack (E2E_NATIVE=1)";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Client {
@@ -1084,7 +1093,8 @@ const J10 = await newUser("agents");
   const run1 = await waitRun(mon.id, r1.json?.run?.id, (r) => ["succeeded", "failed"].includes(r.status));
   check("J10", "the run happens in the worker and succeeds", run1?.status === "succeeded", `status ${run1?.status} ${run1?.errorMessage ?? ""}`);
   const snap1 = psql(`select count(*) from agent_website_snapshots where agent_id='${mon.id}' and up = true`);
-  check("J10", "the local site was checked through the worker (snapshot stored, up)", Number(snap1) >= 1, `snapshots up=${snap1}`);
+  if (NATIVE) check("J10", "the local site was checked through the worker (snapshot stored, up)", Number(snap1) >= 1, `snapshots up=${snap1}`);
+  else skip("J10", "the local site was checked through the worker (snapshot stored, up)", NATIVE_ONLY);
   await sleep(4000);
   // In-app notifications live in the community `notifications` table (one per finished run).
   const countNotes = () => Number(psql(`select count(*) from notifications where agent_id='${sqlq(mon.id)}'`) ?? 0);
@@ -1097,7 +1107,8 @@ const J10 = await newUser("agents");
   const r2 = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: `Check again. [[reply:TOOL_CALL: website_check({"url":"${SITE_URL}"})]]` });
   const run2 = await waitRun(mon.id, r2.json?.run?.id, (r) => ["succeeded", "failed"].includes(r.status));
   const hashes = psql(`select count(distinct content_hash) from agent_website_snapshots where agent_id='${mon.id}'`);
-  check("J10", "a changed page is seen as changed (second snapshot differs)", run2?.status === "succeeded" && Number(hashes) === 2, `status ${run2?.status} distinct hashes=${hashes}`);
+  if (NATIVE) check("J10", "a changed page is seen as changed (second snapshot differs)", run2?.status === "succeeded" && Number(hashes) === 2, `status ${run2?.status} distinct hashes=${hashes}`);
+  else skip("J10", "a changed page is seen as changed (second snapshot differs)", NATIVE_ONLY);
   const priv = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: `Try. [[reply:TOOL_CALL: website_check({"url":"http://169.254.169.254/latest/meta-data/"})]]` });
   const privRun = await waitRun(mon.id, priv.json?.run?.id, (r) => ["succeeded", "failed"].includes(r.status));
   const metaChecks = psql(`select count(*) from agent_website_snapshots where agent_id='${mon.id}' and url like '%169.254%'`);
@@ -1120,29 +1131,33 @@ const J10 = await newUser("agents");
   check("J10", "cancelling a running run works", cancel.status < 300 && !!cancelled, `status ${cancel.status} run ${cancelled?.status}`);
 
   // worker killed mid-run: the reaper (at worker start) and the schedule rebuild recover it
-  await sleep(2000);
-  const notesBefore = countNotes();
-  const mailsPre = await mailsFor();
-  const crash = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: "A job that will be interrupted. [[slow:120000]]" });
-  const crashId = crash.json?.run?.id;
-  await waitRun(mon.id, crashId, (r) => r.status === "running", 30_000);
-  const killedAt = Date.now();
-  execFileSync("bash", [STACK_SH, "kill-worker"], { encoding: "utf8", env: process.env });
-  await redisDelRepeat();
-  const noRepeat = redisScan("*repeat*").trim() === "";
-  const staleWait = Number(process.env.E2E_STALE_WAIT_MS ?? 70_000);
-  await sleep(Math.max(0, staleWait - (Date.now() - killedAt)));
-  execFileSync("bash", [STACK_SH, "start-worker"], { encoding: "utf8", env: process.env });
-  const reaped = await waitRun(mon.id, crashId, (r) => ["failed", "succeeded", "cancelled"].includes(r.status), 90_000);
-  check("J10", "after a worker crash the reaper settles the interrupted run (not left running)", reaped?.status === "failed", `status ${reaped?.status} ${reaped?.errorMessage ?? ""}`);
-  const rebuilt = await waitFor(() => redisScan("*repeat*").trim() !== "", { timeoutMs: 30_000 });
-  check("J10", "the schedule is rebuilt from Postgres after the restart", noRepeat && !!rebuilt, `emptied=${noRepeat} rebuilt=${!!rebuilt}`);
-  await sleep(5000);
-  const notesAfter = countNotes();
-  const mailsPost = await mailsFor();
-  check("J10", "the crash produced no duplicate notification or email", notesAfter - notesBefore <= 1 && mailsPost - mailsPre <= 1, `notifications +${notesAfter - notesBefore}, emails +${mailsPost - mailsPre}`);
-  const runCount = (await runsOf(mon.id)).filter((r) => r.id === crashId).length;
-  check("J10", "the interrupted run exists once (not re-run)", runCount === 1, `rows=${runCount}`);
+  if (!NATIVE) {
+    for (const n of ["after a worker crash the reaper settles the interrupted run (not left running)", "the schedule is rebuilt from Postgres after the restart", "the crash produced no duplicate notification or email", "the interrupted run exists once (not re-run)"]) skip("J10", n, NATIVE_ONLY);
+  } else {
+    await sleep(2000);
+    const notesBefore = countNotes();
+    const mailsPre = await mailsFor();
+    const crash = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: "A job that will be interrupted. [[slow:120000]]" });
+    const crashId = crash.json?.run?.id;
+    await waitRun(mon.id, crashId, (r) => r.status === "running", 30_000);
+    const killedAt = Date.now();
+    execFileSync("bash", [STACK_SH, "kill-worker"], { encoding: "utf8", env: process.env });
+    await redisDelRepeat();
+    const noRepeat = redisScan("*repeat*").trim() === "";
+    const staleWait = Number(process.env.E2E_STALE_WAIT_MS ?? 70_000);
+    await sleep(Math.max(0, staleWait - (Date.now() - killedAt)));
+    execFileSync("bash", [STACK_SH, "start-worker"], { encoding: "utf8", env: process.env });
+    const reaped = await waitRun(mon.id, crashId, (r) => ["failed", "succeeded", "cancelled"].includes(r.status), 90_000);
+    check("J10", "after a worker crash the reaper settles the interrupted run (not left running)", reaped?.status === "failed", `status ${reaped?.status} ${reaped?.errorMessage ?? ""}`);
+    const rebuilt = await waitFor(() => redisScan("*repeat*").trim() !== "", { timeoutMs: 30_000 });
+    check("J10", "the schedule is rebuilt from Postgres after the restart", noRepeat && !!rebuilt, `emptied=${noRepeat} rebuilt=${!!rebuilt}`);
+    await sleep(5000);
+    const notesAfter = countNotes();
+    const mailsPost = await mailsFor();
+    check("J10", "the crash produced no duplicate notification or email", notesAfter - notesBefore <= 1 && mailsPost - mailsPre <= 1, `notifications +${notesAfter - notesBefore}, emails +${mailsPost - mailsPre}`);
+    const runCount = (await runsOf(mon.id)).filter((r) => r.id === crashId).length;
+    check("J10", "the interrupted run exists once (not re-run)", runCount === 1, `rows=${runCount}`);
+  }
   const r3 = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: `Check after recovery. [[reply:TOOL_CALL: website_check({"url":"${SITE_URL}"})]]` });
   const run3 = await waitRun(mon.id, r3.json?.run?.id, (r) => ["succeeded", "failed"].includes(r.status));
   check("J10", "the agent runs normally again after recovery", run3?.status === "succeeded", `status ${run3?.status}`);
@@ -1159,10 +1174,13 @@ async function redisDelRepeat() {
 }
 
 // ───────────────────────────────────────────── J11. billing (signed webhooks)
-{
+const J11_SECRET_FILE = join(process.env.LF_E2E_DIR ?? "/tmp/lf-e2e-native", "dodo-secret");
+const J11_SECRET = (DODO_SECRET || (existsSync(J11_SECRET_FILE) ? readFileSync(J11_SECRET_FILE, "utf8") : "")).trim().replace(/^whsec_/, "");
+if (!J11_SECRET || !NATIVE) {
+  skip("J11", "billing webhooks, plan changes and Dodo-unreachable errors", "needs the native stack with a Dodo webhook secret (E2E_NATIVE=1)");
+} else {
   const { createHmac, randomUUID } = await import("node:crypto");
-  const secretFile = join(process.env.LF_E2E_DIR ?? "/tmp/lf-e2e-native", "dodo-secret");
-  const secretB64 = (DODO_SECRET || (existsSync(secretFile) ? readFileSync(secretFile, "utf8") : "")).replace(/^whsec_/, "");
+  const secretB64 = J11_SECRET;
   const B = await newUser("billing");
   const ws = B.workspaceId;
   const signed = (payload, { id = randomUUID(), ts = Math.floor(Date.now() / 1000), secret = secretB64 } = {}) => {
@@ -1388,14 +1406,15 @@ async function redisDelRepeat() {
 }
 
 const failed = results.filter((r) => !r.ok);
+const skipped = results.filter((r) => r.skipped);
 const bySt = new Map();
 for (const r of results) {
-  const e = bySt.get(String(r.step)) ?? { pass: 0, fail: 0 };
-  r.ok ? e.pass++ : e.fail++;
+  const e = bySt.get(String(r.step)) ?? { pass: 0, fail: 0, skip: 0 };
+  r.skipped ? e.skip++ : r.ok ? e.pass++ : e.fail++;
   bySt.set(String(r.step), e);
 }
 console.log("\nper step:");
-for (const [st, e] of bySt) console.log(`  step ${st}: ${e.pass} passed, ${e.fail} failed`);
-console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+for (const [st, e] of bySt) console.log(`  step ${st}: ${e.pass} passed, ${e.fail} failed${e.skip ? `, ${e.skip} skipped` : ""}`);
+console.log(`\n${results.length - failed.length - skipped.length}/${results.length - skipped.length} checks passed${skipped.length ? ` (${skipped.length} skipped on this stack)` : ""}`);
 writeFileSync(join(SCRATCH, `acceptance-${RUN}.json`), JSON.stringify({ run: RUN, results }, null, 2));
 process.exit(failed.length ? 1 : 0);
