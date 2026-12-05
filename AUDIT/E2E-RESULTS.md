@@ -44,3 +44,32 @@ The acceptance scenario covers: admin sign-up and verify, provider and model set
 
 - Acceptance and Playwright are not wired into CI, so regressions there are invisible until someone runs them.
 - The CLI task wiring (`lf tasks`, `lf task accept`) is IN PROGRESS and has no E2E step.
+
+## Customer journey on the native stack (2026-12-05): NOT fully run
+
+The journey (J1-J13 in `tools/e2e/acceptance.mjs`, no Docker, mock LLM only) and the browser sweep
+(`apps/web/e2e/stack/sweep.spec.ts`) were stopped before a clean end-to-end pass on the final build.
+Nothing in the checklist is promoted to VERIFIED on the strength of them. What did run:
+
+- Earlier full runs on a fresh native stack: 220/237, then 237/238 on a build one commit before HEAD
+  (the single failure was J10 "cancel a running run", fixed afterwards by a checkpoint after the last model call,
+  test `agents-runs.test.ts`). J1-J13 each had passing checks; the last complete log is not saved as evidence.
+- The browser sweep ran twice, partially (the second reached the chat flows). It found the defects fixed in
+  `a20f75a`; the chat/plan/stop/create-task and agent flows in the sweep were never completed.
+- Not run on HEAD: the full acceptance, the sweep, and the long test suites after the final merge of `main`.
+
+Run it yourself (needs Homebrew `postgresql@17` + pgvector, `redis-server`, node 22+, pnpm, go, openssl, python3):
+
+```bash
+bash tools/e2e/native-stack.sh build && bash tools/e2e/native-stack.sh up
+mkdir -p /tmp/lf-e2e-scratch
+E2E_NATIVE=1 LF_E2E_DIR=/tmp/lf-e2e-native node tools/e2e/acceptance.mjs terminal/bin/lf /tmp/lf-e2e-scratch | tee acceptance.log
+cd apps/web && E2E_BASE_URL=http://localhost:3310 E2E_MAILPIT_URL=http://localhost:8325 \
+  E2E_ADMIN_EMAIL=admin@e2e.local E2E_ADMIN_PASSWORD=Correct-Horse-9-Battery \
+  SWEEP_REPORT=/tmp/sweep-report.json pnpm exec playwright test -c playwright.stack.config.ts sweep
+bash tools/e2e/native-stack.sh down
+```
+
+The acceptance run takes about 15 minutes (reaper wait, worker restart); the admin sign-up runs once, so use a
+fresh stack. Known script caveats: `lf task accept` needs a terminal to approve writes, so J7 drives it through a
+pty (python3); the sweep's Stop/Plan/agent flows are unproven.

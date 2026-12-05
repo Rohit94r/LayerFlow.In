@@ -1111,7 +1111,7 @@ const J10 = await newUser("agents");
   const resume = await J10.c.req("POST", `/api/agents/${mon.id}/resume`, {});
   const resumed = (await J10.c.req("GET", `/api/agents/${mon.id}`)).json?.agent;
   check("J10", "resume works and the schedule is back", resume.status === 200 && resumed?.status !== "paused" && redisScan("*repeat*").trim().length >= sched1.length, `status ${resume.status} agent ${resumed?.status}`);
-  const slow = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: "Take your time. [[slow:60000]]" });
+  const slow = await J10.c.req("POST", `/api/agents/${mon.id}/runs`, { input: "Take your time. [[slow:15000]]" });
   const slowId = slow.json?.run?.id;
   await waitRun(mon.id, slowId, (r) => r.status === "running", 30_000);
   const cancel = await J10.c.req("POST", `/api/agents/${mon.id}/runs/${slowId}/cancel`, {});
