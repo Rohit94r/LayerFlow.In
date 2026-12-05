@@ -48,7 +48,7 @@ export const businessRouter = new Hono<AppEnv>();
 
 // Crawling is network work on someone else's server. Rate limit harder than a
 // normal read, and never enough to look like load testing.
-const seoLimit = rateLimit({ requestsPerMinute: 20 });
+const seoLimit = rateLimit({ requestsPerMinute: 20, scope: "seo" });
 
 const urlSchema = z
   .string()

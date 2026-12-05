@@ -17,7 +17,7 @@ export const rescueRouter = new Hono<AppEnv>();
 
 rescueRouter.use(requireAuth);
 // Rescue runs a paid LLM extraction — cap creation, not reads.
-rescueRouter.use("/", rateLimit({ requestsPerMinute: 10, keyFn: (c) => String(c.get("userId")) }));
+rescueRouter.use("/", rateLimit({ requestsPerMinute: 10, scope: "rescue", keyFn: (c) => String(c.get("userId")) }));
 
 function toReportDto(row: {
   id: string;

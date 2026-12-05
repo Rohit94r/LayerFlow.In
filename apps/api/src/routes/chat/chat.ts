@@ -48,7 +48,7 @@ chatRouter.use((c, next) =>
 );
 
 // Spend-generating endpoint: 30 streaming messages/min per user.
-chatRouter.use("/:id/messages", rateLimit({ requestsPerMinute: 30, keyFn: (c) => String(c.get("userId")) }));
+chatRouter.use("/:id/messages", rateLimit({ requestsPerMinute: 30, scope: "chat-messages", keyFn: (c) => String(c.get("userId")) }));
 
 // POST /api/chat (alias POST /api/chat/sessions) — new session, optionally
 // attached to a project or imported from a rescue report.

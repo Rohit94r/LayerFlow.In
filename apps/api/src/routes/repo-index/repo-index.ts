@@ -94,7 +94,7 @@ projectIndexRouter.post(
   "/:id/index/github",
   requireAuth,
   requireRole("admin"),
-  rateLimit({ requestsPerMinute: 6 }),
+  rateLimit({ requestsPerMinute: 6, scope: "repo-index-github" }),
   async (c) => {
     const { startedAt } = await startGithubIndex(scopeOf(c), c.req.param("id"));
     const response: IndexGithubResponse = { queued: true, startedAt };

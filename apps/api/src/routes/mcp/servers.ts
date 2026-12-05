@@ -119,15 +119,15 @@ mcpClientRouter.use(requireAuth);
  */
 mcpClientRouter.use(
   "/servers/:id/call",
-  rateLimit({ requestsPerMinute: 30, keyFn: (c) => String(c.get("userId")) }),
+  rateLimit({ requestsPerMinute: 30, scope: "mcp-servers", keyFn: (c) => String(c.get("userId")) }),
 );
 mcpClientRouter.use(
   "/servers/:id/tools",
-  rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }),
+  rateLimit({ requestsPerMinute: 20, scope: "mcp-tools", keyFn: (c) => String(c.get("userId")) }),
 );
 mcpClientRouter.use(
   "/servers/:id/test",
-  rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }),
+  rateLimit({ requestsPerMinute: 20, scope: "mcp-test", keyFn: (c) => String(c.get("userId")) }),
 );
 
 // GET /api/v1/mcp/servers

@@ -478,7 +478,7 @@ agentsRouter.get("/:id/logs", async (c) => {
 // POST /api/agents/:id/approve — approve/reject/edit one pending action
 agentsRouter.post(
   "/:id/approve",
-  rateLimit({ requestsPerMinute: 30 }),
+  rateLimit({ requestsPerMinute: 30, scope: "agent-approve" }),
   async (c) => {
     const workspaceId = c.get("workspaceId");
     const userId = c.get("userId");
@@ -503,7 +503,7 @@ agentsRouter.post(
 // POST /api/agents/:id/upload-resume — link parsed resume metadata to agent
 agentsRouter.post(
   "/:id/upload-resume",
-  rateLimit({ requestsPerMinute: 10 }),
+  rateLimit({ requestsPerMinute: 10, scope: "agent-resume" }),
   async (c) => {
     const workspaceId = c.get("workspaceId");
     const userId = c.get("userId");
@@ -557,7 +557,7 @@ agentsRouter.delete("/:id", async (c) => {
 // POST /api/agents/:id/runs — queue an ad hoc run
 agentsRouter.post(
   "/:id/runs",
-  rateLimit({ requestsPerMinute: 20 }),
+  rateLimit({ requestsPerMinute: 20, scope: "agent-runs" }),
   async (c) => {
     const workspaceId = c.get("workspaceId");
     const userId = c.get("userId");

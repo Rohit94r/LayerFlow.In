@@ -17,7 +17,7 @@ import type { AppEnv } from "../../types";
 
 export const notificationsRouter = new Hono<AppEnv>();
 notificationsRouter.use(requireAuth);
-notificationsRouter.use(rateLimit({ requestsPerMinute: 60 }));
+notificationsRouter.use(rateLimit({ requestsPerMinute: 60, scope: "notifications" }));
 
 // GET /api/notifications — newest first
 notificationsRouter.get("/", async (c) => {

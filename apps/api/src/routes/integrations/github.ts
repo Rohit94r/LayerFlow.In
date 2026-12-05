@@ -40,7 +40,7 @@ githubIntegrationRouter.get("/", async (c) => {
 });
 
 // PUT /api/integrations/github — validate and save a fine-grained token
-githubIntegrationRouter.put("/", requireRole("admin"), rateLimit({ requestsPerMinute: 10 }), async (c) => {
+githubIntegrationRouter.put("/", requireRole("admin"), rateLimit({ requestsPerMinute: 10, scope: "github-config" }), async (c) => {
   const body = saveGithubTokenRequestSchema.parse(await c.req.json());
   const status = await saveGithubToken(c.get("workspaceId"), c.get("userId"), body);
   return c.json(dto(status));
@@ -53,7 +53,7 @@ githubIntegrationRouter.delete("/", requireRole("admin"), async (c) => {
 });
 
 // GET /api/integrations/github/repos — repositories the token can read
-githubIntegrationRouter.get("/repos", rateLimit({ requestsPerMinute: 20 }), async (c) => {
+githubIntegrationRouter.get("/repos", rateLimit({ requestsPerMinute: 20, scope: "github-repos" }), async (c) => {
   const response: GithubRepoListResponse = { repos: await listAccessibleRepos(c.get("workspaceId")) };
   return c.json(response);
 });
@@ -70,7 +70,7 @@ projectGithubRepoRouter.get("/:id/github-repo", async (c) => {
   return c.json(response);
 });
 
-projectGithubRepoRouter.put("/:id/github-repo", requireRole("admin"), rateLimit({ requestsPerMinute: 20 }), async (c) => {
+projectGithubRepoRouter.put("/:id/github-repo", requireRole("admin"), rateLimit({ requestsPerMinute: 20, scope: "github-project-repo" }), async (c) => {
   const body = setProjectGithubRepoRequestSchema.parse(await c.req.json());
   const response: ProjectGithubRepo = await setProjectGithubRepo(c.get("workspaceId"), c.req.param("id"), {
     repo: body.repo,

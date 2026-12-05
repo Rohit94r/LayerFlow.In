@@ -14,7 +14,7 @@ import type { AppEnv } from "../../types";
 export const terminalGenerateRouter = new Hono<AppEnv>();
 
 terminalGenerateRouter.use(requireAuth);
-terminalGenerateRouter.use("/", rateLimit({ requestsPerMinute: 20, keyFn: (c) => String(c.get("userId")) }));
+terminalGenerateRouter.use("/", rateLimit({ requestsPerMinute: 20, scope: "terminal-generate", keyFn: (c) => String(c.get("userId")) }));
 
 terminalGenerateRouter.post("/generate", requireRole("admin"), async (c) => {
   const workspaceId = c.get("workspaceId");

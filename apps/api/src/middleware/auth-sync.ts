@@ -53,6 +53,7 @@ export const requireSyncAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   await rateLimit({
     requestsPerMinute: SYNC_RPM,
+    scope: "sync",
     keyFn: (ctx) => String(ctx.get("workspaceId") ?? ""),
   })(c, next);
 };

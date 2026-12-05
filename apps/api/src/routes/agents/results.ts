@@ -34,7 +34,7 @@ agentResultsRouter.use(requireAuth);
  */
 agentResultsRouter.use(
   "/runs/:runId/export.*",
-  rateLimit({ requestsPerMinute: 10, keyFn: (c) => String(c.get("userId")) }),
+  rateLimit({ requestsPerMinute: 10, scope: "agent-export", keyFn: (c) => String(c.get("userId")) }),
 );
 
 const answerSchema = z

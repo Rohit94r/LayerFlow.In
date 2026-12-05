@@ -25,6 +25,15 @@ export interface RateLimitOptions {
    * apiKeyId or workspaceId to key on.
    */
   keyFn?: (c: Context<AppEnv>) => string;
+  /**
+   * Names this limiter's own counter. Two limiters that key on the same
+   * user or workspace share one counter unless they have different scopes,
+   * which made a 30/min limit trip on any 30 requests of any kind (found by
+   * the browser sweep: a user's first chat message answered 429). Give every
+   * route-specific limiter a unique scope; the per-user session limiter in
+   * requireAuth has none and stays the shared "whole API" budget.
+   */
+  scope?: string;
 }
 
 /**
@@ -78,7 +87,7 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler<AppEnv> 
     }
 
     const minute = Math.floor(Date.now() / 60_000);
-    const key = `ratelimit:${id}:${minute}`;
+    const key = `ratelimit:${options.scope ? `${options.scope}:` : ""}${id}:${minute}`;
 
     try {
       if (redis.status !== "ready") {
