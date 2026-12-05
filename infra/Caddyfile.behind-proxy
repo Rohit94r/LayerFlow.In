@@ -1,0 +1,80 @@
+# LayerFlow — Caddy config when ANOTHER proxy on the host owns ports 80/443
+# (docs/DEPLOYMENT.md §1.13, option b). The host proxy terminates TLS and
+# forwards plain HTTP to LayerFlow's Caddy on a loopback port; this Caddy then
+# only routes by Host header. It does NOT request certificates.
+#
+# Install root-owned, and point the stack at it and at loopback ports:
+#
+#   sudo install -o root -g root -m 0644 /opt/layerflow/repo/infra/Caddyfile.behind-proxy /etc/layerflow/Caddyfile
+#   # /opt/layerflow/release.env:
+#   #   LF_BIND_ADDR=127.0.0.1
+#   #   LF_HTTP_PORT=8080
+#   #   LF_HTTPS_PORT=8443        (nothing listens behind it; it only has to be free)
+#
+# The host proxy must pass the original Host header and set X-Forwarded-Proto
+# https, and must stream (no response buffering) so chat SSE works. See the
+# nginx and Caddy examples in docs/DEPLOYMENT.md §1.13.
+{
+	admin 127.0.0.1:2019
+	# The host proxy reaches this container from Docker's bridge gateway, a
+	# private address. Trust its X-Forwarded-* headers; nothing else can reach
+	# this port, it is bound to loopback on the host.
+	servers {
+		trusted_proxies static private_ranges
+	}
+	auto_https off
+}
+
+(common) {
+	encode {
+		zstd
+		gzip
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/plain*
+			header Content-Type text/javascript*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type application/manifest+json*
+			header Content-Type image/svg+xml*
+		}
+	}
+
+	header {
+		# The browser talks HTTPS to the host proxy, so HSTS is correct here too.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+	}
+
+	request_body {
+		max_size 100MB
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# `http://` keeps these as plain-HTTP sites (no certificate, no redirect).
+http://layerflow.dev {
+	import common
+	reverse_proxy web:3000 {
+		flush_interval -1
+	}
+}
+
+http://api.layerflow.dev {
+	import common
+	reverse_proxy api:8787 {
+		flush_interval -1
+	}
+}
+
+import /etc/caddy/sites.d/*.caddy

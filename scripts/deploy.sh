@@ -70,6 +70,23 @@ wait_healthy() {
   done
 }
 
+# Remove old LayerFlow images, and ONLY those. The box is shared: never
+# `docker system prune` / `docker image prune` here, they would delete
+# another project's unused or dangling images. We keep the current and the
+# previous release (the rollback target) and the tags in use by containers
+# (docker refuses to remove an image a container still uses).
+prune_lf_images() {
+  local keep_a="$1" keep_b="${2:-}" prefix ref tag
+  prefix="${LF_REGISTRY:-ghcr.io/rohit94r}/layerflow-"
+  while IFS= read -r ref; do
+    case "$ref" in "${prefix}api:"* | "${prefix}web:"*) ;; *) continue ;; esac
+    tag="${ref##*:}"
+    case "$tag" in "$keep_a" | "$keep_b" | latest) continue ;; esac
+    docker image rm "$ref" > /dev/null 2>&1 && echo "  removed old image $ref"
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}')
+  return 0
+}
+
 checkout() {
   local sha="$1"
   git -C "$REPO_DIR" -c advice.detachedHead=false checkout --quiet "$sha" \
@@ -146,7 +163,7 @@ deploy() {
       release_set LF_IMAGE_TAG "$tag"
     fi
     record "OK $tag (previous: ${current:-none})"
-    docker image prune -f > /dev/null 2>&1 || true
+    prune_lf_images "$tag" "$current"
     log "Deployed $tag"
     return 0
   fi

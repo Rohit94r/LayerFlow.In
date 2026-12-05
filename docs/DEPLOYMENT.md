@@ -5,6 +5,12 @@ The runbook for running LayerFlow on **one Hostinger KVM 8** (8 vCPU, 32 GB,
 with the scripts in this repo. Part 2 explains the stack and why it is built
 the way it is.
 
+**The KVM 8 is shared with the founder's other projects.** LayerFlow is a
+bounded neighbour: about 4 vCPU and 12 GB at most, every container limited, all
+names prefixed, only Caddy publishes ports (and which ones is configurable),
+nothing host-wide is changed or pruned. §1.13 has the limits table and the two
+ways to share ports 80/443.
+
 **The short version**
 
 ```bash
@@ -20,13 +26,15 @@ bash bootstrap-vps.sh --ssh-key "ssh-ed25519 AAAA... you@laptop"
 |---|---|
 | [`infra/bootstrap-vps.sh`](../infra/bootstrap-vps.sh) | Fresh Ubuntu → hardened Docker host. Idempotent; read it before running it |
 | [`infra/compose.kvm8.yml`](../infra/compose.kvm8.yml) | The production stack: caddy, web, api, worker, redis, optional postgres / mailpit |
-| [`infra/Caddyfile`](../infra/Caddyfile) | TLS, HSTS, security headers, compression; installed root-owned at `/etc/layerflow/Caddyfile` |
+| [`infra/Caddyfile`](../infra/Caddyfile) | TLS, HSTS, security headers, compression; installed root-owned at `/etc/layerflow/Caddyfile`. Also imports `/etc/layerflow/sites.d/*.caddy` for other projects (§1.13 option a) |
+| [`infra/Caddyfile.behind-proxy`](../infra/Caddyfile.behind-proxy) | The same routing as plain HTTP for when another proxy on the host owns 80/443 (§1.13 option b) |
 | [`scripts/deploy.sh`](../scripts/deploy.sh) | Deploy a commit: pull → migrate → up → health gate → automatic rollback |
 | [`scripts/lf-compose.sh`](../scripts/lf-compose.sh) | `docker compose` with the right project, file and image tag (`ps`, `logs`, `exec` …) |
 | [`scripts/healthcheck.sh`](../scripts/healthcheck.sh) | Web, API, worker, Redis, Postgres, disk, backups, TLS. Exit 0 / 1 down / 2 degraded |
 | [`scripts/backup.sh`](../scripts/backup.sh), [`scripts/restore.sh`](../scripts/restore.sh) | Encrypted nightly backups; restore drill into a throwaway container |
 | [`.env.production.example`](../.env.production.example) | Every variable the app reads, commented |
 | [`infra/compose.local-e2e.yml`](../infra/compose.local-e2e.yml) | The whole stack on a laptop against a mock LLM ([`tools/mock-llm`](../tools/mock-llm/README.md)) |
+| [`infra/compose.loadtest-limits.yml`](../infra/compose.loadtest-limits.yml), [`tools/loadtest/run-kvm8.sh`](../tools/loadtest/run-kvm8.sh) | The load-test suite on the box, with production's limits (§1.14) |
 
 ---
 
@@ -42,14 +50,18 @@ bash bootstrap-vps.sh --ssh-key "ssh-ed25519 AAAA... you@laptop"
   backups/                      nightly dumps, 7 days
   logs/                         deploy.log, backup.log, health.log (rotated weekly)
 /etc/layerflow/Caddyfile        root-owned; the deploy user cannot change routing or TLS
+/etc/layerflow/sites.d/         optional root-owned *.caddy snippets for other projects (§1.13 option a)
 ```
 
-Containers: `lf-caddy` (the only one with public ports, 80/443), `lf-web`
-(Next + the whole API in-process, serves `layerflow.dev`), `lf-api` (the
-direct API host `api.layerflow.dev` and `/api/ws`), `lf-worker` (BullMQ,
-agents), `lf-redis` (AOF on, `noeviction`, 1 GB), and with
-`COMPOSE_PROFILES=localdb` `lf-postgres`. CPU and memory limits follow
-overall.md §8.3; logs are capped at 10 MB × 5 per container.
+Containers: `lf-caddy` (the only one with published ports, 80/443 by default),
+`lf-web` (Next + the whole API in-process, serves `layerflow.dev`), `lf-api`
+(the direct API host `api.layerflow.dev` and `/api/ws`), `lf-worker` (BullMQ,
+agents), `lf-redis` (AOF on, `noeviction`, 512 MB `maxmemory` in a 768 MB
+container), and with `COMPOSE_PROFILES=localdb` `lf-postgres`. Every one has a
+CPU quota and a memory limit (§1.13); logs are capped at 10 MB × 5 per
+container. Volumes are `layerflow_*` (`layerflow_uploads`, `layerflow_pg-data`,
+`layerflow_redis-data`, `layerflow_caddy-data`, `layerflow_caddy-config`) and
+the networks `layerflow_edge` and `layerflow_backend`.
 
 ## 1.2 First-time VPS setup
 
@@ -68,6 +80,17 @@ passwords; ufw allowing 22, 80, 443 only; fail2ban on sshd;
 unattended security upgrades; Docker Engine + compose plugin from Docker's own
 apt repo with log caps; a 4 GB swapfile if there is none; a few sysctls;
 `/opt/layerflow` and `/etc/layerflow`; logrotate for the logs.
+
+**On the shared KVM 8, run it with `--shared-box`** (and only if the deploy
+user does not exist yet): `bash /root/bootstrap-vps.sh --shared-box --ssh-key "..."`.
+It then does only the deploy user, Docker (only if missing) and the
+directories; it does **not** `apt upgrade`, change the timezone, rewrite sshd
+config, touch ufw (policy or rules), install fail2ban or unattended-upgrades,
+create swap, write sysctls, or rewrite `daemon.json` and restart Docker (which
+would restart the neighbours' containers). It prints the host settings to
+check yourself instead. Without the flag it refuses to run when other
+containers are already running. The paragraph above describes the dedicated-box
+behaviour.
 
 **Before you close the root session**, open a new terminal and check
 `ssh deploy@<ip>` works. Then, as `deploy`:
@@ -135,8 +158,11 @@ add the profile so every command starts it:
 echo 'COMPOSE_PROFILES=localdb' >> /opt/layerflow/release.env
 ```
 
-It gets 2 CPUs / 8 GB, `shared_buffers=2GB`, and its own volume. Backups then
-come from the container (`backup.sh` notices). Neon needs no profile.
+It gets 1 CPU / 4 GB by default (`LF_POSTGRES_CPUS`, `LF_POSTGRES_MEM`),
+`shared_buffers=1GB`, and its own volume `layerflow_pg-data`. If you raise its
+limit, raise `shared_buffers` and `effective_cache_size` in the compose file
+with it. Backups then come from the container (`backup.sh` notices). Neon needs
+no profile.
 
 ## 1.5 First deploy
 
@@ -247,22 +273,55 @@ release that matches it.
 
 - **Cron health check** every 5 minutes (§1.7). With `ALERT_WEBHOOK_URL` in `.env`
   (a Slack, Discord or ntfy-compatible webhook) it posts when something is down
-  or degraded: web, API, worker liveness and queue depth, Redis ping and memory
-  (warn 70 %, fail 90 %), Postgres, disk (warn 75 %, fail 90 %), age of the
-  newest backup (warn after 26 h), TLS expiry.
-- **External uptime**: a free uptime monitor (UptimeRobot, Better Stack) on
-  `https://layerflow.dev/api/lf-health`, so you hear about it when the whole box is down.
+  or degraded. It covers:
+
+  | What | Fails (exit 1) | Warns (exit 2) |
+  |---|---|---|
+  | Containers | restart-looping, unhealthy, exited | |
+  | Web (`/api/lf-health`), API (`/health/ready`: DB + Redis), worker (`/health`) | not running or not answering | queue depth above 50 |
+  | Redis | no PING; memory ≥ 90 % of `maxmemory` | memory ≥ 70 % |
+  | Postgres (local container) | no answer | |
+  | Caddy | not running | |
+  | Disk `/` | ≥ 90 % | ≥ 75 % |
+  | Backups | | newest dump older than 26 h, or none |
+  | TLS and DNS, from outside | public URL unreachable | certificate expires in under 14 days, or unreadable |
+  | **LayerFlow's own CPU and memory** (new) | a container at ≥ 97 % of its memory limit (about to be OOM-killed) | ≥ 85 % of its memory limit; pinned at its CPU quota; no memory limit set; was OOM-killed |
+
+  The TLS and public-URL rows only run when a public URL is known: put
+  `LF_PUBLIC_URL=https://layerflow.dev` in `/opt/layerflow/release.env` (cron has
+  no environment) or pass `--public`. The resource check looks **only at
+  LayerFlow's compose project**, never at the host as a whole or at the
+  neighbours' containers, and prints one line per container plus the total
+  against the budget. Thresholds: `LF_MEM_WARN_PCT` (85), `LF_MEM_FAIL_PCT` (97),
+  `LF_CPU_WARN_PCT` (95); `--no-resources` skips it.
+- **External uptime monitor** (so you hear about it when the whole box, Docker or
+  the host proxy is down: the cron job lives on the box and cannot report that).
+  Any free monitor works (UptimeRobot, Better Stack, Uptime Kuma elsewhere):
+  1. Create an **HTTPS** monitor on `https://layerflow.dev/api/lf-health`, interval
+     1 to 5 minutes, expect status 200 (optionally the keyword `ok`), alert after
+     2 consecutive failures so one blip does not page you.
+  2. Add a second one on `https://api.layerflow.dev/health/live` (the direct API
+     host; it also proves the second Caddy site and its certificate).
+  3. Turn on the monitor's own **SSL expiry** and **domain expiry** alerts.
+  4. Send alerts to a channel you read on your phone, and a different one from
+     the box's `ALERT_WEBHOOK_URL`: if both fail the same way you want to know
+     which one went quiet. Optional: a **heartbeat** monitor that the backup cron
+     pings with `curl -fsS https://hc-ping.com/<id>` after `backup.sh`, which
+     catches "the cron stopped" rather than "the backup failed".
+  5. Test it once: `scripts/lf-compose.sh stop web`, wait for the alert, start it.
 - **By hand**:
 
   ```bash
-  scripts/healthcheck.sh                       # the full table
+  scripts/healthcheck.sh                       # the full table, incl. per-container usage vs limits
   scripts/lf-compose.sh logs -f --tail 100 web worker
-  docker stats --no-stream
+  docker stats --no-stream $(scripts/lf-compose.sh ps -q)    # LayerFlow only; plain `docker stats` shows the neighbours too
   scripts/lf-compose.sh exec redis redis-cli info memory | grep used_memory_human
   ```
 
-- **Upgrade trigger** (overall.md §8.3): CPU above 70 % for 15 minutes, RAM
-  above 75 %, queue wait p95 above 60 s, or roughly 150–200 active paying users.
+- **Upgrade trigger**: one of LayerFlow's containers at 70 % of its CPU quota for
+  15 minutes or 75 % of its memory limit, queue wait p95 above 60 s, or roughly
+  150–200 active paying users. Raise the matching `LF_*_CPUS` / `LF_*_MEM`
+  (§1.13) if the box has room, which the neighbours' usage decides, not LayerFlow's.
 
 ## 1.10 Cost guardrails
 
@@ -332,7 +391,8 @@ Model spend is the one cost that can run away. The layers, cheapest first:
   | mock-llm `GET/DELETE /_requests` | the mock records what the app sent it, so a test can assert on the system context. |
 - **Staging on a box**: the same compose file with `COMPOSE_PROFILES=staging`
   (mailpit catches email; point `SMTP_URL=smtp://mailpit:1025`),
-  `LF_HTTP_PORT` / `LF_HTTPS_PORT` / `LF_CADDYFILE` to run beside something else.
+  `LF_BIND_ADDR` / `LF_HTTP_PORT` / `LF_HTTPS_PORT` / `LF_CADDYFILE` to run
+  beside something else (§1.13).
 
 ## 1.12 When something breaks
 
@@ -342,8 +402,256 @@ Model spend is the one cost that can run away. The layers, cheapest first:
 | Health gate fails, rolled back | `logs/deploy.log`, then `scripts/lf-compose.sh logs --tail 200 web api worker` |
 | Site down, containers healthy | `scripts/lf-compose.sh logs caddy` (certificates, DNS); `sudo ufw status` |
 | Boot loop with an env error | the app prints which variable failed validation; check for `KEY=` with an empty value |
-| Redis memory warning | queue backlog (`healthcheck.sh` shows depth); `noeviction` means writes fail at 1 GB rather than losing jobs |
-| Disk warning | `docker system df`; `docker image prune` (deploy.sh does this after each good deploy); old backups |
+| Redis memory warning | queue backlog (`healthcheck.sh` shows depth); `noeviction` means writes fail at `maxmemory` (512 MB) rather than losing jobs |
+| A container "at 9x % of its memory limit" or "OOM-killed" | `docker stats --no-stream $(scripts/lf-compose.sh ps -q)`; raise that service's `LF_<SERVICE>_MEM` in `release.env` and `up -d`, or find the leak (`healthcheck.sh` prints each container against its limit) |
+| Disk warning | `docker system df` (read-only); old LayerFlow images (deploy.sh removes them after each good deploy); old backups. **Never** `docker system prune` here: the box is shared and it deletes the neighbours' images |
+| Port 80/443 already in use when Caddy starts | another proxy owns them: §1.13, option b (or a) |
+
+## 1.13 Sharing the box with other projects
+
+The KVM 8 also runs the founder's other projects. LayerFlow's rules for being a
+good neighbour:
+
+- **Bounded.** Every container has a CPU quota (`cpus`), a memory limit, a memory
+  reservation, a pids cap, and `memswap_limit` equal to the memory limit, so a
+  runaway process is OOM-killed inside its own container instead of swapping the
+  box (the swap is shared). Defaults add up to about 4 vCPU and 12 GB at most.
+- **Prefixed.** Containers `lf-*`, volumes `layerflow_*`, networks
+  `layerflow_edge` and `layerflow_backend` (set explicitly, so they hold whatever
+  `-p` is used). The compose project is `layerflow`. The load-test stack is a
+  different project, `layerflow-e2e`.
+- **Quiet about ports.** Only `lf-caddy` publishes anything. Which ports, and on
+  which address, is configurable (below). Postgres, Redis, web, api and worker
+  have no published ports at all. Docker-published ports bypass ufw, which is why.
+- **No host-wide actions.** The scripts never run `docker system prune` or any
+  other host-wide prune (CI fails if one appears); `deploy.sh` removes only
+  `ghcr.io/rohit94r/layerflow-{api,web}` images that are neither the current nor
+  the previous release. `bootstrap-vps.sh --shared-box` leaves ssh, ufw, sysctl,
+  swap, timezone and the Docker daemon alone (§1.2).
+- **Looks only at itself.** `healthcheck.sh` reports LayerFlow's containers, not
+  the host's or anyone else's.
+
+### Resource limits
+
+Set in `compose.kvm8.yml`, each overridable by putting the variable in
+`/opt/layerflow/release.env` (or the shell) and running
+`scripts/lf-compose.sh up -d`.
+
+| Service | CPU var (default) | Memory var (default) | Reservation var (default) | Notes |
+|---|---|---|---|---|
+| `lf-caddy` | `LF_CADDY_CPUS` (0.25) | `LF_CADDY_MEM` (256m) | `LF_CADDY_MEM_RESERVE` (64m) | |
+| `lf-web` | `LF_WEB_CPUS` (1.0) | `LF_WEB_MEM` (2g) | `LF_WEB_MEM_RESERVE` (768m) | Node heap capped at 1536 MB |
+| `lf-api` | `LF_API_CPUS` (0.5) | `LF_API_MEM` (1g) | `LF_API_MEM_RESERVE` (384m) | Node heap capped at 768 MB |
+| `lf-worker` | `LF_WORKER_CPUS` (1.0) | `LF_WORKER_MEM` (2g) | `LF_WORKER_MEM_RESERVE` (768m) | Node heap 1536 MB; `LF_WORKER_CONCURRENCY` (8) |
+| `lf-redis` | `LF_REDIS_CPUS` (0.25) | `LF_REDIS_MEM` (768m) | `LF_REDIS_MEM_RESERVE` (128m) | `LF_REDIS_MAXMEMORY` (512mb), keep it about two thirds of the limit: the AOF rewrite forks and needs headroom |
+| `lf-postgres` (`localdb` only) | `LF_POSTGRES_CPUS` (1.0) | `LF_POSTGRES_MEM` (4g) | `LF_POSTGRES_MEM_RESERVE` (1g) | `shared_buffers=1GB`; scale it with the limit |
+| `lf-migrate` (one-shot, during a deploy) | `LF_MIGRATE_CPUS` (0.5) | `LF_MIGRATE_MEM` (512m) | `LF_MIGRATE_MEM_RESERVE` (256m) | runs for a minute |
+| `lf-mailpit` (`staging` only) | `LF_MAILPIT_CPUS` (0.25) | `LF_MAILPIT_MEM` (256m) | `LF_MAILPIT_MEM_RESERVE` (64m) | |
+| **Total, Neon** (no `localdb`) | **3.0 vCPU** | **6.0 GB** | | plus 0.5 vCPU / 0.5 GB while migrating |
+| **Total, `localdb`** | **4.0 vCPU** | **10.0 GB** | | the budget is "about 4 vCPU and 12 GB"; 2 GB of headroom for a deploy and a staging mailpit |
+
+`cpus` is a ceiling (a CFS quota), not a reservation: Docker has no CPU
+reservation, so under contention the kernel shares by weight. The memory
+reservation is a soft floor the kernel honours when memory is tight. Changing
+`LF_WEB_MEM`, `LF_API_MEM` or `LF_WORKER_MEM` does not move the Node heap caps
+(`NODE_OPTIONS` in the compose file, about 75 % of the default limits): raise
+them together or the extra memory goes unused. `healthcheck.sh` warns at 85 %
+of a limit and fails at 97 %, so you see the next ceiling coming.
+
+### Ports 80/443: two ways to share them
+
+Pick one. Both keep every other LayerFlow container off the network.
+
+**Option a: LayerFlow's Caddy owns 80/443 and the other projects go through it.**
+Best when nothing else already holds those ports (or you can move it). Caddy
+gets and renews certificates for every site, with one config.
+
+1. Point the other project's DNS at the box.
+2. Make that project's app reachable from the Caddy container. Simplest: it
+   already publishes a port on the host (say `8081`) bound to `0.0.0.0` or the
+   Docker bridge address (a loopback-only `127.0.0.1:8081` is **not** reachable
+   from a container). Lock that port against the internet with ufw (`ufw deny
+   8081` does nothing for Docker-published ports; bind it to the bridge address
+   `172.17.0.1:8081` instead, or give Caddy a shared Docker network:
+   `docker network connect <their-network> lf-caddy` and use the container's
+   name as the upstream).
+3. Add a root-owned snippet, one file per project:
+
+   ```bash
+   sudo tee /etc/layerflow/sites.d/other.caddy >/dev/null <<'EOF'
+   other.example.com {
+       import common
+       reverse_proxy host.docker.internal:8081
+   }
+   EOF
+   /opt/layerflow/repo/scripts/lf-compose.sh exec caddy caddy validate --config /etc/caddy/Caddyfile
+   /opt/layerflow/repo/scripts/lf-compose.sh exec caddy caddy reload   --config /etc/caddy/Caddyfile
+   ```
+
+   `common` (compression, security headers, 100 MB body limit) comes from the
+   main Caddyfile. `host.docker.internal` is wired to the host in the compose
+   file. A bad snippet fails `validate` and leaves the running config alone.
+4. If an older proxy holds 80/443 today, moving it is a short outage: stop it,
+   start LayerFlow's Caddy (`scripts/lf-compose.sh up -d caddy`), add its sites.
+
+**Option b: an existing host proxy keeps 80/443 and forwards to LayerFlow on
+loopback.** Best when the neighbours' setup should not change.
+
+1. In `/opt/layerflow/release.env` (the variables the compose file reads):
+
+   ```
+   LF_BIND_ADDR=127.0.0.1
+   LF_HTTP_PORT=8080
+   LF_HTTPS_PORT=8443
+   ```
+
+   Caddy then publishes `127.0.0.1:8080` and `127.0.0.1:8443` (nothing on the
+   public address). `LF_HTTPS_PORT` only has to be free; nothing is served on it
+   in this mode. `LF_HTTP_PORT` and `LF_HTTPS_PORT` default to 80 and 443,
+   `LF_BIND_ADDR` to `0.0.0.0`.
+2. Install the behind-proxy Caddyfile (plain HTTP sites, no certificates):
+
+   ```bash
+   sudo install -o root -g root -m 0644 /opt/layerflow/repo/infra/Caddyfile.behind-proxy /etc/layerflow/Caddyfile
+   /opt/layerflow/repo/scripts/lf-compose.sh up -d
+   ```
+3. Forward both hostnames from the host proxy. It must keep the `Host` header,
+   send `X-Forwarded-Proto`, **not buffer responses** (chat streams over SSE) and
+   allow WebSocket upgrades (`/api/ws`). nginx:
+
+   ```nginx
+   map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+   server {
+     listen 443 ssl;
+     server_name layerflow.dev api.layerflow.dev;
+     # ssl_certificate / ssl_certificate_key: the host proxy's own (certbot, ...)
+     client_max_body_size 100m;
+     location / {
+       proxy_pass http://127.0.0.1:8080;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection $connection_upgrade;
+       proxy_buffering off;
+       proxy_read_timeout 3600s;
+     }
+   }
+   ```
+
+   A host Caddy is simpler: `layerflow.dev, api.layerflow.dev { reverse_proxy 127.0.0.1:8080 { flush_interval -1 } }`.
+4. Check from the box: `curl -s -H 'Host: layerflow.dev' http://127.0.0.1:8080/api/lf-health`
+   answers, and from outside `curl -I https://layerflow.dev` does. Put
+   `LF_PUBLIC_URL=https://layerflow.dev` in `release.env` so `healthcheck.sh`
+   checks the whole path and the certificate expiry (the host proxy's, now).
+
+Verify at any time that nothing but Caddy is published and nothing is exposed
+by accident:
+
+```bash
+docker ps --filter 'name=^lf-' --format '{{.Names}}  {{.Ports}}'   # only lf-caddy has ports
+ss -ltnp | grep -E ':(80|443|8080|8443)\b'                          # who holds what
+```
+
+## 1.14 Load tests on the box
+
+The suite lives in [`tools/loadtest/`](../tools/loadtest/README.md): the
+PRODUCT-V1 §8 scenarios (20 browsing users, 20 SSE chat streams, gateway burst,
+5 coding sessions, 10 scheduled agent runs with at most 5 active, queue
+saturation of 100, worker restart, a 20-user mixed workload, a 2-hour soak), all
+against the mock LLM, no provider spend. k6 runs from the `grafana/k6` image;
+nothing is installed on the host.
+
+Thresholds were fixed before any run and are the same everywhere: **zero
+cross-tenant errors, zero unexpected 5xx, p95 chat TTFT < 2 s on the mock, p95
+API reads < 300 ms, p95 queue wait < 60 s** (worker restart allows 120 s). Each
+scenario writes `tools/loadtest/results/<scenario>-<timestamp>.json` with
+p50/p95/p99, errors, TTFT and queue wait.
+
+On the box, in a window when the neighbours are quiet:
+
+```bash
+cd /opt/layerflow/repo
+tools/loadtest/run-kvm8.sh --dry-run              # the plan; changes nothing
+tools/loadtest/run-kvm8.sh --yes --no-soak        # about 50 minutes
+tools/loadtest/run-kvm8.sh --yes                  # everything, incl. the 2-hour soak
+# one scenario while you iterate:
+tools/loadtest/run-kvm8.sh --yes --only agents-queue,worker-restart
+```
+
+What it does so it stays a good neighbour: it starts a **separate** compose
+project `layerflow-e2e` (mock LLM, local Postgres, limits mirroring
+production via `infra/compose.loadtest-limits.yml`, at most about 4.5 vCPU and
+10.5 GB) with every port on `127.0.0.1` and away from the usual ones; refuses to
+start while production (`lf-web`) is running (the two together would break the
+LayerFlow budget and the numbers) unless `LF_LOADTEST_ALLOW_WITH_PROD=1`;
+refuses with under 14 GB of available RAM; builds images one at a time under
+`nice`/`ionice`; records the host load average and the number of other
+containers in the report; and removes only its own project at the end. Output:
+`tools/loadtest/results/kvm8-<timestamp>-summary.md` (one table of every
+scenario, peak CPU and memory per container against the limits, memory growth
+over the run, which thresholds failed).
+
+For production-shaped numbers (Caddy, TLS, Neon) you would run the same scripts
+against the production stack with a mock provider added in `/admin`
+(`BASE_URL=https://...`), which spends nothing but also loads production: do it
+in a window, with limits lifted by `RATE_LIMIT_ENABLED=false`, and revert. The
+recorded results and what is still NOT RUN are in
+[`AUDIT/KVM8-LOAD-TEST.md`](../AUDIT/KVM8-LOAD-TEST.md).
+
+## 1.15 Releases, signing and supply-chain checks
+
+**CLI releases** (`lf`, tag `v*`, `.github/workflows/release.yml`): GoReleaser
+builds the archives and `checksums.txt`; the same workflow then signs
+`checksums.txt` with **cosign, keyless** (Sigstore, using the workflow's GitHub
+OIDC identity) and attaches `checksums.txt.sigstore.json` to the public release.
+Why keyless cosign: there is no long-lived signing key to store, rotate or leak,
+and the signature says "produced by `release.yml` of this repository on a `v*`
+tag", which is the claim that matters. The cost: the repository name appears in
+the public Rekor transparency log (the source stays private), and verifying
+needs `cosign`.
+
+`terminal/scripts/install.sh` and `install.ps1`:
+
+- **Checksum verification is mandatory and fails closed**: no checksums.txt or
+  no entry for the archive means no install.
+- **Signature verification** runs first when `cosign` is installed, pinned to the
+  identity `https://github.com/Rohit94r/LayerFlow.In/.github/workflows/release.yml@refs/tags/v…`
+  and the GitHub OIDC issuer; an invalid signature stops the install. Without
+  cosign it is skipped with a notice. Releases made before signing was added have
+  no bundle: a warning, then the checksum check. `LF_REQUIRE_SIGNATURE=1` makes
+  the signature mandatory too (no cosign or no bundle means no install).
+- To verify by hand:
+
+  ```bash
+  cosign verify-blob --bundle checksums.txt.sigstore.json \
+    --certificate-identity-regexp '^https://github\.com/Rohit94r/LayerFlow\.In/\.github/workflows/release\.yml@refs/tags/v[0-9]' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+  sha256sum --check --ignore-missing checksums.txt
+  ```
+
+The first signed release is the next `v*` tag. If the repository is renamed the
+identity in both installers and in the workflow's verify step must change with it.
+
+**CI gates** (`.github/workflows/ci.yml`, job `security`, also weekly on
+Monday): `gitleaks` over the full git history on main, manual and weekly runs
+(on a PR only the commits it adds), with the labelled test fakes allowlisted by
+exact value in `.github/gitleaks.toml`; `pnpm audit --prod --audit-level=high`;
+`govulncheck` for `terminal/`. `docker.yml` runs Trivy on the published
+`layerflow-api`, `layerflow-web` and `layerflow-lf` images for HIGH and CRITICAL
+findings that have a fixed version (`.github/trivyignore` for accepted ones,
+each with a reason): do not deploy a commit whose scan is red. The `infra` job
+shellchecks every script (including `install.sh`), checks the rendered compose
+files for the shared-box invariants (limits, `lf-` names, only caddy publishes
+ports), fails on any host-wide `docker ... prune`, validates both Caddyfiles
+and loads every k6 script. The `e2e` job (main and manual) also runs
+`tools/e2e/acceptance.mjs` against the stack and a backup + restore drill with a
+throwaway age key.
+
+If gitleaks finds a real secret: **rotate it at the provider first**; only then,
+because it still sits in history, add its fingerprint to `.github/gitleaksignore`.
+Never allowlist an unrotated secret.
 
 Legacy: `scripts/deploy-vps.sh`, `scripts/check-vps.sh`,
 `infra/compose.vps.yml`, `infra/Caddyfile.layerflow`,
@@ -522,7 +830,7 @@ what happened*, being able to read the query matters.
 
 Both are supported. Neon gives branching for staging (a copy-on-write database
 per branch, free when idle) and keeps the database off the box. A local
-`pgvector/pgvector` container (`COMPOSE_PROFILES=localdb`, 2 CPU / 8 GB) removes
+`pgvector/pgvector` container (`COMPOSE_PROFILES=localdb`, 1 CPU / 4 GB by default) removes
 the network hop and the Neon bill, and makes backups the only copy you have,
 so the nightly backup and the monthly restore drill (§1.7) are not optional.
 
@@ -569,7 +877,7 @@ This is a real debt and should be fixed properly. Until then, do not run
 | Server | **Redis 7** (alpine container on the VPS) |
 | Client | **ioredis 5** |
 | Queue | **BullMQ 5** — one queue named `layerflow`, keys prefixed `bull:` |
-| Flags | `--appendonly yes --maxmemory 256mb --maxmemory-policy noeviction` |
+| Flags | `--appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy noeviction` (`LF_REDIS_MAXMEMORY`) in a 768 MB container |
 
 Three settings, each load-bearing:
 
@@ -577,7 +885,10 @@ Three settings, each load-bearing:
   drops pending agent runs and in-flight budget reservations.
 - **`noeviction`** — a full Redis errors loudly instead of silently discarding a
   job. Evicting a queued job is worse than failing the write.
-- **256mb cap** — Redis must never be the reason the box runs out of memory.
+- **512 MB `maxmemory` inside a 768 MB container** — Redis must never be the
+  reason the box runs out of memory, and the third of headroom is for the fork
+  that rewrites the AOF. Keep `LF_REDIS_MAXMEMORY` about two thirds of
+  `LF_REDIS_MEM` if you change either.
 
 **Why local and not Upstash:** queue state and budget reservations are worthless
 one second after a restart, and a serverless Redis with eviction is the wrong
@@ -647,12 +958,16 @@ pnpm test:api      pnpm test
 ```
 
 CI runs Node 22 and Go in parallel jobs, and runs `go test -race` for the CLI.
-An `infra` job shellchecks the VPS scripts, renders both compose files and
-validates the Caddyfile; the node job also runs the mock-llm and benchmark
-self-tests. On `main` and on manual runs, an `e2e` job builds the whole stack
-from `infra/compose.local-e2e.yml` (mock LLM, no secrets), runs
-`scripts/healthcheck.sh --e2e` and a short k6 smoke. `docker.yml` builds the
-images and tags them `sha-<commit>` for `deploy.sh`.
+An `infra` job shellchecks the VPS scripts and the CLI installer, renders the
+compose files and checks the shared-box invariants (limits, `lf-` names, only
+caddy publishes ports), validates both Caddyfiles and loads every k6 script; the
+node job also runs the mock-llm and benchmark self-tests. A `security` job runs
+gitleaks (full history), `pnpm audit` and `govulncheck`. On `main` and on manual
+runs, an `e2e` job builds the whole stack from `infra/compose.local-e2e.yml`
+(mock LLM, no secrets), runs `scripts/healthcheck.sh --e2e`, the V1 acceptance
+scenario, a backup and restore drill and a short k6 smoke. `docker.yml` builds
+the images, tags them `sha-<commit>` for `deploy.sh` and scans them with Trivy;
+`release.yml` builds and signs the CLI (§1.15).
 
 ## 2.9 The complete picture
 

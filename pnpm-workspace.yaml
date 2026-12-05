@@ -42,3 +42,10 @@ overrides:
   cross-spawn@7: ^7.1.2
   body-parser@2: ^2.4.0
   fast-uri@3: ^3.1.9
+  # better-auth declares vitest as an OPTIONAL peer; pnpm satisfies it from the
+  # workspace devDependency, so vitest and its optional peers (happy-dom, jsdom>ws)
+  # appear under better-auth in `pnpm audit --prod`. They are test tooling and are
+  # not installed in production images, but we keep patched floors so the audit is
+  # clean. Drop when better-auth no longer resolves vitest as a peer.
+  happy-dom: ^21.0.4
+  ws@8: ^8.23.0

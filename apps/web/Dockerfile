@@ -100,6 +100,16 @@ COPY --chown=node:node terminal/scripts ./terminal/scripts
 # Local-disk uploads. The standalone server chdirs to apps/web, and the API
 # code it runs stores files under $PWD/.data/uploads. Pre-create it owned by
 # `node` so a named volume mounted here starts writable.
+# Security: apply Debian security updates, and drop the npm/npx/corepack bundled
+# with the Node image. The runtime only runs `node`; the bundled npm carries
+# its own outdated copies of packages (cross-spawn, brace-expansion, …) that
+# image scanners flag and nothing here uses.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* \
+              /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 RUN mkdir -p /app/apps/web/.data/uploads && chown -R node:node /app/apps/web/.data
 
 USER node

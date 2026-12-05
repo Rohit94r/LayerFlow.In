@@ -15,6 +15,15 @@
 #       --no-modify-path    Don't touch shell config files
 #   LF_INSTALL_DIR=PATH     Install dir (default: ~/.local/bin)
 #   LF_VERSION=x.y.z        Pin a version (env alternative to --version)
+#   LF_REQUIRE_SIGNATURE=1  Refuse to install unless checksums.txt carries a valid
+#                           cosign signature (needs `cosign` installed). Without it,
+#                           the signature is verified when cosign is present and
+#                           skipped with a notice when it is not.
+#
+# Verification: the SHA-256 of the archive must match checksums.txt (always,
+# no way to skip). checksums.txt itself is signed in CI with cosign keyless
+# (GitHub OIDC); when `cosign` is installed the signature is checked first and
+# must come from this repository's release workflow on a v* tag.
 
 set -euo pipefail
 
@@ -113,6 +122,32 @@ else
 fi
 curl -fsSL -o "$TMP/checksums.txt" "${BASE}/checksums.txt" ||
   die "could not download checksums.txt for ${TAG} — refusing to install an unverified binary"
+# ── Verify the signature on checksums.txt (cosign, keyless) ───────────────
+# A matching checksum only proves the archive is the one checksums.txt lists; it
+# cannot say who wrote checksums.txt. The release workflow signs it with cosign
+# (Sigstore keyless, bound to its GitHub OIDC identity). Pin that identity: a
+# signature from any other repository or workflow is rejected.
+SIG_IDENTITY_REGEXP='^https://github\.com/Rohit94r/LayerFlow\.In/\.github/workflows/release\.yml@refs/tags/v[0-9]'
+SIG_ISSUER='https://token.actions.githubusercontent.com'
+if command -v cosign >/dev/null 2>&1; then
+  if curl -fsSL -o "$TMP/checksums.txt.sigstore.json" "${BASE}/checksums.txt.sigstore.json" 2>/dev/null; then
+    cosign verify-blob \
+      --bundle "$TMP/checksums.txt.sigstore.json" \
+      --certificate-identity-regexp "$SIG_IDENTITY_REGEXP" \
+      --certificate-oidc-issuer "$SIG_ISSUER" \
+      "$TMP/checksums.txt" >/dev/null 2>&1 ||
+      die "the signature on checksums.txt for ${TAG} is INVALID — refusing to install"
+    good "Signature verified (cosign: signed by the LayerFlow release workflow)."
+  elif [ "${LF_REQUIRE_SIGNATURE:-0}" = 1 ]; then
+    die "no signature published for ${TAG} and LF_REQUIRE_SIGNATURE=1 — refusing to install"
+  else
+    warn "no signature published for ${TAG} (releases before signing was added have none); relying on the SHA-256 check"
+  fi
+elif [ "${LF_REQUIRE_SIGNATURE:-0}" = 1 ]; then
+  die "LF_REQUIRE_SIGNATURE=1 but 'cosign' is not installed (https://docs.sigstore.dev/cosign/system_config/installation/)"
+else
+  say "cosign not found: skipping the signature check (the SHA-256 check still runs). Install cosign to verify who built this release."
+fi
 EXPECTED="$(awk -v a="$ARCHIVE" '$2==a {print $1}' "$TMP/checksums.txt")"
 [ -n "$EXPECTED" ] || die "no checksum listed for ${ARCHIVE}"
 GOT="$($HASH "$TMP/$ARCHIVE" | awk '{print $1}')"

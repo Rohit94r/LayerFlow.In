@@ -18,12 +18,24 @@
 # internal Docker networks. Note that Docker-published ports bypass ufw, which
 # is one more reason nothing else publishes.
 #
+# THE BOX IS SHARED with other projects, so LayerFlow is a bounded neighbour:
+#   - every container has a CPU quota, a memory limit (no swap beyond it), a
+#     memory reservation and a pids cap; all of them are LF_*_CPUS / LF_*_MEM
+#     env vars with the defaults below (table in docs/DEPLOYMENT.md);
+#   - everything is named lf-* (containers) or layerflow_* (volumes, networks);
+#   - the ports caddy binds are LF_BIND_ADDR / LF_HTTP_PORT / LF_HTTPS_PORT, so
+#     LayerFlow can sit behind an existing host proxy (docs/DEPLOYMENT.md §1.13).
+#
 # Postgres: Neon (DATABASE_URL in .env) OR the local `postgres` service:
 #   COMPOSE_PROFILES=localdb   in /opt/layerflow/release.env   (docs/DEPLOYMENT.md, D7)
 # Staging mail catcher:   COMPOSE_PROFILES=staging   (or "localdb,staging")
 #
-# Limits follow overall.md §8.3. Total ~18 GB of limits on a 32 GB box, with
-# ~6 GB left to the OS and page cache.
+# Default budget, sum of the limits below (LF_* env vars override each one):
+#   without COMPOSE_PROFILES=localdb   3.0 vCPU,  6.0 GB   (Neon for Postgres)
+#   with    COMPOSE_PROFILES=localdb   4.0 vCPU, 10.0 GB   (+ lf-postgres)
+#   plus the one-shot migrate (0.5 vCPU, 0.5 GB) for a minute during a deploy,
+#   and mailpit (0.25 vCPU, 0.25 GB) on staging. That leaves at least 4 vCPU
+#   and ~20 GB for everything else on the 8 vCPU / 32 GB box.
 
 name: layerflow
 
@@ -66,14 +78,19 @@ services:
     restart: unless-stopped
     # LF_HTTP_PORT / LF_HTTPS_PORT / LF_CADDYFILE exist for staging and for
     # testing deploy.sh; production leaves them unset.
+    # LF_BIND_ADDR=127.0.0.1 + LF_HTTP_PORT/LF_HTTPS_PORT=8080/8443 puts it
+    # behind a host proxy that owns 80/443 (docs/DEPLOYMENT.md §1.13, option b).
     ports:
-      - "${LF_HTTP_PORT:-80}:80"
-      - "${LF_HTTPS_PORT:-443}:443"
-      - "${LF_HTTPS_PORT:-443}:443/udp" # HTTP/3
+      - "${LF_BIND_ADDR:-0.0.0.0}:${LF_HTTP_PORT:-80}:80"
+      - "${LF_BIND_ADDR:-0.0.0.0}:${LF_HTTPS_PORT:-443}:443"
+      - "${LF_BIND_ADDR:-0.0.0.0}:${LF_HTTPS_PORT:-443}:443/udp" # HTTP/3
     volumes:
       # Root-owned, installed by bootstrap-vps.sh / docs (not the git checkout),
       # mounted read-only. Routing cannot be changed by editing a user-owned file.
       - ${LF_CADDYFILE:-/etc/layerflow/Caddyfile}:/etc/caddy/Caddyfile:ro
+      # Site snippets for OTHER projects routed through this Caddy (option a).
+      # Optional: an empty or missing directory is fine. Root-owned, read-only.
+      - ${LF_CADDY_SITES_DIR:-/etc/layerflow/sites.d}:/etc/caddy/sites.d:ro
       - caddy-data:/data # certificates — losing this means re-issuing all certs
       - caddy-config:/config
     healthcheck:
@@ -83,12 +100,19 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    # Lets a snippet in sites.d reverse_proxy to another project's published
+    # port on this host: reverse_proxy host.docker.internal:8081
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       web:
         condition: service_started
     networks: [edge]
-    cpus: 0.25
-    mem_limit: 256m
+    cpus: ${LF_CADDY_CPUS:-0.25}
+    mem_limit: ${LF_CADDY_MEM:-256m}
+    memswap_limit: ${LF_CADDY_MEM:-256m} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_CADDY_MEM_RESERVE:-64m}
+    pids_limit: 1024
     logging: *logging
 
   # ── app ──────────────────────────────────────────────────────────────
@@ -104,7 +128,7 @@ services:
       # the API in other containers uses 8787.
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
-      NODE_OPTIONS: --max-old-space-size=2048
+      NODE_OPTIONS: --max-old-space-size=1536 # ~75% of the 2g limit; the rest is buffers and native memory
     volumes:
       # Same volume as api/worker; the standalone server's cwd is apps/web.
       - uploads:/app/apps/web/.data/uploads
@@ -115,9 +139,11 @@ services:
         condition: service_healthy
         required: false
     networks: [edge, backend]
-    cpus: 2.0
-    mem_limit: 3g
-    mem_reservation: 1g
+    cpus: ${LF_WEB_CPUS:-1.0}
+    mem_limit: ${LF_WEB_MEM:-2g}
+    memswap_limit: ${LF_WEB_MEM:-2g} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_WEB_MEM_RESERVE:-768m}
+    pids_limit: 1024
     logging: *logging
 
   api:
@@ -126,10 +152,12 @@ services:
     environment:
       <<: *app-env
       PORT: "8787"
-      NODE_OPTIONS: --max-old-space-size=1024
-    cpus: 1.5
-    mem_limit: 1536m
-    mem_reservation: 512m
+      NODE_OPTIONS: --max-old-space-size=768 # ~75% of the 1g limit
+    cpus: ${LF_API_CPUS:-0.5}
+    mem_limit: ${LF_API_MEM:-1g}
+    memswap_limit: ${LF_API_MEM:-1g} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_API_MEM_RESERVE:-384m}
+    pids_limit: 1024
 
   worker:
     <<: *app
@@ -137,10 +165,11 @@ services:
     command: ["node", "apps/api/dist/worker.js"]
     environment:
       <<: *app-env
-      NODE_OPTIONS: --max-old-space-size=2048
-      # BullMQ jobs this worker runs at once (overall.md §8.3). Agent runs are
-      # further capped per workspace by AGENT_WORKSPACE_CONCURRENCY in .env.
-      WORKER_CONCURRENCY: "8"
+      NODE_OPTIONS: --max-old-space-size=1536 # ~75% of the 2g limit
+      # BullMQ jobs this worker runs at once. Agent runs are further capped per
+      # workspace by AGENT_WORKSPACE_CONCURRENCY in .env. On ~1 vCPU, 8 is
+      # plenty: jobs wait on model providers, they do not burn CPU.
+      WORKER_CONCURRENCY: ${LF_WORKER_CONCURRENCY:-8}
     healthcheck:
       # The worker serves /health on 9091 (redis ping + queue depth), not 8787.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9091/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -151,9 +180,11 @@ services:
     # BullMQ's worker.close() waits for running jobs. Give an agent run a
     # minute to finish before Docker sends SIGKILL.
     stop_grace_period: 60s
-    cpus: 2.0
-    mem_limit: 3g
-    mem_reservation: 1g
+    cpus: ${LF_WORKER_CPUS:-1.0}
+    mem_limit: ${LF_WORKER_MEM:-2g}
+    memswap_limit: ${LF_WORKER_MEM:-2g} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_WORKER_MEM_RESERVE:-768m}
+    pids_limit: 1024
 
   # One-shot: apply DB migrations, then exit. Not started by `up`; deploy.sh
   # runs it with `run --rm migrate` before the new images go live.
@@ -168,8 +199,11 @@ services:
     healthcheck:
       disable: true
     volumes: []
-    cpus: 1.0
-    mem_limit: 512m
+    cpus: ${LF_MIGRATE_CPUS:-0.5}
+    mem_limit: ${LF_MIGRATE_MEM:-512m}
+    memswap_limit: ${LF_MIGRATE_MEM:-512m} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_MIGRATE_MEM_RESERVE:-256m}
+    pids_limit: 1024
 
   # ── data ─────────────────────────────────────────────────────────────
   redis:
@@ -179,8 +213,9 @@ services:
     # appendonly: the queue and budget reservations survive a restart.
     # noeviction: BullMQ requires it — evicting a queued job is worse than a
     #   failed write. A full Redis errors loudly; healthcheck.sh warns at 70%.
-    # 1gb leaves headroom under the 1.5g container limit for the fork that
-    #   rewrites the AOF / writes the RDB snapshot.
+    # LF_REDIS_MAXMEMORY must stay at about two thirds of LF_REDIS_MEM: the
+    #   fork that rewrites the AOF / writes the RDB snapshot needs headroom, and
+    #   an OOM kill of Redis is worse than a refused write.
     command:
       - redis-server
       - --appendonly
@@ -188,7 +223,7 @@ services:
       - --appendfsync
       - everysec
       - --maxmemory
-      - 1gb
+      - ${LF_REDIS_MAXMEMORY:-512mb}
       - --maxmemory-policy
       - noeviction
     volumes:
@@ -199,8 +234,11 @@ services:
       timeout: 3s
       retries: 5
     networks: [backend]
-    cpus: 0.5
-    mem_limit: 1536m
+    cpus: ${LF_REDIS_CPUS:-0.25}
+    mem_limit: ${LF_REDIS_MEM:-768m}
+    memswap_limit: ${LF_REDIS_MEM:-768m} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_REDIS_MEM_RESERVE:-128m}
+    pids_limit: 1024
     logging: *logging
 
   # Optional local Postgres (D7). Enable with COMPOSE_PROFILES=localdb and point
@@ -214,25 +252,27 @@ services:
       POSTGRES_USER: layerflow
       POSTGRES_DB: layerflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-    # Sized for an 8 GB limit (overall.md §8.3). 3 app processes x pool 10 = 30
-    # connections, well under max_connections.
+    # Sized for the default 4 GB limit: shared_buffers 1GB (a quarter),
+    # effective_cache_size is the planner's guess at limit + page cache.
+    # 3 app processes x pool 10 = 30 connections, well under max_connections.
+    # If you raise LF_POSTGRES_MEM, raise these with it.
     command:
       - postgres
       - -c
-      - shared_buffers=2GB
+      - shared_buffers=1GB
       - -c
-      - effective_cache_size=6GB
+      - effective_cache_size=3GB
       - -c
-      - maintenance_work_mem=512MB
+      - maintenance_work_mem=256MB
       - -c
-      - work_mem=16MB
+      - work_mem=8MB
       - -c
       - max_connections=100
       - -c
       - idle_in_transaction_session_timeout=60s
       - -c
       - log_min_duration_statement=1000
-    shm_size: 1g
+    shm_size: 512m
     volumes:
       - pg-data:/var/lib/postgresql/data
     healthcheck:
@@ -242,8 +282,11 @@ services:
       retries: 10
     stop_grace_period: 60s
     networks: [backend]
-    cpus: 2.0
-    mem_limit: 8g
+    cpus: ${LF_POSTGRES_CPUS:-1.0}
+    mem_limit: ${LF_POSTGRES_MEM:-4g}
+    memswap_limit: ${LF_POSTGRES_MEM:-4g} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_POSTGRES_MEM_RESERVE:-1g}
+    pids_limit: 1024
     logging: *logging
 
   # Staging only: catches every outgoing email. Set SMTP_URL=smtp://mailpit:1025
@@ -255,20 +298,32 @@ services:
     profiles: [staging]
     restart: unless-stopped
     networks: [backend]
-    cpus: 0.25
-    mem_limit: 256m
+    cpus: ${LF_MAILPIT_CPUS:-0.25}
+    mem_limit: ${LF_MAILPIT_MEM:-256m}
+    memswap_limit: ${LF_MAILPIT_MEM:-256m} # = mem_limit: never swap (the swap is shared)
+    mem_reservation: ${LF_MAILPIT_MEM_RESERVE:-64m}
+    pids_limit: 1024
     logging: *logging
 
+# Explicit names: they are layerflow_* whatever -p is used, so they cannot
+# collide with (or be mistaken for) another project's on this shared box.
 networks:
   # Caddy and the app containers. Has outbound internet (model providers, Neon).
-  edge: {}
+  edge:
+    name: layerflow_edge
   # Data services. internal: no route to the internet at all.
   backend:
+    name: layerflow_backend
     internal: true
 
 volumes:
   redis-data:
+    name: layerflow_redis-data
   pg-data:
+    name: layerflow_pg-data
   uploads:
+    name: layerflow_uploads
   caddy-data:
+    name: layerflow_caddy-data
   caddy-config:
+    name: layerflow_caddy-config

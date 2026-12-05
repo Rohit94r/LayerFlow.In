@@ -8,6 +8,10 @@ on:
   pull_request:
   # Manual runs also get the whole-stack E2E job (see `e2e` below).
   workflow_dispatch:
+  # Weekly: only the `security` job runs. New advisories land without any code
+  # change, so a green main can turn red on its own.
+  schedule:
+    - cron: "17 5 * * 1"
 
 # A second push to the same branch cancels the first. On a monorepo the queue
 # behind a busy branch is pure wasted minutes.
@@ -18,6 +22,7 @@ concurrency:
 jobs:
   node:
     name: typecheck · verify · test · build
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -91,22 +96,102 @@ jobs:
       - name: Build frontend (Next.js)
         run: pnpm --filter @layerflow/web build
 
+  # Secrets, vulnerable dependencies, vulnerable Go code. Every step runs even
+  # if an earlier one failed, so one run shows everything that is wrong. The
+  # container images are scanned in docker.yml, where they are built.
+  security:
+    name: security · secrets · pnpm audit · govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (full history, for gitleaks)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Full history on main, manual and weekly runs; on a pull request only
+      # the commits it adds (so an old, already-handled finding does not block
+      # unrelated work, but nothing new gets in). Config and allowlist:
+      # .github/gitleaks.toml (labelled test fakes, by exact value) and
+      # .github/gitleaksignore (fingerprints of ROTATED secrets).
+      - name: gitleaks
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          range=()
+          if [ "$EVENT" = pull_request ]; then range=(--log-opts "$PR_BASE..$PR_HEAD"); fi
+          # GIT_CONFIG_*: the repo is owned by another uid inside the container.
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            zricethezav/gitleaks:v8.30.1 detect --source /repo --no-banner --redact \
+            --config /repo/.github/gitleaks.toml --gitleaks-ignore-path /repo/.github/gitleaksignore \
+            "${range[@]}"
+
+      - name: Set up pnpm
+        if: ${{ !cancelled() }}
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      # Production dependency graph only; fails on high or critical.
+      - name: pnpm audit (prod, high and above)
+        if: ${{ !cancelled() }}
+        run: pnpm audit --prod --audit-level=high
+
+      - name: Set up Go
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: terminal/go.mod
+          cache-dependency-path: terminal/go.sum
+
+      # Reachability-based: only vulnerabilities the CLI's code actually calls
+      # fail the build. Pinned; bump it on purpose.
+      - name: govulncheck (terminal/)
+        if: ${{ !cancelled() }}
+        working-directory: terminal
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
   infra:
-    name: infra · shellcheck · compose · caddy
+    name: infra · shellcheck · compose · caddy · k6
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The scripts the founder runs on the VPS. (The legacy shared-box
-      # scripts deploy-vps.sh / check-vps.sh / install-caddy-cron.sh are not
-      # part of the KVM 8 flow and are not checked.)
+      # The scripts the founder runs on the VPS, the load-test wrappers and the
+      # CLI installer. (The legacy shared-box scripts deploy-vps.sh /
+      # check-vps.sh / install-caddy-cron.sh are not part of the KVM 8 flow and
+      # are not checked.)
       - name: Shellcheck
         run: |
           docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0 \
             infra/bootstrap-vps.sh scripts/lf-compose.sh scripts/deploy.sh scripts/healthcheck.sh \
-            scripts/backup.sh scripts/restore.sh tools/loadtest/run.sh
+            scripts/backup.sh scripts/restore.sh \
+            tools/loadtest/run.sh tools/loadtest/run-kvm8.sh tools/loadtest/worker-restart.sh \
+            terminal/scripts/install.sh
+
+      # The box is shared with other projects. A host-wide prune would delete
+      # their images, volumes or networks, so no script may run one. (Comment
+      # lines are ignored; deploy.sh removes only LayerFlow's own old images.)
+      - name: No host-wide docker prune in scripts
+        run: |
+          # Scripts and workflows only; docs may mention the command they forbid.
+          if grep -rnE '^[^#]*docker[[:space:]]+(system|image|volume|network|container|builder)[[:space:]]+prune' \
+              --include='*.sh' --include='*.py' --include='*.mjs' --include='*.js' --include='*.yml' --include='*.yaml' \
+              scripts infra tools .github; then
+            echo "::error::a script runs a host-wide 'docker ... prune'; remove only lf-* resources by name"
+            exit 1
+          fi
 
       # The production compose file needs a .env and an image tag to render;
       # the example env file is enough to catch syntax and interpolation errors.
@@ -117,42 +202,152 @@ jobs:
           LF_IMAGE_TAG=sha-ci docker compose -p layerflow --project-directory "$RUNNER_TEMP/lf" \
             -f infra/compose.kvm8.yml --profile localdb --profile staging --profile migrate config -q
           docker compose -f infra/compose.local-e2e.yml config -q
+          docker compose -f infra/compose.local-e2e.yml -f infra/compose.loadtest-limits.yml config -q
 
-      - name: Caddyfile is valid and formatted
+      # Shared-box invariants, checked on the RENDERED config (the truth, not
+      # the YAML source): every LayerFlow container has CPU and memory limits
+      # and is named lf-*; only caddy publishes ports; volumes and networks are
+      # named layerflow_*.
+      - name: Shared-box invariants (limits, names, published ports)
         run: |
-          docker run --rm -v "$PWD/infra/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine \
-            sh -c 'caddy validate --config /etc/caddy/Caddyfile && caddy fmt /etc/caddy/Caddyfile | diff -u /etc/caddy/Caddyfile -'
+          LF_IMAGE_TAG=sha-ci docker compose -p layerflow --project-directory "$RUNNER_TEMP/lf" \
+            -f infra/compose.kvm8.yml --profile localdb --profile staging --profile migrate \
+            config --format json > "$RUNNER_TEMP/kvm8.json"
+          node - "$RUNNER_TEMP/kvm8.json" <<'JS'
+          const c = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+          const bad = [];
+          for (const [name, s] of Object.entries(c.services)) {
+            if (!s.container_name || !s.container_name.startsWith("lf-")) bad.push(`${name}: container_name must start with lf-`);
+            if (!(Number(s.cpus) > 0)) bad.push(`${name}: no cpus limit`);
+            if (!s.mem_limit) bad.push(`${name}: no mem_limit`);
+            if (!s.mem_reservation) bad.push(`${name}: no mem_reservation`);
+            if (name !== "caddy" && s.ports && s.ports.length) bad.push(`${name}: publishes ports (only caddy may)`);
+          }
+          for (const [k, v] of Object.entries(c.volumes || {})) if (!v.name || !v.name.startsWith("layerflow_")) bad.push(`volume ${k}: name must start with layerflow_`);
+          for (const [k, v] of Object.entries(c.networks || {})) if (!v.name || !v.name.startsWith("layerflow_")) bad.push(`network ${k}: name must start with layerflow_`);
+          if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+          console.log(`${Object.keys(c.services).length} services ok`);
+          JS
+
+      - name: Caddyfiles are valid and formatted
+        run: |
+          for f in Caddyfile Caddyfile.behind-proxy; do
+            docker run --rm -v "$PWD/infra/$f:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine \
+              sh -c 'caddy validate --config /etc/caddy/Caddyfile && caddy fmt /etc/caddy/Caddyfile | diff -u /etc/caddy/Caddyfile -'
+          done
+
+      # k6 scripts are ES modules run by k6, not node: `k6 inspect` loads every
+      # import and evaluates the options without running a test.
+      - name: k6 scripts load
+        run: |
+          for f in tools/loadtest/*.js; do
+            case "$f" in */summary.js) continue ;; esac
+            docker run --rm -v "$PWD/tools/loadtest:/scripts:ro" grafana/k6:2.4.0 inspect "/scripts/$(basename "$f")" > /dev/null
+            echo "ok $f"
+          done
 
   # Whole stack in Docker (postgres, redis, mailpit, mock-llm, migrate, web,
   # api, worker) with every model call going to mock-llm: no secrets, no spend.
   # Slow (~10 min with image builds), so only on main and on manual runs.
+  #
+  # Two lives of the stack, because the two checks need opposite settings:
+  #   1. defaults (rate limits and free caps ON): the V1 acceptance scenario,
+  #      then a backup of the data it created and a restore drill of that backup;
+  #   2. a fresh stack with the per-user limits lifted: the k6 smoke, so the
+  #      server is what gets measured.
   e2e:
-    name: E2E stack · health · k6 smoke
+    name: E2E stack · acceptance · restore drill · k6 smoke
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      # Lift the per-user limits so the k6 smoke measures the server.
-      E2E_RATE_LIMIT_ENABLED: "false"
-      E2E_DEMO_DAILY_MSGS_PER_USER: "0"
-      E2E_DEMO_DAILY_MSGS_GLOBAL: "0"
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build and start the stack
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: terminal/go.mod
+          cache-dependency-path: terminal/go.sum
+
+      # acceptance.mjs drives the real `lf` binary on this machine and inside an
+      # alpine container (login/logout), so it must be static: CGO off.
+      - name: Build lf (linux/amd64, static)
+        working-directory: terminal
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -o "$RUNNER_TEMP/lf/lf" ./cmd/lf
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build and start the stack (default limits)
         run: docker compose -f infra/compose.local-e2e.yml up -d --build --wait --wait-timeout 300
 
       - name: Health
         run: bash scripts/healthcheck.sh --e2e
 
+      # Needs a fresh stack: it signs up the admin (admin@e2e.local). It is
+      # the same one-shot the V1 sign-off uses (docs/V1-PLAN.md section 5).
+      - name: Acceptance scenario (tools/e2e/acceptance.mjs)
+        run: |
+          mkdir -p "$RUNNER_TEMP/acceptance"
+          node tools/e2e/acceptance.mjs "$RUNNER_TEMP/lf/lf" "$RUNNER_TEMP/acceptance" "$RUNNER_TEMP/lf/lf"
+
+      # The acceptance run left real rows in the database. Back it up the way
+      # production does (encrypted with age, a throwaway key made here), then
+      # restore it into a scratch Postgres and compare every table's row count.
+      - name: Backup and restore drill
+        run: |
+          sudo apt-get install -y --no-install-recommends age
+          age-keygen -o "$RUNNER_TEMP/backup-age.key"
+          export BACKUP_DIR="$RUNNER_TEMP/backups"
+          BACKUP_AGE_RECIPIENT="$(age-keygen -y "$RUNNER_TEMP/backup-age.key")" bash scripts/backup.sh --e2e
+          dump="$(find "$BACKUP_DIR" -name 'db-*.dump.age' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)"
+          test -f "${dump%.dump.age}.counts"
+          bash scripts/restore.sh --drill "$dump" --identity "$RUNNER_TEMP/backup-age.key"
+
+      - name: Fresh stack with per-user limits lifted
+        env:
+          E2E_RATE_LIMIT_ENABLED: "false"
+          E2E_DEMO_DAILY_MSGS_PER_USER: "0"
+          E2E_DEMO_DAILY_MSGS_GLOBAL: "0"
+        run: |
+          docker compose -f infra/compose.local-e2e.yml down -v
+          docker compose -f infra/compose.local-e2e.yml up -d --wait --wait-timeout 300
+          bash scripts/healthcheck.sh --e2e
+
       - name: k6 smoke (chat streams, sync, gateway burst)
         run: |
           for s in chat-stream sync gateway-burst; do
-            docker run --rm --network layerflow-e2e_default -v "$PWD/tools/loadtest:/scripts:ro" grafana/k6:2.4.0 run \
+            docker run --rm --user "$(id -u):$(id -g)" --network layerflow-e2e_default -v "$PWD/tools/loadtest:/scripts" grafana/k6:2.4.0 run \
               -e BASE_URL=http://web:3000 -e MAILPIT_URL=http://mailpit:8025 \
+              -e RESULTS_DIR=/scripts/results \
               -e VUS=3 -e DURATION=20s -e TOKENS=50 -e ITERATIONS=30 "/scripts/$s.js"
           done
+
+      # The scenarios added for the KVM 8 suite. Not blocking yet: they were
+      # written without a Docker daemon to try them on, so a red run here may
+      # be a wrong assumption in the script, not a bug in the product. Once this
+      # step has been green for a while, delete `continue-on-error`.
+      - name: k6 smoke (coding sessions, agent queue)
+        continue-on-error: true
+        run: |
+          tools/loadtest/run.sh --smoke coding-sessions
+          tools/loadtest/run.sh --smoke agents-queue
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            ${{ runner.temp }}/acceptance/*.json
+            tools/loadtest/results/*.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Logs on failure
         if: failure()
@@ -164,6 +359,7 @@ jobs:
 
   go-cli:
     name: Go CLI build · vet · test
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -173,7 +369,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: terminal/go.mod
 
       - name: Build
         run: go build ./...
