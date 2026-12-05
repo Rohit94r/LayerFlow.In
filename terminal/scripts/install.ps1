@@ -16,6 +16,9 @@
 # Options:
 #   $env:VERSION   install a specific version, e.g. 0.2.3 (default: latest)
 #   $env:INSTALL_DIR   override the install folder (default: $HOME\.local\bin)
+#   $env:LF_REQUIRE_SIGNATURE = "1"   refuse to install unless checksums.txt has a valid
+#                      cosign signature (needs cosign). Otherwise the signature is
+#                      checked when cosign is installed and skipped when it is not.
 #
 # Examples:
 #   $env:VERSION = "0.2.3"; irm https://layerflow.dev/install.ps1 | iex
@@ -81,20 +84,66 @@ if (-not (Test-Path $zip)) {
     throw "Download failed: $ArchiveUrl"
 }
 
-# ── Verify SHA-256 against the release checksums.txt ───────────────────────
+# ── Fetch checksums.txt ────────────────────────────────────────────────────
+# Saved to disk byte for byte (it also fixes the PS7 Byte[] problem: GoReleaser
+# serves it as application/octet-stream). The signature below is over this file.
+$checksumFile = Join-Path $env:TEMP "lf-checksums-$Version.txt"
 try {
-    # GoReleaser serves checksums.txt as application/octet-stream, so PS7
-    # returns .Content as Byte[]. Decode it to text before splitting.
-    $resp = Invoke-WebRequest -Uri "$Base/checksums.txt" -UseBasicParsing
-    if ($resp.Content -is [byte[]]) {
-        $checksums = [Text.Encoding]::UTF8.GetString($resp.Content) -split "`r?`n"
-    } else {
-        $checksums = ([string]$resp.Content) -split "`r?`n"
-    }
+    Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile $checksumFile -UseBasicParsing
+    $checksums = [IO.File]::ReadAllText($checksumFile) -split "`r?`n"
 } catch {
     Remove-Item -Force $zip -ErrorAction SilentlyContinue
     throw "Could not fetch checksums.txt for v$Version ($_). Refusing to install an unverified binary."
 }
+
+# ── Verify the signature on checksums.txt (cosign, keyless) ────────────────
+# A matching checksum only proves the archive is the one checksums.txt lists;
+# it cannot say who wrote checksums.txt. The release workflow signs it with
+# cosign (Sigstore keyless, bound to its GitHub OIDC identity). When `cosign`
+# is installed the signature is checked and must come from THIS repository's
+# release workflow on a v* tag. Without cosign the check is skipped with a
+# notice (the SHA-256 check below always runs); set $env:LF_REQUIRE_SIGNATURE
+# to "1" to refuse to install without a verified signature.
+$identityRegexp = '^https://github\.com/Rohit94r/LayerFlow\.In/\.github/workflows/release\.yml@refs/tags/v[0-9]'
+$issuer = "https://token.actions.githubusercontent.com"
+$requireSig = ($env:LF_REQUIRE_SIGNATURE -eq "1")
+if (Get-Command cosign -ErrorAction SilentlyContinue) {
+    $bundle = Join-Path $env:TEMP "lf-checksums-$Version.sigstore.json"
+    $haveBundle = $true
+    try {
+        Invoke-WebRequest -Uri "$Base/checksums.txt.sigstore.json" -OutFile $bundle -UseBasicParsing
+    } catch {
+        $haveBundle = $false
+    }
+    if ($haveBundle) {
+        # Windows PowerShell 5.1 turns a native command's stderr into a
+        # terminating error under "Stop": relax it for this one call and judge
+        # by the exit code.
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        & cosign verify-blob --bundle $bundle --certificate-identity-regexp $identityRegexp --certificate-oidc-issuer $issuer $checksumFile *> $null
+        $sigOk = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevEap
+        Remove-Item -Force $bundle -ErrorAction SilentlyContinue
+        if (-not $sigOk) {
+            Remove-Item -Force $zip, $checksumFile -ErrorAction SilentlyContinue
+            throw "The signature on checksums.txt for v$Version is INVALID. Refusing to install."
+        }
+        Write-Host "  Signature verified (cosign: signed by the LayerFlow release workflow)." -ForegroundColor Green
+    } elseif ($requireSig) {
+        Remove-Item -Force $zip, $checksumFile -ErrorAction SilentlyContinue
+        throw "No signature is published for v$Version and LF_REQUIRE_SIGNATURE=1. Refusing to install."
+    } else {
+        Write-Host "  No signature published for v$Version (releases before signing was added have none); relying on the SHA-256 check." -ForegroundColor Yellow
+    }
+} elseif ($requireSig) {
+    Remove-Item -Force $zip, $checksumFile -ErrorAction SilentlyContinue
+    throw "LF_REQUIRE_SIGNATURE=1 but cosign is not installed (https://docs.sigstore.dev/cosign/system_config/installation/)."
+} else {
+    Write-Host "  cosign not found: skipping the signature check (the SHA-256 check still runs)." -ForegroundColor DarkGray
+}
+
+# ── Verify SHA-256 against the release checksums.txt (mandatory) ───────────
 # Fail closed: nothing is installed unless the archive matches the published checksum.
 $want = ($checksums | Where-Object { $_ -match "\s+$([regex]::Escape($Archive))\s*$" } | Select-Object -First 1) -split "\s+" | Select-Object -First 1
 if (-not $want) {
@@ -106,6 +155,7 @@ if ($actual -ne $want.ToLowerInvariant()) {
     Remove-Item -Force $zip -ErrorAction SilentlyContinue
     throw "Checksum verification FAILED for $Archive. Expected $want, got $actual. Aborting to keep your system safe."
 }
+Remove-Item -Force $checksumFile -ErrorAction SilentlyContinue
 Write-Host "  Checksum verified." -ForegroundColor Green
 
 # ── Install ────────────────────────────────────────────────────────────────

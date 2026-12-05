@@ -12,11 +12,31 @@ on:
 permissions:
   contents: read
 
+# SIGNING. checksums.txt is signed with cosign KEYLESS (Sigstore), using this
+# workflow's GitHub OIDC identity. Why cosign and not minisign:
+#   - there is no private key to generate, store, back up, rotate or leak: the
+#     signature proves "this exact file was produced by release.yml of
+#     Rohit94r/LayerFlow.In on a v* tag", which is the claim users care about;
+#   - minisign would need a long-lived secret in this repo's settings, and a
+#     leaked key signs malware as us until someone notices;
+#   - verification needs one command and pins the identity (see install.sh).
+# Trade-offs, accepted: the repository name and tag are written to the PUBLIC
+# Rekor transparency log (the source stays private; only the name is visible),
+# and verifying needs `cosign` installed. Because of that last point
+# install.sh / install.ps1 verify the signature when cosign is present and
+# only warn when it is not; the SHA-256 check against checksums.txt is always
+# mandatory. Set LF_REQUIRE_SIGNATURE=1 to make the signature mandatory too.
+
 jobs:
   goreleaser:
     name: Build · publish to layerflow-releases
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # Keyless signing: the job asks GitHub for an OIDC token, Sigstore's
+      # Fulcio turns it into a short-lived certificate for this workflow.
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,3 +58,35 @@ jobs:
           workdir: terminal
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+
+      # GoReleaser has uploaded the archives and checksums.txt to the public
+      # release. Sign that same file (terminal/dist/checksums.txt is the byte-
+      # for-byte copy that was uploaded) and attach the Sigstore bundle
+      # (signature + certificate + transparency-log proof) next to it.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Sign checksums.txt (cosign, keyless)
+        working-directory: terminal/dist
+        run: cosign sign-blob --yes --bundle checksums.txt.sigstore.json checksums.txt
+
+      # Prove the bundle verifies against the identity install.sh pins, before
+      # anyone downloads it.
+      - name: Verify the signature
+        working-directory: terminal/dist
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          cosign verify-blob \
+            --bundle checksums.txt.sigstore.json \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            checksums.txt
+
+      - name: Attach the signature to the release
+        working-directory: terminal/dist
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" checksums.txt.sigstore.json --repo Rohit94r/layerflow-releases --clobber
