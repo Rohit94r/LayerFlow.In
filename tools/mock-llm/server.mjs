@@ -216,6 +216,14 @@ function checkAuth(req, res, apiKey) {
   return false;
 }
 
+/**
+ * Ring buffer of the chat requests the mock received (what the app really sent:
+ * system prompt, messages, tools), for E2E assertions such as "the repository
+ * chunk reached the model". GET /_requests?limit=N, DELETE /_requests.
+ */
+const RECEIVED_MAX = 200;
+const received = [];
+
 async function handleChat(req, res, cfg) {
   let body;
   try {
@@ -226,6 +234,8 @@ async function handleChat(req, res, cfg) {
   if (!Array.isArray(body?.messages) || body.messages.length === 0) {
     return openAiError(res, 400, "'messages' must be a non-empty array.");
   }
+  received.push({ at: new Date().toISOString(), model: body.model ?? null, stream: !!body.stream, messages: body.messages, tools: body.tools ?? null });
+  if (received.length > RECEIVED_MAX) received.shift();
   const model = typeof body.model === "string" && body.model ? body.model : cfg.models[0];
   const turn = planTurn(body.messages);
 
@@ -363,6 +373,14 @@ export function createHandler(cfg) {
     try {
       if (req.method === "GET" && (route === "/health" || route === "/")) {
         return json(res, 200, { status: "ok", service: "mock-llm" });
+      }
+      if (route === "/_requests") {
+        if (req.method === "DELETE") {
+          received.length = 0;
+          return json(res, 200, { cleared: true });
+        }
+        const limit = Math.max(1, Math.min(RECEIVED_MAX, Number(url.searchParams.get("limit") ?? RECEIVED_MAX)));
+        return json(res, 200, { requests: received.slice(-limit) });
       }
       if (!checkAuth(req, res, cfg.apiKey)) return;
       if (req.method === "GET" && route === "/models") {

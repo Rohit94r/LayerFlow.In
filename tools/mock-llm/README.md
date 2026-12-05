@@ -26,6 +26,7 @@ docker run --rm -p 4010:4010 -e MOCK_API_KEY=sk-mock layerflow/mock-llm
 | GET | `/v1/models` | ids from `MOCK_MODELS` |
 | POST | `/v1/chat/completions` | non-stream, or SSE with `"stream": true` |
 | POST | `/v1/embeddings` | deterministic vectors, `MOCK_EMBED_DIM` wide |
+| GET / DELETE | `/_requests?limit=N` | the last 200 chat requests the mock received (`messages`, `tools`, `model`), no auth; DELETE clears. For E2E assertions on what the app really sent (system prompt, injected context) |
 
 The `/v1` prefix is optional. Any model id is accepted.
 
