@@ -9,7 +9,7 @@
 //   [[tool:write_file {"path":"a.txt","content":"hi\n"}]]
 //   [[tool:run_command {"command":"echo ok"}]]
 //   [[parallel]]          emit every [[tool:...]] in ONE turn (default: one per turn)
-//   [[reply:any text]]    reply with exactly this text
+//   [[reply:any text]]    reply with exactly this text (first turn only; agent loops get a plain answer next)
 //   [[echo:system]]       reply with the system prompt (to assert injected context)
 //   [[echo:user]]         reply with the last user message
 //   [[tokens:200]]        reply with exactly 200 words (load tests)
@@ -176,8 +176,13 @@ export function planTurn(messages) {
     return turn;
   }
 
-  // 3. Plain replies.
-  if (mk.reply !== undefined) {
+  // 3. Plain replies. A [[reply:..]] answers the first turn only: an agent that
+  // loops (text TOOL_CALL protocol) gets a plain final answer on the next turn
+  // instead of the same reply forever.
+  const answered = after.some((m) => m?.role === "assistant");
+  if (mk.reply !== undefined && answered) {
+    turn.content = "Mock agent: done. The tool result was received.";
+  } else if (mk.reply !== undefined) {
     turn.content = mk.reply;
   } else if (mk.echo === "system") {
     turn.content = systemText ? systemText.slice(0, 4000) : "(no system prompt)";

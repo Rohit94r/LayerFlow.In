@@ -63,7 +63,7 @@ DODO_PRODUCT_PRO=pdt_e2e_pro
 DODO_PRODUCT_MAX=pdt_e2e_max
 WORKER_CONCURRENCY=4
 WORKER_HEALTH_PORT=$P_WORKER
-AGENT_RUN_STALE_MINUTES=${E2E_AGENT_RUN_STALE_MINUTES:-15}
+AGENT_RUN_STALE_MINUTES=${E2E_AGENT_RUN_STALE_MINUTES:-1}
 NEXT_TELEMETRY_DISABLED=1
 EOF
   # The two test-only knobs are refused by the app when NODE_ENV=production, so
@@ -80,12 +80,19 @@ run_with_env() { # name, nodeenv, cwd, command...
   local name="$1" nodeenv="$2" cwd="$3"; shift 3
   local vars=()
   while IFS= read -r line; do [ -n "$line" ] && vars+=("$line"); done < <(app_env "$nodeenv")
-  ( cd "$cwd" && env -i HOME="$D/home" PATH="$PATH" "${vars[@]}" "$@" >>"$D/logs/$name.log" 2>&1 &
-    echo $! >"$D/pids/$name.pid" )
+  # exec: the pid file holds the real process, and no wrapper shell keeps the
+  # caller's stdout/stderr open (a caller reading our output would hang).
+  ( cd "$cwd" && exec env -i HOME="$D/home" PATH="$PATH" "${vars[@]}" "$@" ) >>"$D/logs/$name.log" 2>&1 </dev/null &
+  echo $! >"$D/pids/$name.pid"
 }
 
 wait_http() { # url, seconds
-  for _ in $(seq 1 "$2"); do curl -fsS -o /dev/null "$1" 2>/dev/null && return 0; sleep 1; done
+  local code
+  for _ in $(seq 1 "$2"); do
+    code="$(curl -s -o /dev/null --max-time 3 -w '%{http_code}' "$1" 2>/dev/null || true)"
+    [ -n "$code" ] && [ "$code" != "000" ] && return 0 # any HTTP answer (a 401 is "up")
+    sleep 1
+  done
   echo "timeout waiting for $1" >&2; return 1
 }
 
@@ -110,8 +117,8 @@ cmd_build() {
   ( cd "$ROOT" && pnpm install --frozen-lockfile >/dev/null && pnpm --filter @layerflow/api build >/dev/null )
   ( cd "$ROOT/apps/web" && env -i HOME="$HOME" PATH="$PATH" NEXT_PUBLIC_API_URL="http://localhost:$P_WEB" NEXT_TELEMETRY_DISABLED=1 \
       DOTENV_CONFIG_PATH="$D/no-such-env-file" npx next build )
-  ( cd "$ROOT/terminal" && go build -o "$D/lf" ./cmd/lf )
-  echo "built: api dist, web .next, $D/lf"
+  ( cd "$ROOT/terminal" && go build -o "$ROOT/terminal/bin/lf" ./cmd/lf )
+  echo "built: api dist, web .next, terminal/bin/lf"
 }
 
 cmd_up() {
@@ -124,13 +131,14 @@ cmd_up() {
     || "$PGBIN/createdb" -h 127.0.0.1 -p "$P_PG" -U lf layerflow
   "$PGBIN/psql" -h 127.0.0.1 -p "$P_PG" -U lf layerflow -qc "create extension if not exists vector"
   # Redis: no persistence
-  nohup redis-server --port "$P_REDIS" --save "" --appendonly no --bind 127.0.0.1 --dir "$D" >"$D/logs/redis.log" 2>&1 &
+  nohup redis-server --port "$P_REDIS" --save "" --appendonly no --bind 127.0.0.1 --dir "$D" >"$D/logs/redis.log" 2>&1 </dev/null &
   echo $! >"$D/pids/redis.pid"
   # mock-llm (http + https with a throwaway CA the app processes trust)
   mkdir -p "$D/certs"
   run_mock
   # mail sink with Mailpit's HTTP API shape
-  ( SMTP_PORT=$P_SMTP HTTP_PORT=$P_MAIL nohup node "$ROOT/tools/e2e/mini-mail.mjs" >"$D/logs/mail.log" 2>&1 & echo $! >"$D/pids/mail.pid" )
+  SMTP_PORT=$P_SMTP HTTP_PORT=$P_MAIL nohup node "$ROOT/tools/e2e/mini-mail.mjs" >"$D/logs/mail.log" 2>&1 </dev/null &
+  echo $! >"$D/pids/mail.pid"
   wait_http "http://127.0.0.1:$P_MOCK/health" 30
   wait_http "http://127.0.0.1:$P_MAIL/api/v1/messages" 15
   # migrations
@@ -148,9 +156,9 @@ cmd_up() {
 }
 
 run_mock() {
-  ( cd "$ROOT/tools/mock-llm" && env -i HOME="$D/home" PATH="$PATH" PORT=$P_MOCK MOCK_TLS_PORT=$P_MOCK_TLS MOCK_CERT_DIR="$D/certs" \
-      MOCK_API_KEY=sk-mock-e2e MOCK_MODELS=mock-chat,mock-coder,kimi-k2 \
-      nohup node server.mjs >"$D/logs/mock.log" 2>&1 & echo $! >"$D/pids/mock.pid" )
+  ( cd "$ROOT/tools/mock-llm" && exec env -i HOME="$D/home" PATH="$PATH" PORT=$P_MOCK MOCK_TLS_PORT=$P_MOCK_TLS MOCK_CERT_DIR="$D/certs" \
+      MOCK_API_KEY=sk-mock-e2e MOCK_MODELS=mock-chat,mock-coder,kimi-k2 node server.mjs ) >"$D/logs/mock.log" 2>&1 </dev/null &
+  echo $! >"$D/pids/mock.pid"
 }
 
 start_web() {
@@ -176,6 +184,7 @@ case "${1:-}" in
   kill-worker) kill -9 "$(cat "$D/pids/worker.pid")" 2>/dev/null || true; rm -f "$D/pids/worker.pid" ;;
   start-worker) start_worker ;;
   restart-web) stop_pid web; start_web ;;
+  restart-mock) stop_pid mock; run_mock ;;
   restart-worker) stop_pid worker; start_worker ;;
   env) app_env "${2:-development}" ;;
   *) echo "usage: $0 build|up|down|restart-worker|kill-worker|start-worker|env" >&2; exit 2 ;;

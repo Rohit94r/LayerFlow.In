@@ -88,6 +88,9 @@ bash scripts/healthcheck.sh --e2e
 docker compose -f infra/compose.local-e2e.yml down -v
 ```
 
+No Docker? `bash tools/e2e/native-stack.sh build && bash tools/e2e/native-stack.sh up` runs
+the same stack as native processes ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §1.11).
+
 The V1 acceptance scenario runs against that stack; see
 [`docs/V1-PLAN.md`](docs/V1-PLAN.md) §5–6.
 

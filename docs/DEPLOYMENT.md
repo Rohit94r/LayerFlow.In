@@ -301,6 +301,35 @@ Model spend is the one cost that can run away. The layers, cheapest first:
   `[[tokens:200]]`, `[[error:429]]`, …) script its replies. Load tests:
   [`tools/loadtest/README.md`](../tools/loadtest/README.md). Benchmark:
   [`tools/bench/README.md`](../tools/bench/README.md).
+- **Laptop without Docker (native stack)**: `tools/e2e/native-stack.sh` runs the
+  same stack as plain processes (Postgres via `initdb` on :55440, Redis on :6394
+  with no persistence, the API on :8797, the worker, the Next.js production
+  build on :3310, the mock LLM on :4310/:4343, a mail sink on :8325) under one
+  scratch directory (`LF_E2E_DIR`, default `/tmp/lf-e2e-native`). Every process
+  starts with `env -i` and an explicit env, so `apps/api/.env` is never read.
+
+  ```bash
+  bash tools/e2e/native-stack.sh build && bash tools/e2e/native-stack.sh up
+  E2E_NATIVE=1 LF_E2E_DIR=/tmp/lf-e2e-native \
+    node tools/e2e/acceptance.mjs terminal/bin/lf /tmp/lf-e2e-scratch   # whole customer journey, J1-J13
+  bash tools/e2e/native-stack.sh down                                   # removes the scratch dir
+  ```
+
+  Needs Homebrew `postgresql@17` + pgvector, `redis-server`, node 22+, pnpm, go,
+  openssl and python3. Other subcommands: `restart-worker`, `kill-worker`,
+  `start-worker`, `restart-web`, `restart-mock`, `env`. The browser sweep
+  (`apps/web/e2e/stack/sweep.spec.ts`) runs against it with
+  `E2E_BASE_URL=http://localhost:3310 E2E_MAILPIT_URL=http://localhost:8325`.
+
+  Test-only knobs the native stack uses. All are default-off, are ignored or
+  refused with `NODE_ENV=production`, and must never be set on a real deployment:
+
+  | Knob | Effect |
+  |---|---|
+  | `E2E_SSRF_ALLOW_HOSTS=127.0.0.1:4399` | the SSRF guard lets exactly these `ip:port` literals through (the local test site for the Website Monitor). The API refuses to start with it set in production. |
+  | `DODO_PAYMENTS_BASE_URL=http://127.0.0.1:9` | the Dodo client talks to this URL (a dead port, to prove billing fails cleanly). Refused in production. |
+  | `LF_NO_KEYRING=1` (CLI) | `lf` keeps its key in the config file under `$HOME`/`XDG_CONFIG_HOME` and never touches the OS keyring. |
+  | mock-llm `GET/DELETE /_requests` | the mock records what the app sent it, so a test can assert on the system context. |
 - **Staging on a box**: the same compose file with `COMPOSE_PROFILES=staging`
   (mailpit catches email; point `SMTP_URL=smtp://mailpit:1025`),
   `LF_HTTP_PORT` / `LF_HTTPS_PORT` / `LF_CADDYFILE` to run beside something else.
