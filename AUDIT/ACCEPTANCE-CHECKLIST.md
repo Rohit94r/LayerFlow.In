@@ -43,7 +43,7 @@ Test runs cited from this session (2026-12-05): API 684/684 (82 files), web 97/9
 | 16 | Streaming and cancellation | VERIFIED | `apps/api/src/test/chat-cancel.test.ts`, `apps/web/lib/services/chat.stream.test.ts` |
 | 17 | Project memory | VERIFIED | `apps/api/src/test/project-memory.test.ts` (includes cross-project leak test) |
 | 18 | Context retrieval and compaction | VERIFIED | Retrieval: `project-context.test.ts`, `memory-search.test.ts`. Compaction (CLI): `terminal/internal/agent/compact_test.go`. Token reduction and answer quality are NOT measured (PRODUCT-V1 §7). |
-| 19 | Web-to-terminal continuation | IMPLEMENTED-UNVERIFIED | Server task offer/accept: `apps/api/src/test/tasks.test.ts`. CLI side (`lf tasks`, `lf task accept`) is IN PROGRESS, so the loop is not closed end to end. |
+| 19 | Web-to-terminal continuation | IMPLEMENTED-UNVERIFIED | Server task offer/accept: `apps/api/src/test/tasks.test.ts`. CLI side (`lf tasks`, `lf task accept`, offline event outbox): `terminal/cmd/lf/task_test.go`, `terminal/internal/taskrun/taskrun_test.go`, against a fake server. Not yet run CLI-against-real-API end to end; add it to `tools/e2e/acceptance.mjs`. |
 | 20 | Terminal-to-web synchronization | VERIFIED | `project-context.test.ts`, `sync.test.ts`, `sync-ordering.test.ts`, `terminal/internal/sync/syncer_test.go` |
 | 21 | Task history survives restarts | IMPLEMENTED-UNVERIFIED | Tasks persist in Postgres (migration 0042); no restart test. |
 

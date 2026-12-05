@@ -33,7 +33,7 @@ Application logic is well tested: API 684/684, web 97/97, Go all packages incl. 
 | 6 | Paid benchmark: set the threshold, get budget approval, run with repeat trials, then measure cost per success | #36, #37, #39 | Sets the real plan allowances |
 | 7 | Replace assumptions in `UNIT-ECONOMICS.md` with measured values | #40 | Needs steps 4 and 6 |
 | 8 | Independent security review; add dependency and secret scanning to CI | #29 | Mandatory launch gate; best run on the deployed staging box |
-| 9 | Repository-aware chat: build it or stop advertising it. Finish CLI task wiring (in progress) | #15, #19 | Product scope, not a safety gate; do not claim either until tests exist |
+| 9 | Repository-aware chat: build it or stop advertising it. Add a real-stack acceptance step for CLI task wiring (code done) | #15, #19 | Product scope, not a safety gate; do not claim either until tests exist |
 | 10 | Controlled beta; first customer completes onboarding | #41 | Last by definition |
 
 ## Re-evaluate

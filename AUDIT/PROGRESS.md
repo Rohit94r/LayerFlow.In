@@ -22,7 +22,7 @@ Today's checks: API 684/684, web 97/97, Go all packages incl. `-race`, typecheck
 
 | Item | Owner | Status |
 |---|---|---|
-| CLI task-API wiring (`lf tasks`, `lf task accept`) | TECH | IN PROGRESS, built in parallel. TODO: when merged, add the test path to `ACCEPTANCE-CHECKLIST.md` #19 and re-tally. |
+| CLI task-API wiring (`lf tasks`, `lf task accept`) | TECH | DONE (merged 2026-12-05). Next: an acceptance step that runs `lf task accept -p` against the E2E stack. |
 
 ## Next actions (in order)
 
