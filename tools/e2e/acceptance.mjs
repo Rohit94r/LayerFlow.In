@@ -7,8 +7,7 @@
 //   node tools/e2e/acceptance.mjs <lf binary for this OS> <scratch dir> <lf linux/amd64 binary>
 //
 // Native stack, no Docker (Postgres+pgvector, Redis, API, worker, web production
-// build, mock-llm, a mail sink; see tools/e2e/native-stack.sh and `just run` in
-// AUDIT/E2E-RESULTS.md):
+// build, mock-llm, a mail sink; see tools/e2e/native-stack.sh):
 //   bash tools/e2e/native-stack.sh build && bash tools/e2e/native-stack.sh up
 //   E2E_NATIVE=1 node tools/e2e/acceptance.mjs /tmp/lf-e2e-native/lf <scratch dir>
 //
@@ -1392,11 +1391,14 @@ if (!J11_SECRET || !NATIVE) {
     const r = await A13.c.req("POST", "/api/v1/mcp/servers", { name: `ssrf-${Math.random().toString(36).slice(2, 7)}`, transport: "http", url: target });
     check("J13", `SSRF: MCP server at ${target} is refused`, r.status >= 400 && r.status < 500, `status ${r.status} ${r.text.slice(0, 120)}`);
   }
-  // direct fetch tool: an agent run asking the server to fetch the metadata endpoint
-  const sa = (await A13.c.req("POST", "/api/agents", { name: "Fetcher", systemPrompt: "You fetch pages the user asks for.", modelId: MODEL, tools: ["fetch_url"] })).json?.agent;
-  const fr = await A13.c.req("POST", `/api/agents/${sa.id}/runs`, { input: 'Fetch it. [[reply:TOOL_CALL: fetch_url({"url":"http://169.254.169.254/latest/meta-data/"})]]' });
+  // direct fetch tool: an agent run asking the server to fetch the metadata endpoint.
+  // A fresh account: J3 has used its free daily managed messages by now (20 on the
+  // default-limits CI stack), and a capped run fails before any tool is called.
+  const F13 = await newUser("ssrf");
+  const sa = (await F13.c.req("POST", "/api/agents", { name: "Fetcher", systemPrompt: "You fetch pages the user asks for.", modelId: MODEL, tools: ["fetch_url"] })).json?.agent;
+  const fr = await F13.c.req("POST", `/api/agents/${sa.id}/runs`, { input: 'Fetch it. [[reply:TOOL_CALL: fetch_url({"url":"http://169.254.169.254/latest/meta-data/"})]]' });
   const frRun = await waitFor(async () => {
-    const r = ((await A13.c.req("GET", `/api/agents/${sa.id}/runs`)).json?.runs ?? []).find((x) => x.id === fr.json?.run?.id);
+    const r = ((await F13.c.req("GET", `/api/agents/${sa.id}/runs`)).json?.runs ?? []).find((x) => x.id === fr.json?.run?.id);
     return r && ["succeeded", "failed"].includes(r.status) ? r : null;
   }, { timeoutMs: 60_000, everyMs: 1500 });
   // The refusal is recorded on the run's steps (the mock's second turn is a plain "done").
