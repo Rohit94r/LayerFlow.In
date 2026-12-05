@@ -1,0 +1,3 @@
+# Fingerprints of secrets that already sit in history and have been ROTATED.
+# One per line: <commit>:<file>:<rule>:<line> (from the gitleaks report).
+# Nothing here until a real one has been rotated.

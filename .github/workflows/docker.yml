@@ -111,3 +111,57 @@ jobs:
             ${{ github.ref_type == 'tag' && format('ghcr.io/{0}/layerflow-lf:{1}', env.OWNER, github.ref_name) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Scan what was just published for HIGH and CRITICAL vulnerabilities that
+  # have a fixed version available (--ignore-unfixed: nothing to do about the
+  # rest). Runs after the push, so a red scan does not block the build, but
+  # scripts/deploy.sh pulls `sha-<commit>`: do not deploy a commit whose scan
+  # is red. Accepted findings go in .github/trivyignore, each with a comment
+  # saying why and until when.
+  scan:
+    name: Scan ${{ matrix.image }} (Trivy)
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: layerflow-api
+            tag_expr: sha
+          - image: layerflow-web
+            tag_expr: sha
+          - image: layerflow-lf
+            tag_expr: ref
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.77.0
+    steps:
+      - name: Checkout (for .github/trivyignore)
+        uses: actions/checkout@v4
+
+      # The vulnerability database is ~100 MB: keep it between runs.
+      - name: Cache the Trivy database
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+
+      - name: Trivy
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          # sha-<40 hex> for the app images; the ref (tag or latest) for the CLI image.
+          REF: ${{ matrix.tag_expr == 'sha' && format('sha-{0}', github.sha) || (github.ref_type == 'tag' && github.ref_name || 'latest') }}
+          IMAGE: ghcr.io/rohit94r/${{ matrix.image }}
+        run: |
+          mkdir -p ~/.cache/trivy
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e TRIVY_USERNAME -e TRIVY_PASSWORD -e TRIVY_CACHE_DIR=/cache \
+            -v "$HOME/.cache/trivy:/cache" -v "$PWD/.github/trivyignore:/trivyignore:ro" \
+            "$TRIVY_IMAGE" image --no-progress --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --ignorefile /trivyignore "$IMAGE:$REF"
