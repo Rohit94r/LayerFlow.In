@@ -409,7 +409,6 @@ describe("V1 repository index", () => {
     let sent: Sent[] = [];
     let blobs: Record<string, string>;
     let tree: Array<Record<string, unknown>>;
-    let treeBytes: number | null = null;
 
     const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 
@@ -431,7 +430,6 @@ describe("V1 repository index", () => {
         const blob = url.pathname.match(new RegExp(`^/repos/${repo}/git/blobs/(.+)$`));
         const body = blob ? (blobs[blob[1]!] !== undefined ? { content: b64(blobs[blob[1]!]!), encoding: "base64" } : null) : routes[url.pathname]?.();
         if (body === undefined || body === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } });
-        void treeBytes;
         return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
       };
     }
