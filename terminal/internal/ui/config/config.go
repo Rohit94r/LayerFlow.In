@@ -68,6 +68,9 @@ type Config struct {
 	Mode string `json:"mode,omitempty"`
 	// InitialSessionID is opened when the TUI starts (lf resume).
 	InitialSessionID string `json:"initialSessionId,omitempty"`
+	// InitialPrompt is sent as the first message of a new session when the
+	// TUI starts (lf task accept).
+	InitialPrompt string `json:"initialPrompt,omitempty"`
 }
 
 var current *Config

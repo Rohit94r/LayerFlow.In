@@ -79,6 +79,16 @@ type State struct {
 	Recorder *lfsync.Recorder
 	// AfterTurn runs after each finished run, e.g. to push the journal.
 	AfterTurn func(ctx context.Context)
+
+	// InitialPrompt, when set, is sent as the first message of a new session
+	// as soon as the TUI opens (lf task accept).
+	InitialPrompt string
+	// Observer's callbacks run in addition to the TUI's own for every run
+	// (status, tool results, test runs, turns), e.g. to report a task.
+	Observer agent.Handlers
+	// OnRunStart and OnRunEnd bracket every run of a session.
+	OnRunStart func(sessionID, runID string)
+	OnRunEnd   func(sessionID, runID string, outcome agent.Outcome, err error)
 }
 
 // NewApp builds an *app.App wired to the LayerFlow backend. It makes no
@@ -103,6 +113,7 @@ func NewApp(st *State) *uiapp.App {
 		Mode:        st.Mode.String(),
 
 		InitialSessionID: st.InitialSession,
+		InitialPrompt:    st.InitialPrompt,
 	}
 	uiconfig.Set(cfg)
 
@@ -968,9 +979,21 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 	if mode == tools.ModeBuild && a.st.TestCommand != "" {
 		ag.Verify = &agent.Verifier{Command: a.st.TestCommand, MaxAttempts: a.st.TestMaxAttempts, Run: a.st.TestRunner}
 	}
+	obs := a.st.Observer
+	if a.st.OnRunStart != nil {
+		a.st.OnRunStart(sessionID, runID)
+	}
 	_, outcome, err := ag.RunTask(ctx, msgs, agent.Handlers{
-		OnStatus: func(s agent.Status) { a.sessions.setStatus(sessionID, s) },
+		OnStatus: func(s agent.Status) {
+			a.sessions.setStatus(sessionID, s)
+			if obs.OnStatus != nil {
+				obs.OnStatus(s)
+			}
+		},
 		OnVerify: func(ev agent.VerifyEvent) {
+			if obs.OnVerify != nil {
+				obs.OnVerify(ev)
+			}
 			cur, toolMsg = nil, nil
 			if ev.Repair != "" {
 				// The repair request is part of the conversation the model sees.
@@ -999,6 +1022,9 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 			flush()
 		},
 		OnTurn: func(reply cloud.Message, usage cloud.Usage) {
+			if obs.OnTurn != nil {
+				obs.OnTurn(reply, usage)
+			}
 			m := ensure()
 			setText(m, reply.Content) // the final text is authoritative
 			for _, tc := range reply.ToolCalls {
@@ -1021,6 +1047,9 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 			cur, toolMsg = nil, nil
 		},
 		OnToolResult: func(call cloud.ToolCall, res tools.CallResult) {
+			if obs.OnToolResult != nil {
+				obs.OnToolResult(call, res)
+			}
 			if toolMsg == nil {
 				m, err := a.messages.Create(bg, sessionID, uimsg.CreateMessageParams{Role: uimsg.Tool, Model: uimodels.ModelID(model)})
 				if err != nil {
@@ -1044,6 +1073,9 @@ func (a *agentService) run(ctx context.Context, sessionID, runID, model string, 
 			}
 		},
 	})
+	if a.st.OnRunEnd != nil {
+		a.st.OnRunEnd(sessionID, runID, outcome, err)
+	}
 	if outcome.TestRuns > 0 || outcome.Status != agent.StatusCompleted {
 		a.notice(sessionID, "Run "+outcome.String()+".")
 	}

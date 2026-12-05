@@ -188,6 +188,21 @@ func (a appModel) Init() tea.Cmd {
 		})
 	}
 
+	// lf task accept: start the task's prompt in a new session.
+	if prompt := config.Get().InitialPrompt; prompt != "" && config.Get().InitialSessionID == "" {
+		cmds = append(cmds, func() tea.Msg {
+			ctx := context.Background()
+			s, err := a.app.Sessions.Create(ctx, "Task")
+			if err != nil {
+				return util.InfoMsg{Type: util.InfoTypeError, Msg: "Cannot start the task session: " + err.Error()}
+			}
+			if _, err := a.app.CoderAgent.Run(ctx, s.ID, prompt); err != nil {
+				return util.InfoMsg{Type: util.InfoTypeError, Msg: "Cannot start the task: " + err.Error()}
+			}
+			return dialog.SessionSelectedMsg{Session: s}
+		})
+	}
+
 	// Check if we should show the init dialog
 	cmds = append(cmds, func() tea.Msg {
 		shouldShow, err := config.ShouldShowInitDialog()
