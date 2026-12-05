@@ -320,7 +320,8 @@ function ModelForm({
           </Field>
           <Field label="Minimum plan">
             <Select value={f.minPlan} onChange={(e) => set("minPlan", e.target.value as PlanId)}>
-              {PLAN_IDS.map((p) => (
+              {/* Plans on sale, plus a stored legacy value so it is not silently changed. */}
+              {PLAN_IDS.filter((p) => p !== "team" || f.minPlan === "team").map((p) => (
                 <option key={p} value={p}>
                   {PLAN_LABELS[p]}
                 </option>

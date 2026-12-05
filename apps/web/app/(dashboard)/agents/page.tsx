@@ -7,18 +7,17 @@ import type { AgentTemplate, AgentWithUsage } from "@layerflow/contracts";
 import {
   ArrowRight,
   Bot,
-  Brain,
-  Briefcase,
   Clock,
-  FileCode2,
-  GraduationCap,
+  FileText,
+  Gauge,
+  GitBranch,
   Layers,
   Loader2,
   Minus,
   Play,
   Plus,
+  Search,
   Sparkles,
-  Users,
 } from "@/components/ui/icons";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/page-header";
@@ -26,24 +25,14 @@ import { formatMoney, timeAgo } from "@/lib/data/providers";
 import { agentsService } from "@/lib/services/agents";
 import { cn } from "@/lib/utils";
 
+/** V1 templates. A retired template key falls back to the generic bot. */
 const TEMPLATE_ICONS: Record<string, typeof Bot> = {
   common_assistant: Sparkles,
-  freelancer_pipeline: Briefcase,
-  job_finder: Briefcase,
-  product_finder: Layers,
-  content_creator: FileCode2,
-  startup_research: Sparkles,
-  job_applying: Briefcase,
-  internship_hunter: GraduationCap,
-  linkedin_outreach: Users,
-  research: Brain,
-  scholarship_finder: GraduationCap,
-  content_repurposing: FileCode2,
-  meeting_followup: Clock,
-  teacher_assistant: GraduationCap,
-  student_study: GraduationCap,
-  research_paper: Brain,
-  sales_outreach: Users,
+  repo_monitor: GitBranch,
+  dependency_monitor: Layers,
+  documentation_agent: FileText,
+  website_monitor: Gauge,
+  competitor_audit: Search,
 };
 
 const RUN_STATUS: Record<string, { label: string; className: string }> = {
@@ -333,9 +322,9 @@ export default function AgentsPage() {
 
                   <div className="mt-4 grid grid-cols-3 gap-2">
                     {[
-                      ["Found", agent.metrics.jobsFound],
-                      ["Applied", agent.metrics.jobsApplied],
-                      ["Score", `${agent.metrics.successScore}%`],
+                      ["Runs", agent.runCount],
+                      ["Schedule", agent.schedulingEnabled && agent.scheduleCron ? "On" : "Off"],
+                      ["Last run", agent.lastRunStatus ? (RUN_STATUS[agent.lastRunStatus]?.label ?? agent.lastRunStatus) : "None"],
                     ].map(([label, value]) => (
                       <div key={label} className="rounded-xl bg-surface-2 p-3">
                         <p className="text-sm font-semibold text-ink">{value}</p>

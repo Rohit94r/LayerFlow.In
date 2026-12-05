@@ -102,6 +102,7 @@ export const SETTINGS_TABS = [
   { href: "/settings/keys", label: "Keys" },
   { href: "/settings/models", label: "Models" },
   { href: "/settings/integrations", label: "Integrations" },
+  { href: "/settings/github", label: "GitHub" },
   { href: "/settings/devices", label: "Devices" },
 ] as const;
 

@@ -21,7 +21,6 @@ import {
   type AgentRun,
   type AgentStep,
   type AgentWithUsage,
-  type ApplicationRecord,
   type CancelAgentRunResponse,
   type CreateAgentResponse,
   type CreateAgentRunResponse,
@@ -70,7 +69,6 @@ import {
   type AgentMemoryRow,
   type AgentRow,
   type AgentStepRow,
-  type ApplicationRecordRow,
 } from "../../db/schema/agents";
 import type { AppEnv } from "../../types";
 
@@ -124,6 +122,7 @@ function toAgentDto(row: AgentRow): Agent {
     metrics: safeAgentMetrics(row.metrics),
     isDemo: row.isDemo,
     projectId: row.projectId ?? null,
+    monitorUrls: row.monitorUrls ?? [],
     lastRunAt: iso(row.lastRunAt),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -255,25 +254,6 @@ function toDocumentDto(row: AgentDocumentRow): AgentDocument {
   };
 }
 
-function toApplicationDto(row: ApplicationRecordRow): ApplicationRecord {
-  return {
-    id: row.id,
-    agentId: row.agentId,
-    workspaceId: row.workspaceId,
-    approvalId: row.approvalId,
-    company: row.company,
-    roleTitle: row.roleTitle,
-    location: row.location,
-    jobUrl: row.jobUrl,
-    source: row.source,
-    status: row.status,
-    resumeScore: row.resumeScore,
-    coverLetter: row.coverLetter,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 async function progressDto(
   workspaceId: string,
   agentId: string,
@@ -290,7 +270,6 @@ async function progressDto(
     metrics: agentMetricsSchema.parse(progress.agent.metrics ?? {}),
     timeline: progress.timeline.map(toStepDto),
     pendingApprovals: progress.pendingApprovals.map(toApprovalDto),
-    applications: progress.applications.map(toApplicationDto),
     memories: progress.memories.map(toMemoryDto),
     documents: progress.documents.map(toDocumentDto),
   };
@@ -392,6 +371,7 @@ agentsRouter.post("/", async (c) => {
     metrics: body.metrics,
     permissions: body.permissions ?? [],
     projectId: body.projectId,
+    monitorUrls: body.monitorUrls,
   });
   const response: CreateAgentResponse = { agent: toAgentDto(agent) };
   return c.json(response, 201);

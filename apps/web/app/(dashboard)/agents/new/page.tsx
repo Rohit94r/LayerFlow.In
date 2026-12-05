@@ -30,13 +30,14 @@ export default async function NewAgentPage({
 
   const projectId = typeof params.projectId === "string" ? params.projectId : null;
 
-  const [templateRes, toolRes, models, project] = await Promise.all([
+  const [templateRes, toolRes, models, project, projects] = await Promise.all([
     agentsService.templatesServer().catch(() => null),
     agentsService.toolsServer().catch(() => null),
     modelService.listModels().catch(() => []),
     // ?projectId= from the project page: attach the new agent to it. An
     // unknown or foreign id resolves to null and the agent stays unattached.
     projectId ? workspaceService.getProject(projectId).catch(() => null) : Promise.resolve(null),
+    workspaceService.listProjects().catch(() => []),
   ]);
 
   const templates = templateRes?.templates ?? [];
@@ -54,6 +55,7 @@ export default async function NewAgentPage({
       mode="create"
       defaultTemplateKey={templateKey}
       project={project ? { id: project.id, name: project.name } : null}
+      projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       templates={templates}
       tools={tools}
       models={models.map((m) => ({

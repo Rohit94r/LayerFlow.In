@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/layerflow/terminal/internal/agent"
+	"github.com/layerflow/terminal/internal/checkpoints"
 	"github.com/layerflow/terminal/internal/cloud"
 	"github.com/layerflow/terminal/internal/session"
 	"github.com/layerflow/terminal/internal/storage"
@@ -100,6 +102,7 @@ func newTestEnv(t *testing.T, turns ...[]string) *testEnv {
 		ProjectID:    "proj_1",
 		ProjectName:  "Demo",
 		SystemPrompt: "SYSTEM PROMPT",
+		Checkpoints:  checkpoints.New(db),
 	})
 	return &testEnv{app: app, store: store, root: root, session: sess.ID, gw: gw}
 }
@@ -268,6 +271,248 @@ func TestReadsInsideRootDoNotAsk(t *testing.T) {
 	last := e.gw.requests[1]["messages"].([]any)
 	if c := last[len(last)-1].(map[string]any)["content"]; !strings.Contains(fmt.Sprint(c), "alpha") {
 		t.Errorf("tool result = %v", c)
+	}
+}
+
+// SetMode("plan") makes the next run read-only: only read tools are sent and
+// a write is refused without asking; "build" restores the full tool set.
+func TestPlanModeAppliesToNextRun(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "write_file", `{"path":"x.txt","content":"x"}`), usage},
+		[]string{text("Plan: …"), usage},
+		[]string{text("ok"), usage},
+	)
+	asked := e.answer(t, permission.ActionAllow)
+	svc := e.app.CoderAgent
+	if svc.Mode() != "build" {
+		t.Fatalf("default mode = %q", svc.Mode())
+	}
+	if err := svc.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t, "plan x")
+	if _, err := os.Stat(filepath.Join(e.root, "x.txt")); !os.IsNotExist(err) {
+		t.Fatal("plan mode wrote a file")
+	}
+	if len(*asked) != 0 {
+		t.Errorf("plan mode asked %d time(s)", len(*asked))
+	}
+	toolNames := func(req map[string]any) string {
+		var names []string
+		for _, raw := range req["tools"].([]any) {
+			names = append(names, raw.(map[string]any)["function"].(map[string]any)["name"].(string))
+		}
+		return strings.Join(names, ",")
+	}
+	if got := toolNames(e.gw.requests[0]); strings.Contains(got, "write_file") || strings.Contains(got, "run_command") {
+		t.Errorf("plan run offered %s", got)
+	}
+
+	if err := svc.SetMode("build"); err != nil || svc.Mode() != "build" {
+		t.Fatalf("SetMode(build): %v", err)
+	}
+	e.run(t, "now build")
+	if got := toolNames(e.gw.requests[2]); !strings.Contains(got, "write_file") {
+		t.Errorf("build run tools = %s", got)
+	}
+	if err := svc.SetMode("nonsense"); err == nil {
+		t.Error("SetMode accepted an unknown mode")
+	}
+}
+
+// /undo in the TUI reverts the last run's writes through the checkpoints
+// saved during the run.
+func TestUndoRevertsLastRun(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "edit_file", `{"path":"a.txt","edits":[{"old":"one","new":"two"}]}`), usage},
+		[]string{text("Edited."), usage},
+	)
+	if err := os.WriteFile(filepath.Join(e.root, "a.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.answer(t, permission.ActionAllow)
+	e.run(t, "edit a")
+	if data, _ := os.ReadFile(filepath.Join(e.root, "a.txt")); string(data) != "two\n" {
+		t.Fatalf("a.txt = %q", data)
+	}
+	summary, err := e.app.CoderAgent.Undo(context.Background(), e.session, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(e.root, "a.txt")); string(data) != "one\n" {
+		t.Errorf("a.txt after undo = %q", data)
+	}
+	if !strings.Contains(summary, "reverted a.txt") || !strings.Contains(summary, "run_command") {
+		t.Errorf("summary = %q", summary)
+	}
+	if _, err := e.app.CoderAgent.Undo(context.Background(), e.session, false); err == nil {
+		t.Error("a second undo found something to undo")
+	}
+}
+
+// seedConversation stores a finished exchange that touched app.go.
+func (e *testEnv) seedConversation(t *testing.T, goal string, padding int) {
+	t.Helper()
+	ctx := context.Background()
+	tc := cloud.ToolCall{ID: "w1", Type: "function"}
+	tc.Function.Name = "write_file"
+	tc.Function.Arguments = `{"path":"app.go","content":"package app"}`
+	for i, m := range []*session.Message{
+		{Role: "user", Content: goal},
+		{Role: "assistant", Content: "", ToolCalls: []cloud.ToolCall{tc}},
+		{Role: "tool", Content: "wrote app.go", ToolCallID: "w1"},
+		{Role: "assistant", Content: "Done. " + strings.Repeat("detail ", padding)},
+	} {
+		m.SessionID, m.CreatedAt = e.session, int64(1000+i)
+		if err := e.store.AddMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// /compact: the summary is stored as a marked message, History restarts from
+// it (keeping the goal and file paths), the next run sends only system +
+// summary + the new prompt, and the user still sees the old messages.
+func TestSummarizeReplacesHistory(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{text("## Goal\nGreeter.\n## Next steps\nAdd tests."), usage},
+		[]string{text("Continuing."), usage},
+	)
+	e.seedConversation(t, "Build a greeter in app.go", 0)
+	ctx := context.Background()
+	events := e.app.CoderAgent.Subscribe(ctx)
+
+	if err := e.app.CoderAgent.Summarize(ctx, e.session); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if ev.Payload.Type != uiagent.AgentEventTypeSummarize || !ev.Payload.Done {
+			t.Errorf("event = %+v", ev.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no summarize event")
+	}
+	if _, ok := e.gw.requests[0]["tools"]; ok {
+		t.Error("compaction request offered tools")
+	}
+
+	hist, err := History(ctx, e.store, e.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 1 || hist[0].Role != "user" || !strings.HasPrefix(hist[0].Content, "Summary of the earlier part") {
+		t.Fatalf("history after compaction = %+v", hist)
+	}
+	for _, want := range []string{"Build a greeter in app.go", "- app.go", "## Next steps"} {
+		if !strings.Contains(hist[0].Content, want) {
+			t.Errorf("summary lost %q: %s", want, hist[0].Content)
+		}
+	}
+
+	e.run(t, "add a farewell too")
+	msgs := e.gw.requests[1]["messages"].([]any)
+	if len(msgs) != 3 {
+		t.Fatalf("run after compaction sent %d messages, want system+summary+prompt", len(msgs))
+	}
+	if c := msgs[1].(map[string]any)["content"].(string); !strings.Contains(c, "Greeter.") {
+		t.Errorf("second message = %q", c)
+	}
+	list, _ := e.app.Messages.List(ctx, e.session)
+	if len(list) < 6 || !strings.Contains(list[4].Content().String(), "Session compacted") {
+		t.Errorf("UI messages = %d (summary shown: %v)", len(list), len(list) > 4 && strings.Contains(list[4].Content().String(), "compacted"))
+	}
+}
+
+// A run whose history passes 70% of the context window compacts first: the
+// first request is the (tool-less) summary, the agent then runs from it, and
+// the stored history keeps the new exchange after the summary.
+func TestAutoCompactionAtThreshold(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{text("## Goal\nGreeter."), usage},
+		[]string{text("Here you go."), usage},
+		[]string{text("Still here."), usage},
+	)
+	e.app.CoderAgent.(*agentService).st.ContextWindow = 1000 // ~2800 chars
+	e.seedConversation(t, "Build a greeter in app.go", 500)  // ~3500 chars
+
+	ev := e.run(t, "next step")
+	if ev.Message.Content().String() != "Here you go." {
+		t.Fatalf("final = %+v", ev.Message)
+	}
+	if _, ok := e.gw.requests[0]["tools"]; ok {
+		t.Fatal("first request was not the compaction")
+	}
+	msgs := e.gw.requests[1]["messages"].([]any)
+	if len(msgs) != 3 || !strings.Contains(msgs[1].(map[string]any)["content"].(string), "Build a greeter in app.go") {
+		t.Fatalf("agent request after auto-compaction = %v", msgs)
+	}
+	if last := msgs[2].(map[string]any); last["role"] != "user" || last["content"] != "next step" {
+		t.Errorf("last message = %v", last)
+	}
+
+	hist, _ := History(context.Background(), e.store, e.session)
+	if len(hist) != 3 || hist[1].Content != "next step" || hist[2].Content != "Here you go." {
+		t.Fatalf("history after auto-compaction = %+v", hist)
+	}
+	// Now well under the threshold: the next run does not compact again.
+	e.run(t, "thanks")
+	if _, ok := e.gw.requests[2]["tools"]; !ok {
+		t.Error("compacted again below the threshold")
+	}
+}
+
+// TUI verification: failing tests become a repair request in the
+// conversation (and in the model's history); passing tests and the final
+// status are notices the user sees but the model never gets.
+func TestRunVerifiesAndRepairs(t *testing.T) {
+	e := newTestEnv(t,
+		[]string{toolCall("c1", "write_file", `{"path":"a.go","content":"1"}`), usage},
+		[]string{text("Done."), usage},
+		[]string{toolCall("c2", "write_file", `{"path":"a.go","content":"2"}`), usage},
+		[]string{text("Fixed."), usage},
+	)
+	e.answer(t, permission.ActionAllowSession)
+	runs := 0
+	svc := e.app.CoderAgent.(*agentService)
+	svc.st.TestCommand = "go test ./..."
+	svc.st.TestRunner = func(context.Context, string) agent.TestRun {
+		runs++
+		return agent.TestRun{Passed: runs > 1, Output: "--- FAIL: TestA"}
+	}
+	ev := e.run(t, "write a")
+	if ev.Message.Content().String() != "Fixed." || runs != 2 {
+		t.Fatalf("final = %q, test runs = %d", ev.Message.Content().String(), runs)
+	}
+	rows, _ := e.store.GetMessages(context.Background(), e.session, 0)
+	var notices []string
+	repair := false
+	for _, r := range rows {
+		if r.Kind == session.KindNotice {
+			notices = append(notices, r.Content)
+		}
+		if r.Role == "user" && strings.Contains(r.Content, "--- FAIL: TestA") {
+			repair = true
+		}
+	}
+	if !repair || len(notices) != 2 || !strings.Contains(notices[1], "completed — tests pass") {
+		t.Errorf("repair stored = %v, notices = %q", repair, notices)
+	}
+	hist, _ := History(context.Background(), e.store, e.session)
+	for _, m := range hist {
+		if strings.Contains(m.Content, "Tests pass") {
+			t.Error("a notice reached the model's history")
+		}
+	}
+}
+
+// The TUI run sets the session status (shown in the session picker).
+func TestRunStoresSessionStatus(t *testing.T) {
+	e := newTestEnv(t, []string{text("Hi."), usage})
+	e.run(t, "hello")
+	s, err := e.app.Sessions.Get(context.Background(), e.session)
+	if err != nil || s.Status != "completed" {
+		t.Errorf("session = %+v, %v", s, err)
 	}
 }
 

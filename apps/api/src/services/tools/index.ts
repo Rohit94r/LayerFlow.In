@@ -16,6 +16,11 @@
 import "../agents/tools";
 import "../agents/delegation";
 import "../business/tools";
+// V1 developer monitors: read-only GitHub, package registries, feeds, websites.
+import "./github";
+import "./registries";
+import "./feeds";
+import "./website";
 
 export {
   executeTool,

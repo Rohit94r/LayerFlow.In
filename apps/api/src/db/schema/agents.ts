@@ -66,22 +66,11 @@ export const agents = pgTable(
       >()
       .notNull()
       .default("custom"),
-    templateKey: text("template_key").$type<
-      | "job_applying"
-      | "internship_hunter"
-      | "linkedin_outreach"
-      | "research"
-      | "scholarship_finder"
-      | "startup_research"
-      | "content_repurposing"
-      | "meeting_followup"
-      | "common_assistant"
-      | "freelancer_pipeline"
-      | "job_finder"
-      | "product_finder"
-      | "content_creator"
-      | null
-    >(),
+    /**
+     * A V1 template key (services/agents/templates.ts), or a retired one on an
+     * agent created before V1 — those run as a general assistant.
+     */
+    templateKey: text("template_key"),
     goal: text("goal"),
     systemPrompt: text("system_prompt").notNull(),
     /** Model id from the registry; null -> cheapest usable model. */
@@ -102,6 +91,11 @@ export const agents = pgTable(
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     /** V1 shared context: the project this agent works for (null = workspace-wide). */
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /**
+     * Website Monitor: the only URLs `website_check` may fetch for this agent
+     * (at most 10, http/https, still SSRF-guarded on every request).
+     */
+    monitorUrls: text("monitor_urls").array().notNull().default([]),
     ...timestamps,
   },
   (t) => [
@@ -175,6 +169,19 @@ export const agentRuns = pgTable(
     cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
     /** Claimed before the summary email is sent, so a run emails once. */
     emailSentAt: timestamp("email_sent_at", { withTimezone: true }),
+    /**
+     * Scheduled runs only: `<agentId>:<fire time ms>`. Unique, so a scheduler
+     * fire delivered twice creates one run.
+     */
+    occurrenceKey: text("occurrence_key"),
+    /** 1 on the first try; a transient failure re-queues the run once (attempt 2). */
+    attempt: integer("attempt").notNull().default(1),
+    /** Set when the run failed for good (after its retry, or on a permanent error). */
+    deadLetteredAt: timestamp("dead_lettered_at", { withTimezone: true }),
+    /** Claimed before the in-app notification is written, so a run notifies once. */
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    /** Claimed before the result is posted to the chat thread, so each run posts once. */
+    chatPostedAt: timestamp("chat_posted_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [
@@ -185,6 +192,7 @@ export const agentRuns = pgTable(
     index("ai_agent_runs_status_idx").on(t.status),
     // Phase 2: "show me everything this job did", across all participants.
     index("ai_agent_runs_job_id_idx").on(t.jobId),
+    uniqueIndex("ai_agent_runs_occurrence_key_uq").on(t.occurrenceKey).where(sql`${t.occurrenceKey} IS NOT NULL`),
   ],
 );
 
@@ -447,6 +455,35 @@ export const agentNotifications = pgTable(
     index("agent_notifications_agent_idx").on(t.agentId),
     index("agent_notifications_workspace_status_idx").on(t.workspaceId, t.status),
   ],
+);
+
+/**
+ * One `website_check` result: what a permitted URL answered and a hash of its
+ * body, so the next check can say "changed" and the report can show uptime.
+ */
+export const agentWebsiteSnapshots = pgTable(
+  "agent_website_snapshots",
+  {
+    id: idColumn("aws"),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    runId: text("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
+    url: text("url").notNull(),
+    /** null when the request failed before a response (DNS, timeout, refused). */
+    statusCode: integer("status_code"),
+    up: boolean("up").notNull(),
+    responseMs: integer("response_ms"),
+    /** sha256 of the response body; null when there was no body to hash. */
+    contentHash: text("content_hash"),
+    bytes: integer("bytes"),
+    error: text("error"),
+    ...createdAtOnly,
+  },
+  (t) => [index("agent_website_snapshots_agent_url_idx").on(t.agentId, t.url, t.createdAt)],
 );
 
 export type AgentRow = typeof agents.$inferSelect;

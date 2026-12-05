@@ -110,7 +110,7 @@ func formatTokensAndCost(tokens, contextWindow int64, cost float64) string {
 
 func (m statusCmp) View() string {
 	t := theme.CurrentTheme()
-	help := getHelpWidget()
+	help := getHelpWidget() + modeWidget()
 	status := help
 
 	modelID := config.Get().Agents[config.AgentCoder].Model
@@ -161,6 +161,23 @@ func (m statusCmp) View() string {
 	status += project
 	status += modelWidget
 	return status
+}
+
+// modeWidget shows the agent mode: PLAN (read-only) stands out, BUILD is
+// the quiet default.
+func modeWidget() string {
+	t := theme.CurrentTheme()
+	if config.Get().Mode == "plan" {
+		return styles.Padded().
+			Background(t.Warning()).
+			Foreground(t.Background()).
+			Bold(true).
+			Render("PLAN · read-only")
+	}
+	return styles.Padded().
+		Background(t.BackgroundDarker()).
+		Foreground(t.Text()).
+		Render("BUILD")
 }
 
 // project shows the linked LayerFlow project, or how to link one.

@@ -18,7 +18,6 @@ import {
   agentRuns,
   agents,
   agentSteps,
-  applicationRecords,
   emptyAgentMetrics,
   type AgentApprovalRow,
   type AgentDocumentRow,
@@ -27,7 +26,6 @@ import {
   type AgentRow,
   type AgentRunRow,
   type AgentStepRow,
-  type ApplicationRecordRow,
 } from "../../db/schema/agents";
 import { projects } from "../../db/schema/workspace";
 import { checkAgentSchedule, removeAgentFromQueue, syncAgentSchedule } from "../../jobs/agent-schedules";
@@ -35,7 +33,10 @@ import { AGENTS_PAUSED_MESSAGE, isAgentsPaused } from "../../jobs/platform-flags
 import { enqueue } from "../../jobs/queues";
 import { AppError } from "../../middleware/app-error";
 import { recordActivity } from "../workspace/activity";
+import { assertScheduledAgentSlot, countsAsScheduled, schedulingPlan } from "./limits";
+import { cleanMonitorUrls } from "./monitor-urls";
 import { isServerAgentTool } from "./spec";
+import { AGENT_MARKETPLACE_TEMPLATES } from "./templates";
 
 export const RUN_CANCELLED_MESSAGE = "Cancelled by user.";
 
@@ -84,100 +85,7 @@ function assertValidSchedule(cron: string | null | undefined, tz: string | null 
   if (problem) throw new AppError(400, problem.code, problem.message);
 }
 
-/**
- * `tools` is omitted here on purpose — it is derived from `permissions` in
- * listAgentTemplates so the two can never disagree.
- */
-export const AGENT_MARKETPLACE_TEMPLATES: Array<Omit<AgentTemplate, "tools">> = [
-  {
-    key: "common_assistant",
-    name: "Common Assistant",
-    description: "The everyday helper — research, drafting, summaries, and quick tasks for anyone. Start here.",
-    category: "General",
-    estimatedCost: "~$0.50 per task",
-    expectedOutcome: "A reliable AI worker that researches, drafts, and answers with your saved tools.",
-    defaultSchedule: "On demand",
-    permissions: [
-      { key: "fetch_url", label: "Open pages", description: "Visit and read web pages in a safe sandbox.", category: "Research", mode: "allow_always" },
-    ],
-  },
-  {
-    key: "freelancer_pipeline",
-    name: "Freelance Prospector",
-    description: "Finds freelance gigs and clients, drafts tailored proposals, and tracks follow-ups — built for freelancing, not job boards.",
-    category: "Freelancing",
-    estimatedCost: "$2-$8 per active week",
-    expectedOutcome: "A pipeline of freelance opportunities with proposal drafts and follow-up reminders.",
-    defaultSchedule: "Weekdays at 09:00 and 15:00",
-    permissions: [
-      { key: "fetch_url", label: "Read listings", description: "Open gig and client listings to extract requirements.", category: "Discovery", mode: "allow_always" },
-    ],
-  },
-  {
-    key: "job_finder",
-    name: "Job Finder",
-    description: "Searches job listings, scores fit against your resume, and prepares applications that always wait for your approval.",
-    category: "Career",
-    estimatedCost: "$3-$12 per active search week",
-    expectedOutcome: "A tracked pipeline of matching jobs with approval-ready applications.",
-    defaultSchedule: "Weekdays at 09:00, 13:00, and 18:00",
-    permissions: [
-      { key: "fetch_url", label: "Read job posts", description: "Open job posts and company career pages.", category: "Discovery", mode: "allow_always" },
-    ],
-  },
-  {
-    key: "product_finder",
-    name: "Product Finder",
-    description: "Finds products, suppliers, and leads; compares specs and prices; and builds a shortlist you can act on fast.",
-    category: "Research",
-    estimatedCost: "$2-$8 per scan",
-    expectedOutcome: "A ranked product/supplier shortlist with specs, pricing, and notes.",
-    defaultSchedule: "On demand",
-    permissions: [
-      { key: "fetch_url", label: "Open listings", description: "Open product and supplier listing pages.", category: "Discovery", mode: "allow_always" },
-    ],
-  },
-  {
-    key: "content_creator",
-    name: "Content Creator",
-    description: "Turns your ideas into posts, threads, and newsletters with on-brand drafts ready to publish after your review.",
-    category: "Content",
-    estimatedCost: "$1-$5 per content batch",
-    expectedOutcome: "A reviewable content queue with channel-specific variants.",
-    defaultSchedule: "On demand",
-    permissions: [
-      { key: "fetch_url", label: "Read sources", description: "Open source articles and trend pages.", category: "Research", mode: "allow_always" },
-    ],
-  },
-  {
-    key: "startup_research",
-    name: "Startup Research",
-    description: "Builds company and market maps, competitor signals, and opportunity briefs for founders and freelancers.",
-    category: "Research",
-    estimatedCost: "$3-$12 per scan",
-    expectedOutcome: "A ranked startup list with funding, hiring, and opportunity signals.",
-    defaultSchedule: "Twice weekly",
-    permissions: [
-      { key: "fetch_url", label: "Open company pages", description: "Open company and funding pages.", category: "Research", mode: "allow_always" },
-    ],
-  },
-  {
-    key: "competitor_audit",
-    name: "Competitor Audit",
-    description:
-      "Measures your site against the competitors you name, pulls the real on-page numbers for each, and returns a ranked list of where they beat you — every figure traceable to the page it came from.",
-    category: "Research",
-    estimatedCost: "$0.30-$1.50 per audit",
-    expectedOutcome:
-      "A ranked competitive gap list: who outranks you, on what, and the evidence behind each claim.",
-    defaultSchedule: "On demand",
-    permissions: [
-      { key: "audit_page", label: "Measure a page", description: "Pull real on-page signals — title, meta, canonical, headings, word count, structured data — instead of guessing what a page contains.", category: "Measurement", mode: "allow_always" },
-      { key: "compare_sites", label: "Compare against rivals", description: "Audit your site against up to 12 competitors and get measured gaps in priority order.", category: "Measurement", mode: "allow_always" },
-      { key: "fetch_url", label: "Open pages", description: "Read a page directly when the measured signals are not enough.", category: "Discovery", mode: "allow_always" },
-    ],
-  },
-];
+export { AGENT_MARKETPLACE_TEMPLATES } from "./templates";
 
 function normalizeMetrics(input?: Partial<AgentMetrics> | null): AgentMetricsJson {
   return { ...emptyAgentMetrics, ...(input ?? {}) };
@@ -253,14 +161,20 @@ export async function createAgent(
     metrics?: Partial<AgentMetrics>;
     permissions?: AgentPermissionDefinition[];
     projectId?: string | null;
+    monitorUrls?: string[];
   },
 ): Promise<AgentRow> {
   // Validate before writing anything: a bad cron used to leave an orphan
   // agent behind a 500.
   assertValidSchedule(input.scheduleCron, input.scheduleTz);
   if (input.projectId) await assertProjectInWorkspace(workspaceId, input.projectId);
+  const monitorUrls = cleanMonitorUrls(input.monitorUrls);
 
+  const wantsScheduled = countsAsScheduled({ schedulingEnabled: input.schedulingEnabled, scheduleCron: input.scheduleCron });
+  const plan = wantsScheduled ? await schedulingPlan(workspaceId) : null;
   const agent = await db.transaction(async (tx) => {
+    // Plan limit on scheduled agents, checked under a per-workspace lock.
+    if (plan) await assertScheduledAgentSlot(tx, workspaceId, plan);
     const [row] = await tx
       .insert(agents)
       .values({
@@ -282,6 +196,7 @@ export async function createAgent(
         onboarding: input.onboarding ?? {},
         metrics: normalizeMetrics(input.metrics),
         projectId: input.projectId ?? null,
+        monitorUrls,
       })
       .returning();
 
@@ -302,17 +217,6 @@ export async function createAgent(
       );
     }
 
-    if (row.templateKey === "job_applying") {
-      await tx.insert(agentMemories).values({
-        agentId: row.id,
-        workspaceId,
-        kind: "instruction",
-        title: "Initial hiring brief",
-        body: input.goal ?? "Find relevant job opportunities and pause before applications.",
-        data: input.onboarding ?? {},
-        importance: 5,
-      });
-    }
     return row;
   });
 
@@ -361,6 +265,7 @@ export async function updateAgent(
     metrics: Partial<AgentMetrics>;
     status: "active" | "paused";
     projectId: string | null;
+    monitorUrls: string[];
   }>,
 ): Promise<AgentRow | null> {
   const current = await getAgent(workspaceId, id);
@@ -395,12 +300,21 @@ export async function updateAgent(
   if (input.metrics !== undefined) patch.metrics = normalizeMetrics(input.metrics);
   if (input.status !== undefined) patch.status = input.status;
   if (input.projectId !== undefined) patch.projectId = input.projectId;
+  if (input.monitorUrls !== undefined) patch.monitorUrls = cleanMonitorUrls(input.monitorUrls);
 
-  const rows = await db
-    .update(agents)
-    .set(patch)
-    .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
-    .returning();
+  // Becoming scheduled (enable, add a cron, or resume a scheduled agent)
+  // takes a slot from the plan's limit; staying scheduled does not.
+  const next = { ...current, ...patch };
+  const takesSlot = countsAsScheduled(next) && !countsAsScheduled(current);
+  const plan = takesSlot ? await schedulingPlan(workspaceId) : null;
+  const rows = await db.transaction(async (tx) => {
+    if (plan) await assertScheduledAgentSlot(tx, workspaceId, plan, id);
+    return tx
+      .update(agents)
+      .set(patch)
+      .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
+      .returning();
+  });
   const updated = rows[0] ?? null;
   // Keep the BullMQ scheduler in sync: schedule edits, and pause/resume (a
   // paused agent has no scheduler; resuming registers it again).
@@ -500,6 +414,12 @@ export async function getAgentRun(workspaceId: string, runId: string) {
   });
 }
 
+export const DUPLICATE_OCCURRENCE_CODE = "duplicate_occurrence";
+
+function duplicateOccurrence(key: string): AppError {
+  return new AppError(409, DUPLICATE_OCCURRENCE_CODE, `A run for scheduled fire ${key} already exists.`);
+}
+
 /**
  * Create a queued run row and enqueue the worker job. Runs execute only in the
  * worker (D8): when the queue is unreachable the run is failed and the caller
@@ -517,8 +437,21 @@ export async function queueAgentRun(input: {
    * its work and cost join that timeline instead of living in isolation.
    */
   jobId?: string | null;
+  /**
+   * Scheduled runs only: `<agentId>:<fire time ms>`. Unique in the table, so
+   * one scheduler fire delivered twice creates one run; the second call gets
+   * 409 `duplicate_occurrence`.
+   */
+  occurrenceKey?: string;
 }) {
   if (await isAgentsPaused()) throw new AppError(503, "agents_paused", AGENTS_PAUSED_MESSAGE);
+  if (input.occurrenceKey) {
+    const seen = await db.query.agentRuns.findFirst({
+      where: eq(agentRuns.occurrenceKey, input.occurrenceKey),
+      columns: { id: true },
+    });
+    if (seen) throw duplicateOccurrence(input.occurrenceKey);
+  }
 
   const agent = await getAgent(input.workspaceId, input.agentId);
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
@@ -560,8 +493,20 @@ export async function queueAgentRun(input: {
       projectId: agent.projectId,
       input: input.content,
       status: "queued",
+      occurrenceKey: input.occurrenceKey ?? null,
     })
+    .onConflictDoNothing()
     .returning();
+  if (!run) {
+    // Lost the race to a concurrent delivery of the same fire: close the job
+    // opened above so it does not sit open with no run in it.
+    await jobService.settleAgentRunJob(
+      { workspaceId: input.workspaceId, jobId, jobAgentId: participant.id },
+      "failed",
+      "duplicate scheduled fire",
+    );
+    throw duplicateOccurrence(input.occurrenceKey ?? "");
+  }
 
   await jobService.recordTransition(jobId, {
     subjectId: participant.id,
@@ -570,12 +515,16 @@ export async function queueAgentRun(input: {
   });
 
   try {
-    await enqueue("agent", {
-      agentRunId: run.id,
-      agentId: input.agentId,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-    });
+    await enqueue(
+      "agent",
+      {
+        agentRunId: run.id,
+        agentId: input.agentId,
+        workspaceId: input.workspaceId,
+        userId: input.userId,
+      },
+      { jobId: `agentrun_${run.id}` },
+    );
   } catch (err) {
     logger.error({ err, agentRunId: run.id }, "agent run could not be queued");
     const message = "The job queue is unavailable, so the run did not start. Try again shortly.";
@@ -666,7 +615,6 @@ export async function getAgentProgress(workspaceId: string, agentId: string): Pr
   agent: AgentRow;
   timeline: AgentStepRow[];
   pendingApprovals: AgentApprovalRow[];
-  applications: ApplicationRecordRow[];
   memories: AgentMemoryRow[];
   documents: AgentDocumentRow[];
   overview: {
@@ -679,7 +627,7 @@ export async function getAgentProgress(workspaceId: string, agentId: string): Pr
   const agent = await getAgent(workspaceId, agentId);
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
 
-  const [timeline, pendingApprovals, applications, memories, documents] = await Promise.all([
+  const [timeline, pendingApprovals, memories, documents] = await Promise.all([
     listAgentLogs(workspaceId, agentId, 100),
     db.query.agentApprovals.findMany({
       where: and(
@@ -689,11 +637,6 @@ export async function getAgentProgress(workspaceId: string, agentId: string): Pr
       ),
       orderBy: [desc(agentApprovals.createdAt)],
       limit: 20,
-    }),
-    db.query.applicationRecords.findMany({
-      where: and(eq(applicationRecords.agentId, agentId), eq(applicationRecords.workspaceId, workspaceId)),
-      orderBy: [desc(applicationRecords.createdAt)],
-      limit: 30,
     }),
     db.query.agentMemories.findMany({
       where: and(eq(agentMemories.agentId, agentId), eq(agentMemories.workspaceId, workspaceId)),
@@ -710,10 +653,7 @@ export async function getAgentProgress(workspaceId: string, agentId: string): Pr
   const latest = timeline[0] ?? null;
   const earliest = timeline[timeline.length - 1] ?? null;
   const activeStep = timeline.find((step) => step.status === "running" || step.status === "waiting");
-  const nextAction =
-    pendingApprovals[0]?.title ??
-    activeStep?.title ??
-    (agent.templateKey === "job_applying" ? "Continue scheduled job discovery" : "Queue the next run");
+  const nextAction = pendingApprovals[0]?.title ?? activeStep?.title ?? "Queue the next run";
   const status =
     agent.status === "paused"
       ? "Paused"
@@ -729,7 +669,6 @@ export async function getAgentProgress(workspaceId: string, agentId: string): Pr
     agent,
     timeline,
     pendingApprovals,
-    applications,
     memories,
     documents,
     overview: {
@@ -772,7 +711,7 @@ export async function decideAgentApproval(input: {
   // Atomic claim: only a still-pending approval can be decided. The WHERE on
   // status is the real guard (action-replay protection) — a second, racing
   // tap on the same approval updates zero rows and gets a 409 instead of
-  // double-submitting the application.
+  // acting twice.
   const [updated] = await db
     .update(agentApprovals)
     .set({
@@ -801,49 +740,19 @@ export async function decideAgentApproval(input: {
   const metrics = normalizeMetrics(agent.metrics);
   metrics.pendingApprovals = Math.max(0, metrics.pendingApprovals - 1);
 
-  if (approval.targetType === "application" && approval.targetId) {
-    if (input.decision === "reject") {
-      await db
-        .update(applicationRecords)
-        .set({ status: "withdrawn" })
-        .where(eq(applicationRecords.id, approval.targetId));
-      await db.insert(agentSteps).values({
-        agentId: input.agentId,
-        workspaceId: input.workspaceId,
-        runId: approval.runId ?? null,
-        type: "approval.rejected",
-        title: "Application rejected by user",
-        description: approval.title,
-        status: "completed",
-        severity: "warning",
-        data: { approvalId: approval.id, decision: input.decision },
-      });
-    } else {
-      const payload = asJsonObject(input.editedPayload);
-      await db
-        .update(applicationRecords)
-        .set({
-          status: "submitted",
-          coverLetter:
-            typeof payload.coverLetter === "string"
-              ? payload.coverLetter
-              : undefined,
-        })
-        .where(eq(applicationRecords.id, approval.targetId));
-      metrics.jobsApplied += 1;
-      await db.insert(agentSteps).values({
-        agentId: input.agentId,
-        workspaceId: input.workspaceId,
-        runId: approval.runId ?? null,
-        type: "application.submitted",
-        title: "Application submitted after approval",
-        description: approval.title,
-        status: "completed",
-        severity: "success",
-        data: { approvalId: approval.id, decision: input.decision },
-      });
-    }
-  }
+  // Approvals record the decision. The job-application path (which marked a
+  // made-up listing "submitted") was retired with its templates in V1.
+  await db.insert(agentSteps).values({
+    agentId: input.agentId,
+    workspaceId: input.workspaceId,
+    runId: approval.runId ?? null,
+    type: input.decision === "reject" ? "approval.rejected" : "approval.approved",
+    title: input.decision === "reject" ? "Approval rejected" : "Approval granted",
+    description: approval.title,
+    status: "completed",
+    severity: input.decision === "reject" ? "warning" : "success",
+    data: { approvalId: approval.id, decision: input.decision },
+  });
 
   const [nextAgent] = await db
     .update(agents)
@@ -936,15 +845,23 @@ export async function setAgentSchedule(workspaceId: string, id: string, input: S
   if (!input.cron) throw new AppError(400, "invalid_cron", "schedule.cron is required.");
   assertValidSchedule(input.cron, input.timezone);
   const enabled = input.enabled ?? true;
-  const [agent] = await db
-    .update(agents)
-    .set({
-      scheduleCron: input.cron,
-      scheduleTz: input.timezone,
-      schedulingEnabled: enabled,
-    })
-    .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
-    .returning();
+  const current = await getAgent(workspaceId, id);
+  if (!current) throw new AppError(404, "not_found", "Agent not found");
+  const takesSlot =
+    countsAsScheduled({ ...current, scheduleCron: input.cron, schedulingEnabled: enabled }) && !countsAsScheduled(current);
+  const plan = takesSlot ? await schedulingPlan(workspaceId) : null;
+  const [agent] = await db.transaction(async (tx) => {
+    if (plan) await assertScheduledAgentSlot(tx, workspaceId, plan, id);
+    return tx
+      .update(agents)
+      .set({
+        scheduleCron: input.cron,
+        scheduleTz: input.timezone,
+        schedulingEnabled: enabled,
+      })
+      .where(and(eq(agents.id, id), eq(agents.workspaceId, workspaceId)))
+      .returning();
+  });
   if (!agent) throw new AppError(404, "not_found", "Agent not found");
 
   await syncAgentSchedule(agent);

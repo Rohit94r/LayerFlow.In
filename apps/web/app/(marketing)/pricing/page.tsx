@@ -1,19 +1,22 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { PLAN_IDS, PLAN_LABELS, PLAN_PRICES } from "@layerflow/contracts";
+import {
+  PLAN_COMPARISON,
+  PLAN_LABELS,
+  PLAN_PRICES,
+  PUBLIC_PLAN_IDS,
+  formatPlanPrice,
+} from "@layerflow/contracts";
 import { Container, PageHeader, Section, SectionHeader, cardClass } from "@/components/marketing/Section";
 import { PlanCards } from "@/components/marketing/PlanCards";
+import { Check, Minus } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import { appConfig } from "@/lib/config/site";
 
 export const metadata: Metadata = {
   title: "Pricing",
-  description: `LayerFlow pricing — ${PLAN_IDS.map((id) =>
-    PLAN_PRICES[id] > 0
-      ? `${PLAN_LABELS[id]} $${PLAN_PRICES[id]}/mo`
-      : id === "free"
-        ? `${PLAN_LABELS[id]} free`
-        : PLAN_LABELS[id],
+  description: `LayerFlow pricing — ${PUBLIC_PLAN_IDS.map((id) =>
+    PLAN_PRICES[id] > 0 ? `${PLAN_LABELS[id]} ${formatPlanPrice(id)}/month` : `${PLAN_LABELS[id]} trial`,
   ).join(", ")}. Clear usage limits on every plan, no surprise charges.`,
   alternates: { canonical: "/pricing" },
   openGraph: { url: "/pricing" },
@@ -22,7 +25,7 @@ export const metadata: Metadata = {
 const NOTES = [
   {
     title: "Clear limits, no surprise bills",
-    body: "Every plan has a usage limit. When you reach it, requests stop. We never charge more without your consent.",
+    body: "Every plan has a managed AI allowance. When you reach it, managed requests stop. We never charge more without your consent.",
   },
   {
     title: "Your data stays yours",
@@ -33,6 +36,26 @@ const NOTES = [
     body: "Cancellation takes effect at the end of the billing period. You keep access until then.",
   },
 ];
+
+function Cell({ value }: { value: string | boolean }) {
+  if (value === true) {
+    return (
+      <>
+        <Check size={16} className="mx-auto text-brand" aria-hidden />
+        <span className="sr-only">Included</span>
+      </>
+    );
+  }
+  if (value === false) {
+    return (
+      <>
+        <Minus size={16} className="mx-auto text-faint" aria-hidden />
+        <span className="sr-only">Not included</span>
+      </>
+    );
+  }
+  return <span className="text-ink">{value}</span>;
+}
 
 export default function PricingPage() {
   return (
@@ -47,7 +70,7 @@ export default function PricingPage() {
         <Container>
           <PlanCards />
           <p className="mt-8 text-sm text-faint">
-            Prices in USD, billed monthly. Model list prices are on the{" "}
+            Prices in Indian rupees (₹), billed monthly. Model list prices are on the{" "}
             <Link href="/pricing/models" className="text-brand hover:underline">
               model prices
             </Link>{" "}
@@ -55,6 +78,41 @@ export default function PricingPage() {
           </p>
         </Container>
       </section>
+
+      <Section aria-labelledby="compare-plans-title">
+        <SectionHeader id="compare-plans-title" title="Compare plans" />
+        <div className={cn(cardClass, "mt-10 overflow-x-auto")}>
+          <table className="w-full min-w-[36rem] text-left text-sm">
+            <caption className="sr-only">Features included in each LayerFlow plan</caption>
+            <thead>
+              <tr className="border-b border-border">
+                <th scope="col" className="px-5 py-4 font-medium text-muted">
+                  Feature
+                </th>
+                {PUBLIC_PLAN_IDS.map((id) => (
+                  <th key={id} scope="col" className="px-5 py-4 text-center font-semibold text-ink">
+                    {PLAN_LABELS[id]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {PLAN_COMPARISON.map((row) => (
+                <tr key={row.label} className="border-b border-border last:border-0">
+                  <th scope="row" className="px-5 py-3.5 font-normal text-muted">
+                    {row.label}
+                  </th>
+                  {PUBLIC_PLAN_IDS.map((id) => (
+                    <td key={id} className="px-5 py-3.5 text-center">
+                      <Cell value={row.values[id]} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
 
       <Section aria-labelledby="pricing-notes-title">
         <SectionHeader id="pricing-notes-title" title="What every plan includes" />
@@ -67,7 +125,7 @@ export default function PricingPage() {
           ))}
         </div>
         <p className="mt-10 text-[15px] text-muted">
-          Questions about a plan or a team setup?{" "}
+          Questions about a plan?{" "}
           <a href={`mailto:${appConfig.supportEmail}`} className="text-brand hover:underline">
             {appConfig.supportEmail}
           </a>

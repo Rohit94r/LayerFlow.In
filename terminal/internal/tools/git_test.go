@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,36 @@ func TestGitPushNoRemote(t *testing.T) {
 	}
 	if res.Stdout == "" && res.Stderr == "" {
 		t.Error("expected diagnostic output describing the push failure")
+	}
+}
+
+// git_diff and git_log are read-only views for Plan mode.
+func TestGitDiffAndLogTools(t *testing.T) {
+	dir := initScratchRepo(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	diff := &GitDiffTool{}
+	if diff.Spec().Risk != RiskRead {
+		t.Fatalf("git_diff risk = %v", diff.Spec().Risk)
+	}
+	res, err := diff.Execute(ctx, Request{Args: map[string]any{"file": "base.txt"}, Root: dir})
+	if err != nil || !res.OK || !strings.Contains(res.Stdout, "+changed") || !strings.Contains(res.Stdout, "-hello") {
+		t.Fatalf("git_diff = %+v, %v", res, err)
+	}
+	staged, err := diff.Execute(ctx, Request{Args: map[string]any{"staged": true}, Root: dir})
+	if err != nil || !staged.OK || staged.Stdout != "no changes" {
+		t.Errorf("git_diff --cached = %+v, %v", staged, err)
+	}
+	if _, err := diff.Plan(Request{Args: map[string]any{"file": "../outside"}, Root: dir}); err == nil {
+		t.Error("git_diff accepted a file outside the root")
+	}
+
+	log := &GitLogTool{}
+	res, err = log.Execute(ctx, Request{Args: map[string]any{"limit": float64(5)}, Root: dir})
+	if err != nil || !res.OK || !strings.Contains(res.Stdout, "initial") {
+		t.Fatalf("git_log = %+v, %v", res, err)
 	}
 }

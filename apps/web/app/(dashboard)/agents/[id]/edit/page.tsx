@@ -3,6 +3,7 @@ import type { AgentPermissionDefinition } from "@layerflow/contracts";
 import { AgentForm } from "@/components/features/agents/agent-form";
 import { agentsService } from "@/lib/services/agents";
 import { modelService } from "@/lib/services/models";
+import { workspaceService } from "@/lib/services/workspace";
 
 /**
  * Edit an existing agent.
@@ -29,11 +30,12 @@ export default async function EditAgentPage({
 }) {
   const { id } = await params;
 
-  const [agentRes, templateRes, toolRes, models] = await Promise.all([
+  const [agentRes, templateRes, toolRes, models, projects] = await Promise.all([
     agentsService.getServer(id).catch(() => null),
     agentsService.templatesServer().catch(() => null),
     agentsService.toolsServer().catch(() => null),
     modelService.listModels().catch(() => []),
+    workspaceService.listProjects().catch(() => []),
   ]);
 
   const agent = agentRes?.agent;
@@ -47,6 +49,7 @@ export default async function EditAgentPage({
     <AgentForm
       mode="edit"
       agentId={agent.id}
+      projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       templates={templateRes?.templates ?? []}
       tools={toolRes?.tools ?? []}
       models={models.map((m) => ({
@@ -65,6 +68,8 @@ export default async function EditAgentPage({
         cron: agent.scheduleCron ?? "0 9 * * *",
         timezone: agent.scheduleTz ?? "UTC",
         schedulingEnabled: agent.schedulingEnabled ?? false,
+        projectId: agent.projectId ?? "",
+        monitorUrls: agent.monitorUrls ?? [],
         permissions,
       }}
     />

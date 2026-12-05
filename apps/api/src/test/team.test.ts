@@ -10,6 +10,8 @@ import { startTestDb } from "./helpers/integration-db";
 
 process.env.REDIS_URL = "redis://127.0.0.1:6399";
 process.env.RESEND_API_KEY = "";
+// Team workspaces are a deferred feature (off by default); this suite tests it on.
+process.env.FEATURE_TEAM = "true";
 
 const stopDb = await startTestDb();
 

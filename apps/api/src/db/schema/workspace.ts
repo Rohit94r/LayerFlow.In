@@ -49,6 +49,13 @@ export const projects = pgTable(
     status: text("status").$type<"active" | "archived">().notNull().default("active"),
     /** V1: requirements / notes every surface (chat, CLI, agents) injects first. */
     brief: text("brief"),
+    /**
+     * V1 GitHub binding: the one repository ("owner/name") this project's
+     * cloud agents may read with the workspace's read-only token. Agents never
+     * name a repository themselves.
+     */
+    githubRepo: text("github_repo"),
+    defaultBranch: text("default_branch"),
     ...timestamps,
   },
   (t) => [

@@ -27,25 +27,19 @@ export const agentRoleSchema = z.enum([
 ]);
 export type AgentRole = z.infer<typeof agentRoleSchema>;
 
+/**
+ * Templates offered for new cloud agents (V1, PRODUCT-V1 §5.4). Cloud agents
+ * are read-only developer monitors; Plan/Build/Debug/Test/Review are CLI
+ * profiles, not templates. Older rows may still carry a retired template id,
+ * which is why `agentSchema.templateKey` is a plain string.
+ */
 export const agentTemplateKeySchema = z.enum([
   "common_assistant",
-  "freelancer_pipeline",
-  "job_finder",
-  "product_finder",
-  "content_creator",
-  "startup_research",
-  "job_applying",
-  "internship_hunter",
-  "linkedin_outreach",
-  "research",
+  "repo_monitor",
+  "dependency_monitor",
+  "documentation_agent",
+  "website_monitor",
   "competitor_audit",
-  "scholarship_finder",
-  "content_repurposing",
-  "meeting_followup",
-  "teacher_assistant",
-  "student_study",
-  "research_paper",
-  "sales_outreach",
 ]);
 export type AgentTemplateKey = z.infer<typeof agentTemplateKeySchema>;
 
@@ -103,7 +97,8 @@ export const agentSchema = z.object({
   workspaceId: idSchema,
   name: z.string(),
   role: agentRoleSchema,
-  templateKey: agentTemplateKeySchema.nullish(),
+  /** A current template key, or a retired one on an agent created before V1. */
+  templateKey: z.string().nullish(),
   goal: z.string().nullish(),
   systemPrompt: z.string(),
   modelId: z.string().nullish(),
@@ -122,6 +117,8 @@ export const agentSchema = z.object({
   lastRunAt: timestampSchema.nullish(),
   /** V1: the project this agent works for (null = workspace-wide). */
   projectId: idSchema.nullish(),
+  /** Website Monitor: the only URLs `website_check` may fetch. */
+  monitorUrls: z.array(z.string()).default([]),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
 });
@@ -185,6 +182,15 @@ export const agentTemplateSchema = z.object({
   estimatedCost: z.string(),
   expectedOutcome: z.string(),
   defaultSchedule: z.string(),
+  /** Cron the builder pre-fills when scheduling is switched on; null = on demand. */
+  defaultCron: z.string().nullable(),
+  /** The template's own system prompt, ending with the untrusted-content rules. */
+  systemPrompt: z.string(),
+  /**
+   * What must be configured before the agent can do useful work: a GitHub
+   * repository bound to its project, or a list of permitted URLs.
+   */
+  requires: z.array(z.enum(["github_repo", "monitor_urls"])),
   /**
    * Tools this template pre-selects.
    *
@@ -306,64 +312,6 @@ export const agentDocumentSchema = z.object({
 });
 export type AgentDocument = z.infer<typeof agentDocumentSchema>;
 
-export const applicationRecordSchema = z.object({
-  id: idSchema,
-  agentId: idSchema,
-  workspaceId: idSchema,
-  approvalId: idSchema.nullish(),
-  company: z.string(),
-  roleTitle: z.string(),
-  location: z.string().nullish(),
-  jobUrl: z.string().nullish(),
-  source: z.string().nullish(),
-  status: z.enum([
-    "discovered",
-    "matched",
-    "needs_approval",
-    "submitted",
-    "interview",
-    "rejected",
-    "withdrawn",
-  ]),
-  resumeScore: z.number().int().min(0).max(100).nullish(),
-  coverLetter: z.string().nullish(),
-  createdAt: timestampSchema,
-  updatedAt: timestampSchema,
-});
-export type ApplicationRecord = z.infer<typeof applicationRecordSchema>;
-
-export const interviewRecordSchema = z.object({
-  id: idSchema,
-  agentId: idSchema,
-  workspaceId: idSchema,
-  applicationId: idSchema.nullish(),
-  company: z.string(),
-  roleTitle: z.string(),
-  scheduledAt: timestampSchema.nullish(),
-  timeZone: z.string().nullish(),
-  format: z.string().nullish(),
-  status: z.enum(["scheduled", "completed", "cancelled"]),
-  feedback: z.string().nullish(),
-  createdAt: timestampSchema,
-  updatedAt: timestampSchema,
-});
-export type InterviewRecord = z.infer<typeof interviewRecordSchema>;
-
-export const recruiterContactSchema = z.object({
-  id: idSchema,
-  agentId: idSchema,
-  workspaceId: idSchema,
-  company: z.string(),
-  name: z.string().nullish(),
-  email: z.string().nullish(),
-  linkedinUrl: z.string().nullish(),
-  relationshipStage: z.string().nullish(),
-  lastContactAt: timestampSchema.nullish(),
-  createdAt: timestampSchema,
-  updatedAt: timestampSchema,
-});
-export type RecruiterContact = z.infer<typeof recruiterContactSchema>;
-
 /** POST /api/agents */
 export const createAgentRequestSchema = z.object({
   name: z.string().min(2).max(80),
@@ -385,6 +333,8 @@ export const createAgentRequestSchema = z.object({
   permissions: z.array(agentPermissionDefinitionSchema).max(24).optional(),
   /** V1: attach the agent to a project in the caller's workspace (null detaches on PATCH). */
   projectId: idSchema.nullish(),
+  /** V1 Website Monitor: permitted http(s) URLs, at most 10. */
+  monitorUrls: z.array(z.string().url().max(2_000)).max(10).optional(),
 });
 export type CreateAgentRequest = z.infer<typeof createAgentRequestSchema>;
 
@@ -517,7 +467,6 @@ export const agentProgressResponseSchema = z.object({
   metrics: agentMetricsSchema,
   timeline: z.array(agentStepSchema),
   pendingApprovals: z.array(agentApprovalSchema),
-  applications: z.array(applicationRecordSchema),
   memories: z.array(agentMemorySchema),
   documents: z.array(agentDocumentSchema),
 });
@@ -598,3 +547,56 @@ export const setAgentScheduleResponseSchema = z.object({
 export type SetAgentScheduleResponse = z.infer<
   typeof setAgentScheduleResponseSchema
 >;
+
+// ── Read-only GitHub integration (V1, PRODUCT-V1 §2 P1) ────────────────────
+//
+// Lives with the agent contracts because cloud agents are its only consumer:
+// a workspace saves one fine-grained, read-only token, and a project binds one
+// repository that its agents may read.
+
+/** GET/PUT /api/integrations/github — never carries the token itself. */
+export const githubIntegrationStatusSchema = z.object({
+  connected: z.boolean(),
+  login: z.string().nullable(),
+  /** Last 4 characters of the token, for recognising it. */
+  tokenHint: z.string().nullable(),
+  /** What the token could read on `testedRepo` when it was saved. */
+  permissions: z.record(z.string(), z.boolean()),
+  testedRepo: z.string().nullable(),
+  tokenExpiresAt: timestampSchema.nullable(),
+  lastValidatedAt: timestampSchema.nullable(),
+  /** The read-only permissions to create the token with. */
+  requiredPermissions: z.array(z.object({ key: z.string(), label: z.string() })),
+});
+export type GithubIntegrationStatus = z.infer<typeof githubIntegrationStatusSchema>;
+
+/** PUT /api/integrations/github */
+export const saveGithubTokenRequestSchema = z.object({
+  token: z.string().min(20).max(300),
+  /** owner/name to test read access against; defaults to the first repo the token can see. */
+  testRepo: z.string().max(140).nullish(),
+});
+export type SaveGithubTokenRequest = z.infer<typeof saveGithubTokenRequestSchema>;
+
+/** GET /api/integrations/github/repos — the repo picker. */
+export const githubRepoListResponseSchema = z.object({
+  repos: z.array(
+    z.object({ fullName: z.string(), defaultBranch: z.string().nullable(), private: z.boolean() }),
+  ),
+});
+export type GithubRepoListResponse = z.infer<typeof githubRepoListResponseSchema>;
+
+/** GET/PUT /api/projects/:id/github-repo */
+export const projectGithubRepoSchema = z.object({
+  projectId: idSchema,
+  githubRepo: z.string().nullable(),
+  defaultBranch: z.string().nullable(),
+});
+export type ProjectGithubRepo = z.infer<typeof projectGithubRepoSchema>;
+
+export const setProjectGithubRepoRequestSchema = z.object({
+  /** "owner/name", or null to unbind. */
+  repo: z.string().max(140).nullable(),
+  defaultBranch: z.string().max(200).nullish(),
+});
+export type SetProjectGithubRepoRequest = z.infer<typeof setProjectGithubRepoRequestSchema>;

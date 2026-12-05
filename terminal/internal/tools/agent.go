@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -72,6 +73,9 @@ type ApprovalRequest struct {
 	Path        string // file tools: target relative to the project root
 	Command     string // run_command: the exact command line
 	Diff        string // write tools: unified diff of the change
+	// Warning is shown prominently, e.g. "weakens tests: removes 2 test
+	// function(s) in a_test.go". Such calls are never auto-approved.
+	Warning string
 }
 
 // Approver decides whether a planned tool call may run.
@@ -82,11 +86,17 @@ type ApprovalRequest struct {
 // from AutoYes (the --yes flag). Without a Prompt (non-interactive) and
 // without AutoYes they are always denied — a config "allow" policy does not
 // change that. A "deny" policy refuses the tool outright.
+//
+// Destructive actions (RiskDestructive, e.g. a forced git push) are never
+// approved by a config "allow" policy or by an earlier "allow for session"
+// answer: interactively they are asked every time, and without a Prompt
+// they run only under an explicit AutoYes (--yes).
 type Approver struct {
 	Policy PolicyMap
 	// Prompt asks the user. nil means non-interactive.
 	Prompt func(ctx context.Context, req ApprovalRequest) Decision
 	// AutoYes approves every non-denied call. Only set from an explicit --yes.
+	// In an interactive session destructive actions still ask.
 	AutoYes bool
 
 	mu      sync.Mutex
@@ -105,6 +115,9 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 	if plan.Risk == RiskRead && policy != PolicyAsk {
 		return true
 	}
+	if plan.Risk == RiskDestructive || plan.WeakensTests != "" {
+		return a.allowDestructive(ctx, spec, plan)
+	}
 
 	key := plan.GrantKey
 	if key == "" {
@@ -122,14 +135,7 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 		return true // explicit user-level allow, interactive sessions only
 	}
 
-	switch a.Prompt(ctx, ApprovalRequest{
-		Tool:        spec.Name,
-		Risk:        plan.Risk,
-		Description: plan.Description,
-		Path:        plan.Path,
-		Command:     plan.Command,
-		Diff:        plan.Diff,
-	}) {
+	switch a.ask(ctx, spec, plan) {
 	case AllowSession:
 		a.mu.Lock()
 		if a.granted == nil {
@@ -145,6 +151,45 @@ func (a *Approver) Allow(ctx context.Context, spec Spec, plan *Plan) bool {
 	}
 }
 
+// allowDestructive approves a destructive action or one that weakens the
+// tests: interactively only by an answer to this very prompt ("allow for
+// session" counts once and is not remembered); non-interactively a
+// destructive action only under an explicit --yes, and a test-weakening one
+// never.
+func (a *Approver) allowDestructive(ctx context.Context, spec Spec, plan *Plan) bool {
+	if a.Prompt == nil {
+		return a.AutoYes && plan.WeakensTests == ""
+	}
+	d := a.ask(ctx, spec, plan)
+	return d == AllowOnce || d == AllowSession
+}
+
+// approvalObserverKey carries a func(waiting bool) in a context.
+type approvalObserverKey struct{}
+
+// WithApprovalObserver returns a context whose approval prompts call
+// observe(true) before asking the user and observe(false) after the answer
+// (e.g. to show a run as awaiting_approval).
+func WithApprovalObserver(ctx context.Context, observe func(waiting bool)) context.Context {
+	return context.WithValue(ctx, approvalObserverKey{}, observe)
+}
+
+func (a *Approver) ask(ctx context.Context, spec Spec, plan *Plan) Decision {
+	if observe, ok := ctx.Value(approvalObserverKey{}).(func(bool)); ok && observe != nil {
+		observe(true)
+		defer observe(false)
+	}
+	return a.Prompt(ctx, ApprovalRequest{
+		Tool:        spec.Name,
+		Risk:        plan.Risk,
+		Description: plan.Description,
+		Path:        plan.Path,
+		Command:     plan.Command,
+		Diff:        plan.Diff,
+		Warning:     plan.WeakensTests,
+	})
+}
+
 // CallResult is the outcome of one model tool call.
 type CallResult struct {
 	Content string // tool-role message content returned to the model
@@ -152,12 +197,28 @@ type CallResult struct {
 	Denied  bool   // the user (or policy) refused it
 	Diff    string // write tools: the diff that was applied
 	Path    string // file tools: target relative to the project root
+	// Change is the file write that was applied (nil for anything else).
+	Change *FileChange
+}
+
+// Options tune one Execute call.
+type Options struct {
+	// Mode ModePlan refuses everything but reads, without asking.
+	Mode Mode
+	// Checkpoint, when set, saves each file's previous state before an
+	// approved write (for undo). If it fails, the write is refused.
+	Checkpoint Checkpointer
 }
 
 // Execute plans, approves and runs one tool call from the model. Failures are
 // reported in the result (the model needs to see them), never as a Go error.
 // root is the project root every path is confined to.
 func Execute(ctx context.Context, name, rawArgs, root string, approver *Approver) CallResult {
+	return ExecuteWith(ctx, name, rawArgs, root, approver, Options{})
+}
+
+// ExecuteWith is Execute with options (mode, checkpoints).
+func ExecuteWith(ctx context.Context, name, rawArgs, root string, approver *Approver, opts Options) CallResult {
 	tool, err := Get(name)
 	if err != nil {
 		return CallResult{Content: "error: unknown tool " + name, IsError: true}
@@ -175,7 +236,21 @@ func Execute(ctx context.Context, name, rawArgs, root string, approver *Approver
 	if err != nil {
 		return CallResult{Content: "error: " + err.Error(), IsError: true}
 	}
+	if opts.Mode == ModePlan && (!AllowedIn(opts.Mode, tool.Spec()) || plan.Risk != RiskRead) {
+		res := planModeRefusal(plan.Description)
+		res.Path = plan.Path
+		return res
+	}
 	if !approver.Allow(ctx, tool.Spec(), plan) {
+		if plan.WeakensTests != "" {
+			return CallResult{
+				Content: fmt.Sprintf("Refused (%s): %s. Changes that delete tests, remove test cases or skip tests are never approved automatically. "+
+					"Fix the code so the existing tests pass; if a test is genuinely wrong, explain why and ask the user.", plan.Description, plan.WeakensTests),
+				IsError: true,
+				Denied:  true,
+				Path:    plan.Path,
+			}
+		}
 		return CallResult{
 			Content: fmt.Sprintf("The user denied this tool call (%s). Do not retry it; ask the user how to proceed if it is needed.", plan.Description),
 			IsError: true,
@@ -184,16 +259,40 @@ func Execute(ctx context.Context, name, rawArgs, root string, approver *Approver
 		}
 	}
 
+	var change *FileChange
+	if plan.WritesFile {
+		if err := verifyUnchanged(plan); err != nil {
+			if errors.Is(err, errChangedOnDisk) {
+				return changedOnDiskResult(plan)
+			}
+			return CallResult{Content: "error: " + err.Error(), IsError: true, Path: plan.Path}
+		}
+		change = &FileChange{Path: plan.Path, Existed: plan.Existed, Before: plan.Before, After: plan.After}
+		if opts.Checkpoint != nil {
+			if err := opts.Checkpoint.Checkpoint(ctx, *change); err != nil {
+				return CallResult{
+					Content: fmt.Sprintf("error: could not save a checkpoint for %s, so nothing was written: %v", plan.Path, err),
+					IsError: true,
+					Path:    plan.Path,
+				}
+			}
+		}
+	}
+
 	res, err := tool.Execute(ctx, req)
 	if err != nil {
 		return CallResult{Content: "error: " + err.Error(), IsError: true, Path: plan.Path}
 	}
-	return CallResult{
+	out := CallResult{
 		Content: formatResult(res),
 		IsError: res != nil && !res.OK,
 		Diff:    plan.Diff,
 		Path:    plan.Path,
 	}
+	if !out.IsError {
+		out.Change = change
+	}
+	return out
 }
 
 // formatResult serializes a tool result into a compact tool-role string.

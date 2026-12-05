@@ -3,7 +3,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import { logger } from "../../config/logger";
 import { db } from "../../db/client";
 import { agentRuns, agents } from "../../db/schema/agents";
-import { queueAgentRun } from "../../services/agents/agents";
+import { DUPLICATE_OCCURRENCE_CODE, queueAgentRun } from "../../services/agents/agents";
+import { AppError } from "../../middleware/app-error";
 import { agentWorkBlockedReason } from "../platform-flags";
 
 /**
@@ -16,6 +17,24 @@ import { agentWorkBlockedReason } from "../platform-flags";
 export interface AgentScheduledPayload {
   agentId: string;
   workspaceId: string;
+}
+
+/**
+ * The fire time this scheduler job stands for. BullMQ stamps it on the job as
+ * `opts.prevMillis` and in the id (`repeat:<schedulerId>:<millis>`); both are
+ * the same for a redelivery of one fire, and different for the next fire.
+ */
+export function scheduledFireTime(job: Pick<Job, "id" | "opts" | "timestamp">): number {
+  const prev = (job.opts as { prevMillis?: unknown } | undefined)?.prevMillis;
+  if (typeof prev === "number" && Number.isFinite(prev)) return prev;
+  const fromId = job.id?.match(/:(\d{10,})$/)?.[1];
+  if (fromId) return Number(fromId);
+  return job.timestamp;
+}
+
+/** `<agentId>:<fire time ms>`: one run per agent per scheduled fire. */
+export function scheduledOccurrenceKey(agentId: string, fireAt: number): string {
+  return `${agentId}:${fireAt}`;
 }
 
 export async function processAgentScheduled(job: Job<AgentScheduledPayload>): Promise<void> {
@@ -58,11 +77,21 @@ export async function processAgentScheduled(job: Job<AgentScheduledPayload>): Pr
     return;
   }
 
-  const run = await queueAgentRun({
-    workspaceId,
-    agentId,
-    content: `Scheduled run.\n\nGoal: ${agent.goal ?? "Scheduled background work cycle."}`,
-  });
-
-  logger.info({ agentId, agentRunId: run.id }, "scheduled run enqueued");
+  const fireAt = scheduledFireTime(job);
+  const occurrenceKey = scheduledOccurrenceKey(agentId, fireAt);
+  try {
+    const run = await queueAgentRun({
+      workspaceId,
+      agentId,
+      content: `Scheduled run.\n\nGoal: ${agent.goal ?? "Scheduled background work cycle."}`,
+      occurrenceKey,
+    });
+    logger.info({ agentId, agentRunId: run.id, occurrenceKey }, "scheduled run enqueued");
+  } catch (err) {
+    if (err instanceof AppError && err.code === DUPLICATE_OCCURRENCE_CODE) {
+      logger.info({ agentId, occurrenceKey }, "scheduled run: this fire already has a run, skipping");
+      return;
+    }
+    throw err;
+  }
 }

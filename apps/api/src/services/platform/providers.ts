@@ -20,9 +20,9 @@ import { decryptSecret, encryptSecret } from "../crypto";
  * env key. The key is encrypted with the same KEK as BYOK keys and never leaves
  * the server: admin responses carry only the last 4 characters.
  *
- * OpenCode Zen is a selectable slot but is never enabled by default: its terms
- * allow internal use only, not resale to third parties, so an env key alone
- * does not make it a platform backend.
+ * Only the slots in PLATFORM_PROVIDER_IDS exist. A stored row for any other
+ * provider (e.g. the removed OpenCode Zen slot, PRODUCT-V1 §2) is ignored:
+ * it is never listed, never resolved to a key and cannot be written.
  */
 
 export const PROVIDER_LABELS: Record<PlatformProviderId, string> = {
@@ -34,19 +34,10 @@ export const PROVIDER_LABELS: Record<PlatformProviderId, string> = {
   xai: "xAI",
   kimi: "Kimi (Moonshot AI)",
   openrouter: "OpenRouter",
-  opencode: "OpenCode Zen",
 };
-
-export const OPENCODE_NOTICE =
-  "OpenCode Zen's terms allow internal use only, not resale to third parties. " +
-  "Do not enable it for customer traffic.";
 
 /** Native-API providers ignore a base URL, so one cannot be set for them. */
 const NATIVE_API = new Set<PlatformProviderId>(["anthropic", "google"]);
-
-function defaultEnabled(provider: PlatformProviderId): boolean {
-  return provider !== "opencode";
-}
 
 function envKey(provider: PlatformProviderId): string | undefined {
   const env = getEnv();
@@ -59,7 +50,6 @@ function envKey(provider: PlatformProviderId): string | undefined {
     xai: env.XAI_API_KEY,
     kimi: env.KIMI_API_KEY,
     openrouter: env.OPENROUTER_API_KEY,
-    opencode: env.OPENCODE_API_KEY,
   }[provider];
   return value?.trim() ? value.trim() : undefined;
 }
@@ -116,12 +106,12 @@ async function keyFor(provider: PlatformProviderId, row: Row | undefined): Promi
 export async function resolvePlatformKey(provider: string): Promise<PlatformKey | null> {
   if (!isProviderId(provider)) return null;
   const row = (await loadRows()).get(provider);
-  const enabled = row ? row.enabled : defaultEnabled(provider);
+  const enabled = row ? row.enabled : true;
   if (!enabled) return null;
   return keyFor(provider, row);
 }
 
-/** All 9 slots with where their key comes from. Never includes a key. */
+/** Every slot with where its key comes from. Never includes a key. */
 export async function listPlatformProviders(): Promise<PlatformProvider[]> {
   const rows = await loadRows();
   return PLATFORM_PROVIDER_IDS.map((provider) => {
@@ -132,10 +122,10 @@ export async function listPlatformProviders(): Promise<PlatformProvider[]> {
       provider,
       label: PROVIDER_LABELS[provider],
       source,
-      enabled: row ? row.enabled : defaultEnabled(provider),
+      enabled: row ? row.enabled : true,
       baseUrl: row?.baseUrl ?? null,
       keyHint: source === "db" ? (row?.keyHint ?? null) : source === "env" ? fromEnv!.slice(-4) : null,
-      notice: provider === "opencode" ? OPENCODE_NOTICE : null,
+      notice: null,
       updatedAt: row?.updatedAt.toISOString() ?? null,
     };
   });
@@ -158,8 +148,7 @@ export async function upsertPlatformProvider(
     ciphertext: key ? encryptSecret(key) : (existing?.ciphertext ?? null),
     keyHint: key ? key.slice(-4) : (existing?.keyHint ?? null),
     baseUrl: body.baseUrl !== undefined ? body.baseUrl : (existing?.baseUrl ?? null),
-    // A new key never silently enables a slot that is off by default (OpenCode).
-    enabled: body.enabled ?? existing?.enabled ?? defaultEnabled(provider),
+    enabled: body.enabled ?? existing?.enabled ?? true,
     updatedAt: now,
     updatedBy,
   };

@@ -161,7 +161,7 @@ describe("V1 agent runs", () => {
   it("the API never runs an agent in-process: a queued run stays queued with no worker", async () => {
     const { s, agent } = await setup("NoFallback");
     const { run } = await queue(s, agent.id);
-    expect(M.enqueue).toHaveBeenCalledWith("agent", expect.objectContaining({ agentRunId: run.id }));
+    expect(M.enqueue).toHaveBeenCalledWith("agent", expect.objectContaining({ agentRunId: run.id }), { jobId: `agentrun_${run.id}` });
 
     await new Promise((resolve) => setTimeout(resolve, 1_700));
 
@@ -282,7 +282,11 @@ describe("V1 agent runs", () => {
     const runs = await listAgentRuns(s.workspaceId, agent.id);
     expect(runs).toHaveLength(1);
     expect(runs[0].status).toBe("queued");
-    expect(M.enqueue).toHaveBeenCalledWith("agent", expect.objectContaining({ agentRunId: runs[0].id, userId: undefined }));
+    expect(M.enqueue).toHaveBeenCalledWith(
+      "agent",
+      expect.objectContaining({ agentRunId: runs[0].id, userId: undefined }),
+      { jobId: `agentrun_${runs[0].id}` },
+    );
   });
 
   // ── Processor ────────────────────────────────────────────────────────
@@ -484,6 +488,142 @@ describe("V1 agent runs", () => {
     expect(history[0].content).toBe("system");
     expect(history[1].content).toBe("THE GOAL");
     expect(history[14].content).toBe("turn 22");
+  });
+
+  // ── Scheduler hardening ──────────────────────────────────────────────
+
+  async function notificationsFor(agentId: string) {
+    const { db } = await import("../db/client");
+    const { notifications } = await import("../db/schema/community");
+    const { eq } = await import("drizzle-orm");
+    return db.select().from(notifications).where(eq(notifications.agentId, agentId));
+  }
+
+  function fire(agentId: string, workspaceId: string, millis: number) {
+    return {
+      id: `repeat:agent:${agentId}:${millis}`,
+      opts: { prevMillis: millis },
+      timestamp: millis + 5,
+      data: { agentId, workspaceId },
+    } as never;
+  }
+
+  it("one scheduled fire delivered twice creates one run; the next fire creates another", async () => {
+    const { processAgentScheduled, scheduledFireTime } = await import("../jobs/processors/agent-scheduled");
+    const { listAgentRuns } = await import("../services/agents/agents");
+    const { db } = await import("../db/client");
+    const { agentRuns } = await import("../db/schema/agents");
+    const { eq } = await import("drizzle-orm");
+    const { s, agent } = await setup("FireDedupe");
+    const at = Date.UTC(2026, 11, 5, 9, 0, 0);
+
+    await processAgentScheduled(fire(agent.id, s.workspaceId, at));
+    const [first] = await listAgentRuns(s.workspaceId, agent.id);
+    expect(first.occurrenceKey).toBe(`${agent.id}:${at}`);
+    // The first run finishes, so the storm guard no longer covers a redelivery.
+    await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, first.id));
+
+    await processAgentScheduled(fire(agent.id, s.workspaceId, at));
+    expect(await listAgentRuns(s.workspaceId, agent.id)).toHaveLength(1);
+
+    // Two deliveries racing each other still give one run.
+    const { queueAgentRun } = await import("../services/agents/agents");
+    const raced = await Promise.allSettled([
+      queueAgentRun({ workspaceId: s.workspaceId, agentId: agent.id, content: "x", occurrenceKey: `${agent.id}:${at + 1}` }),
+      queueAgentRun({ workspaceId: s.workspaceId, agentId: agent.id, content: "x", occurrenceKey: `${agent.id}:${at + 1}` }),
+    ]);
+    expect(raced.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(raced.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "duplicate_occurrence" } });
+    await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.agentId, agent.id));
+
+    await processAgentScheduled(fire(agent.id, s.workspaceId, at + 3_600_000));
+    expect(await listAgentRuns(s.workspaceId, agent.id)).toHaveLength(3);
+
+    // The fire time comes from prevMillis, else the job id, else the timestamp.
+    expect(scheduledFireTime({ id: "repeat:agent:x:1764925200000", opts: {}, timestamp: 1 } as never)).toBe(1764925200000);
+    expect(scheduledFireTime({ id: "manual", opts: {}, timestamp: 42 } as never)).toBe(42);
+  });
+
+  it("creates exactly one in-app notification per run, however often the finish path runs", async () => {
+    const { runAgent, notifyRunFinished } = await import("../jobs/processors/agent");
+    const { s, agent } = await setup("NotifyOnce");
+    const { run, payload } = await queue(s, agent.id);
+
+    M.executeRun.mockResolvedValueOnce(modelReply("Done."));
+    await runAgent(payload);
+    expect((await loadRun(run.id)).notifiedAt).toBeTruthy();
+
+    // A second finish of the same run (redelivery, a racing path) adds nothing.
+    const again = { runId: run.id, agentId: agent.id, agentName: agent.name, workspaceId: s.workspaceId, userId: s.userId };
+    await Promise.all([
+      notifyRunFinished({ ...again, status: "agent_run_completed" }),
+      notifyRunFinished({ ...again, status: "agent_run_failed" }),
+    ]);
+    expect(await notificationsFor(agent.id)).toHaveLength(1);
+  });
+
+  it("a transient failure is retried once, without notifying or emailing until the retry finishes", async () => {
+    const { runAgent, RUN_RETRY_DELAY_MS, agentRunJobId } = await import("../jobs/processors/agent");
+    const { getJob } = await import("../services/jobs/jobs");
+    const { s, agent } = await setup("RetryOk");
+    const { run, payload } = await queue(s, agent.id);
+
+    M.executeRun.mockRejectedValueOnce(Object.assign(new Error("Upstream 503 Service Unavailable"), { status: 503 }));
+    M.enqueue.mockClear();
+    await runAgent(payload);
+
+    let row = await loadRun(run.id);
+    expect(row.status).toBe("queued");
+    expect(row.attempt).toBe(2);
+    expect(M.enqueue).toHaveBeenCalledWith("agent", payload, { delay: RUN_RETRY_DELAY_MS, jobId: agentRunJobId(run.id, 2) });
+    expect(agentRunJobId(run.id, 2)).not.toContain(":");
+    expect(M.sendEmail).not.toHaveBeenCalled();
+    expect(await notificationsFor(agent.id)).toHaveLength(0);
+    expect((await stepsOf(run.id)).some((st) => st.type === "agent.retry_scheduled")).toBe(true);
+
+    M.executeRun.mockResolvedValueOnce(modelReply("Recovered."));
+    await runAgent(payload);
+    row = await loadRun(run.id);
+    expect(row.status).toBe("succeeded");
+    expect(row.deadLetteredAt).toBeNull();
+    expect(M.sendEmail).toHaveBeenCalledTimes(1);
+    expect(await notificationsFor(agent.id)).toHaveLength(1);
+    expect((await getJob(s.workspaceId, run.jobId!)).state).toBe("completed");
+  });
+
+  it("a run that fails again after its retry is dead-lettered with the reason, and notifies once", async () => {
+    const { runAgent } = await import("../jobs/processors/agent");
+    const { getJob } = await import("../services/jobs/jobs");
+    const { s, agent } = await setup("RetryDead");
+    const { run, payload } = await queue(s, agent.id);
+
+    M.executeRun
+      .mockRejectedValueOnce(new Error("fetch failed: ECONNRESET"))
+      .mockRejectedValueOnce(Object.assign(new Error("Too Many Requests"), { status: 429 }));
+    await runAgent(payload);
+    expect((await loadRun(run.id)).status).toBe("queued");
+    await expect(runAgent(payload)).rejects.toThrow("Too Many Requests");
+
+    const row = await loadRun(run.id);
+    expect(row.status).toBe("failed");
+    expect(row.attempt).toBe(2);
+    expect(row.deadLetteredAt).toBeTruthy();
+    expect(row.errorMessage).toBe("Failed after 2 attempts: Too Many Requests");
+    expect(M.executeRun).toHaveBeenCalledTimes(2);
+    expect(M.sendEmail).toHaveBeenCalledTimes(1);
+    expect(await notificationsFor(agent.id)).toHaveLength(1);
+    expect((await getJob(s.workspaceId, run.jobId!)).state).toBe("failed");
+  });
+
+  it("a permanent failure is not retried", async () => {
+    const { isTransientRunError } = await import("../jobs/processors/agent");
+    const { AppError } = await import("../middleware/app-error");
+    expect(isTransientRunError(new Error("provider exploded"))).toBe(false);
+    expect(isTransientRunError(Object.assign(new Error("bad"), { status: 400 }))).toBe(false);
+    expect(isTransientRunError(new AppError(503, "agents_paused", "Agents are paused"))).toBe(false);
+    expect(isTransientRunError(new AppError(503, "queue_unavailable", "down"))).toBe(true);
+    expect(isTransientRunError(new Error("request timed out"))).toBe(true);
+    expect(isTransientRunError("429")).toBe(false);
   });
 
   // ── Reaper ───────────────────────────────────────────────────────────

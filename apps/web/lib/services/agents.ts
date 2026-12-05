@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  cancelAgentRunResponseSchema,
+  type CancelAgentRunResponse,
   agentToolCatalogResponseSchema,
   agentApprovalDecisionResponseSchema,
   agentLogsResponseSchema,
@@ -10,6 +12,9 @@ import {
   getAgentResponseSchema,
   getAgentRunResponseSchema,
   getAgentScheduleResponseSchema,
+  githubIntegrationStatusSchema,
+  githubRepoListResponseSchema,
+  projectGithubRepoSchema,
   listAgentRunsResponseSchema,
   listAgentsResponseSchema,
   listAgentTemplatesResponseSchema,
@@ -30,6 +35,11 @@ import {
   type GetAgentResponse,
   type GetAgentRunResponse,
   type GetAgentScheduleResponse,
+  type GithubIntegrationStatus,
+  type GithubRepoListResponse,
+  type ProjectGithubRepo,
+  type SaveGithubTokenRequest,
+  type SetProjectGithubRepoRequest,
   type ListAgentRunsResponse,
   type ListAgentsResponse,
   type ListAgentTemplatesResponse,
@@ -218,6 +228,14 @@ export const agentsService = {
     );
   },
 
+  /** Stop a queued or running run: a queued one ends now, a running one at its next step. */
+  cancelRun: async (agentId: string, runId: string): Promise<CancelAgentRunResponse> =>
+    apiFetch<CancelAgentRunResponse>(
+      `/api/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" },
+      cancelAgentRunResponseSchema,
+    ),
+
   getRun: async (runId: string): Promise<GetAgentRunResponse> =>
     apiFetch<GetAgentRunResponse>(`/api/agents/runs/${runId}`, {}, getAgentRunResponseSchema),
 
@@ -281,5 +299,41 @@ export const agentsService = {
       `/api/agents/${id}/schedule`,
       { method: "POST", body },
       setAgentScheduleResponseSchema,
+    ),
+
+  // ── Read-only GitHub (V1) ──────────────────────────────────────────────
+  // The token goes up once and never comes back: every response is a status.
+
+  githubStatus: async (): Promise<GithubIntegrationStatus> =>
+    apiFetch<GithubIntegrationStatus>("/api/integrations/github", {}, githubIntegrationStatusSchema),
+
+  saveGithubToken: async (body: SaveGithubTokenRequest): Promise<GithubIntegrationStatus> =>
+    apiFetch<GithubIntegrationStatus>(
+      "/api/integrations/github",
+      { method: "PUT", body },
+      githubIntegrationStatusSchema,
+    ),
+
+  disconnectGithub: async (): Promise<GithubIntegrationStatus> =>
+    apiFetch<GithubIntegrationStatus>(
+      "/api/integrations/github",
+      { method: "DELETE" },
+      githubIntegrationStatusSchema,
+    ),
+
+  githubRepos: async (): Promise<GithubRepoListResponse> =>
+    apiFetch<GithubRepoListResponse>("/api/integrations/github/repos", {}, githubRepoListResponseSchema),
+
+  projectGithubRepo: async (projectId: string): Promise<ProjectGithubRepo> =>
+    apiFetch<ProjectGithubRepo>(`/api/projects/${projectId}/github-repo`, {}, projectGithubRepoSchema),
+
+  setProjectGithubRepo: async (
+    projectId: string,
+    body: SetProjectGithubRepoRequest,
+  ): Promise<ProjectGithubRepo> =>
+    apiFetch<ProjectGithubRepo>(
+      `/api/projects/${projectId}/github-repo`,
+      { method: "PUT", body },
+      projectGithubRepoSchema,
     ),
 };

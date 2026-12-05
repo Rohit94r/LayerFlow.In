@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { PLAN_IDS, PLAN_LABELS, type AdminUser, type PlanId } from "@layerflow/contracts";
+import { PUBLIC_PLAN_IDS, PLAN_LABELS, type AdminUser, type PublicPlanId } from "@layerflow/contracts";
 import { ChevronLeft, ChevronRight, Search } from "@/components/ui/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -227,7 +227,10 @@ function GrantPlanDialog({
   onClose: () => void;
   onDone: (message: string) => void | Promise<void>;
 }) {
-  const [plan, setPlan] = useState<PlanId>(user.plan === "free" ? "pro" : user.plan);
+  // Only plans on sale can be granted; a legacy Team user starts on Max.
+  const [plan, setPlan] = useState<PublicPlanId>(
+    user.plan === "free" ? "pro" : user.plan === "team" ? "max" : user.plan,
+  );
   const [expires, setExpires] = useState(user.planExpiresAt ? user.planExpiresAt.slice(0, 10) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -258,8 +261,8 @@ function GrantPlanDialog({
     <Modal open onClose={busy ? () => undefined : onClose} title={`Grant a plan to ${user.email}`} description="No payment is taken. Use for early customers or invoices paid offline.">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Plan">
-          <Select value={plan} onChange={(e) => setPlan(e.target.value as PlanId)} autoFocus>
-            {PLAN_IDS.map((p) => (
+          <Select value={plan} onChange={(e) => setPlan(e.target.value as PublicPlanId)} autoFocus>
+            {PUBLIC_PLAN_IDS.map((p) => (
               <option key={p} value={p}>
                 {PLAN_LABELS[p]}
               </option>

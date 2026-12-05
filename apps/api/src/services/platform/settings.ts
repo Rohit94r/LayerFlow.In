@@ -8,8 +8,11 @@ import { platformSettings } from "../../db/schema/platform";
  * Defaults are deliberately conservative so a fresh deploy can never run up a
  * large provider bill before the operator has looked at the panel:
  *   - global caps: $20 per UTC day, $300 per UTC month (all platform-key spend)
- *   - per-workspace monthly managed cap: free $0, pro $10, team $40
+ *   - per-workspace monthly managed cap: free $0 (trial credit only),
+ *     pro $4.50 (about ₹380, the audit assumption in PRODUCT-V1 §5.5),
+ *     max $10; legacy team as max
  *   - one-time trial credit for a verified free account: $0.50
+ * Caps must stay below the plan price (Pro ₹999, Max ₹1,999).
  *   - aiPaused / agentsPaused: off
  * `requireEmailVerification` mirrors env REQUIRE_EMAIL_VERIFICATION (owned by
  * the auth stream, default true); it is reported read-only and ignored on PUT.
@@ -17,7 +20,7 @@ import { platformSettings } from "../../db/schema/platform";
 export const DEFAULT_PLATFORM_SETTINGS: Omit<PlatformSettings, "requireEmailVerification"> = {
   globalDailyCapMicro: 20_000_000,
   globalMonthlyCapMicro: 300_000_000,
-  planMonthlyCapMicro: { free: 0, pro: 10_000_000, team: 40_000_000 },
+  planMonthlyCapMicro: { free: 0, pro: 4_500_000, max: 10_000_000, team: 10_000_000 },
   trialCreditMicro: 500_000,
   aiPaused: false,
   agentsPaused: false,
@@ -43,6 +46,7 @@ function fromRow(row: Row | undefined): PlatformSettings {
     planMonthlyCapMicro: {
       free: row.planCapFreeMicro,
       pro: row.planCapProMicro,
+      max: row.planCapMaxMicro,
       team: row.planCapTeamMicro,
     },
     trialCreditMicro: row.trialCreditMicro,
@@ -91,6 +95,7 @@ export async function updatePlatformSettings(
     globalMonthlyCapMicro: next.globalMonthlyCapMicro,
     planCapFreeMicro: next.planMonthlyCapMicro.free,
     planCapProMicro: next.planMonthlyCapMicro.pro,
+    planCapMaxMicro: next.planMonthlyCapMicro.max,
     planCapTeamMicro: next.planMonthlyCapMicro.team,
     trialCreditMicro: next.trialCreditMicro,
     aiPaused: next.aiPaused,

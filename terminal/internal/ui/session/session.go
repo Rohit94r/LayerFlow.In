@@ -17,6 +17,8 @@ type Session struct {
 	Cost             float64
 	CreatedAt        int64
 	UpdatedAt        int64
+	// Status is the last run's status (completed, failed, …; "" if none).
+	Status string
 }
 
 type Service interface {

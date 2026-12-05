@@ -322,7 +322,11 @@ async function toBuffer(body: RequestInit["body"]): Promise<Buffer | undefined> 
 }
 
 /** Fetch from an already-validated first hop, re-validating every redirect. */
-async function fetchFrom(first: ValidatedUrl, init: RequestInit = {}): Promise<Response> {
+async function fetchFrom(
+  first: ValidatedUrl,
+  init: RequestInit = {},
+  allowedHosts?: ReadonlySet<string>,
+): Promise<Response> {
   const mode = init.redirect ?? "follow";
   let method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
@@ -351,6 +355,9 @@ async function fetchFrom(first: ValidatedUrl, init: RequestInit = {}): Promise<R
       next = new URL(location, target.url);
     } catch {
       throw new SsrfBlockedError(`Redirect rejected: invalid Location "${location}"`);
+    }
+    if (allowedHosts && !allowedHosts.has(next.hostname.toLowerCase())) {
+      throw new SsrfBlockedError(`Redirect rejected: ${next.hostname} is not an allowed host for this request`);
     }
     const checked = await validateUrl(next.href);
     if (!checked.ok) throw new SsrfBlockedError(`Redirect rejected: ${checked.error}`);
@@ -384,59 +391,117 @@ export async function guardedFetch(input: string | URL, init: RequestInit = {}):
   return fetchFrom(checked, init);
 }
 
+export interface SafeRequestOptions {
+  method?: "GET" | "HEAD" | "POST";
+  headers?: Record<string, string>;
+  /** A request body (POST only), sent as given. */
+  body?: string;
+  timeoutMs?: number;
+  maxBytes?: number;
+  /**
+   * Fixed-host tools (api.github.com, registry.npmjs.org, api.osv.dev) pass
+   * their host here: the first URL and every redirect hop must be one of
+   * them, on top of the private-network checks every request gets.
+   */
+  allowedHosts?: readonly string[];
+  /** "error" refuses any redirect; default follows up to MAX_SSRF_REDIRECTS. */
+  redirect?: "follow" | "error";
+}
+
+export type SafeResponse = {
+  ok: true;
+  status: number;
+  statusText: string;
+  headers: Headers;
+  body: string;
+  bytes: number;
+  contentType: string;
+  /** Time to the end of the body, in milliseconds. */
+  elapsedMs: number;
+};
+
 /**
- * Fetch a URL safely — SSRF guard, timeout, and response size cap. Returns a
- * structured result instead of throwing.
+ * One HTTP request through the SSRF guard, with a timeout and a response size
+ * cap. Unlike safeFetch it returns non-2xx responses too (status, headers and
+ * the capped body), so callers can read rate-limit headers or record a 503.
+ * Never throws: a refused or failed request is `{ ok: false, error }`.
  */
-export async function safeFetch(
+export async function safeRequest(
   urlString: string,
-  options: { timeoutMs?: number; maxBytes?: number } = {},
-): Promise<{ ok: true; body: string; contentType: string } | { ok: false; error: string }> {
+  options: SafeRequestOptions = {},
+): Promise<SafeResponse | { ok: false; error: string; status?: number }> {
+  const allowed = options.allowedHosts ? new Set(options.allowedHosts.map((h) => h.toLowerCase())) : undefined;
+  if (allowed) {
+    let host: string;
+    try {
+      host = new URL(urlString).hostname.toLowerCase();
+    } catch {
+      return { ok: false, error: `Invalid URL: "${urlString}"` };
+    }
+    if (!allowed.has(host)) return { ok: false, error: `${host} is not an allowed host for this request` };
+  }
   const validated = await validateUrl(urlString);
   if (!validated.ok) return validated;
 
   const { timeoutMs = 15_000, maxBytes = 2 * 1024 * 1024 } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const started = Date.now();
 
   try {
-    const response = await fetchFrom(validated, { signal: controller.signal });
-
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      return { ok: false, error: `HTTP ${response.status} ${response.statusText}` };
-    }
+    const response = await fetchFrom(
+      validated,
+      {
+        method: options.method ?? "GET",
+        headers: options.headers,
+        body: options.body,
+        signal: controller.signal,
+        redirect: options.redirect ?? "follow",
+      },
+      allowed,
+    );
 
     const contentType = response.headers.get("content-type") ?? "application/octet-stream";
     const contentLength = response.headers.get("content-length");
     if (contentLength && Number(contentLength) > maxBytes) {
       await response.body?.cancel().catch(() => undefined);
-      return { ok: false, error: `Response too large: ${contentLength} bytes (max ${maxBytes})` };
+      return { ok: false, status: response.status, error: `Response too large: ${contentLength} bytes (max ${maxBytes})` };
     }
 
-    const reader = response.body?.getReader();
-    if (!reader) return { ok: false, error: "Response body is not readable" };
-
-    const decoder = new TextDecoder();
     let body = "";
     let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > maxBytes) {
-        await reader.cancel();
-        return {
-          ok: false,
-          error: `Response exceeded ${maxBytes} bytes after reading ${total} bytes`,
-        };
+    const reader = response.body?.getReader();
+    if (reader) {
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > maxBytes) {
+          await reader.cancel();
+          return {
+            ok: false,
+            status: response.status,
+            error: `Response exceeded ${maxBytes} bytes after reading ${total} bytes`,
+          };
+        }
+        body += decoder.decode(value, { stream: true });
       }
-      body += decoder.decode(value, { stream: true });
+      body += decoder.decode();
     }
-    body += decoder.decode();
 
-    logger.info({ url: validated.hostname, bytes: total, contentType }, "safeFetch completed");
-    return { ok: true, body, contentType };
+    // The hostname only: a query string can carry a token.
+    logger.info({ url: validated.hostname, status: response.status, bytes: total, contentType }, "safeRequest completed");
+    return {
+      ok: true,
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+      body,
+      bytes: total,
+      contentType,
+      elapsedMs: Date.now() - started,
+    };
   } catch (err) {
     if (controller.signal.aborted) {
       return { ok: false, error: `Request timed out after ${timeoutMs}ms` };
@@ -445,4 +510,20 @@ export async function safeFetch(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Fetch a URL safely — SSRF guard, timeout, and response size cap. Returns a
+ * structured result instead of throwing; a non-2xx status is an error.
+ */
+export async function safeFetch(
+  urlString: string,
+  options: { timeoutMs?: number; maxBytes?: number } = {},
+): Promise<{ ok: true; body: string; contentType: string } | { ok: false; error: string }> {
+  const result = await safeRequest(urlString, options);
+  if (!result.ok) return { ok: false, error: result.error };
+  if (result.status < 200 || result.status > 299) {
+    return { ok: false, error: `HTTP ${result.status} ${result.statusText}` };
+  }
+  return { ok: true, body: result.body, contentType: result.contentType };
 }

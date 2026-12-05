@@ -8,6 +8,7 @@ import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { DangerZone } from "@/components/settings/danger-zone";
 import { useSession, signOut } from "@/lib/auth-client";
 import { apiFetch } from "@/lib/api/client";
 import { profileResponseSchema } from "@layerflow/contracts";
@@ -127,6 +128,8 @@ export default function SettingsClient() {
           </div>
         </PanelBody>
       </Panel>
+
+      {user?.email ? <DangerZone email={user.email} /> : null}
     </div>
   );
 }

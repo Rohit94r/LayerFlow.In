@@ -23,3 +23,4 @@ export * from "./waitlist";
 export * from "./jobs";
 export * from "./platform";
 export * from "./tasks";
+export * from "./integrations";

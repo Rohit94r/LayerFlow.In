@@ -8,7 +8,7 @@ const json = (body: unknown, status = 200) =>
 const settings = {
   globalDailyCapMicro: 20_000_000,
   globalMonthlyCapMicro: 300_000_000,
-  planMonthlyCapMicro: { free: 500_000, pro: 5_000_000, team: 50_000_000 },
+  planMonthlyCapMicro: { free: 500_000, pro: 5_000_000, max: 10_000_000, team: 10_000_000 },
   trialCreditMicro: 250_000,
   aiPaused: false,
   agentsPaused: false,
