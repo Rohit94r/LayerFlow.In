@@ -1402,7 +1402,8 @@ if (!J11_SECRET || !NATIVE) {
   // The refusal is recorded on the run's steps (the mock's second turn is a plain "done").
   const frSteps = psql(`select string_agg(coalesce(type,'')||' '||coalesce(description,'')||' '||coalesce(data::text,''), ' | ') from agent_steps where run_id='${sqlq(fr.json?.run?.id ?? "")}'`) ?? "";
   const frText = JSON.stringify(frRun ?? {}) + " " + frSteps;
-  check("J13", "SSRF: the fetch_url tool refuses the metadata address in a real run", !!frRun && /private|blocked/i.test(frText) && !/ami-id|instance-id/.test(frText), frText.slice(0, 200));
+  check("J13", "SSRF: the fetch_url tool refuses the metadata address in a real run", !!frRun && /private|blocked/i.test(frText) && !/ami-id|instance-id/.test(frText),
+    `run ${frRun?.status ?? "none"} ${frRun?.errorMessage ?? ""} | psql ${frSteps === "" ? "returned nothing" : "ok"} | steps: ${frSteps.slice(0, 300)}`);
 }
 
 const failed = results.filter((r) => !r.ok);
