@@ -51,6 +51,11 @@ results) and syncs its conversations to that project.`,
 			}
 			fmt.Printf("Linked %s (%s) → %s\n", l.Name, l.ProjectID, link.Path("."))
 			fmt.Println("Run `lf` here to start the agent with this project's context.")
+			if cfg, cerr := config.Load(dir); cerr == nil && isTerminal(os.Stdin) {
+				offerIndex(context.Background(), client, cfg, dir, l.ProjectID, os.Stdin, os.Stdout)
+			} else if cerr == nil && cfg.AutoIndex() {
+				fmt.Println("Run `lf index --dry-run` to preview, then `lf index`, to make this project's code searchable.")
+			}
 			return nil
 		},
 	}

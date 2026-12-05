@@ -108,6 +108,10 @@ func (c *Client) RevokeKey(ctx context.Context) error {
 
 var errMethodNotAllowed = errors.New("method not allowed")
 
+// ErrTooLarge is returned for HTTP 413: the request body exceeded a server
+// limit. Callers that batch (the repository indexer) split and retry.
+var ErrTooLarge = errors.New("request too large")
+
 // doJSON sends an authenticated JSON request and decodes a JSON response
 // into out (when non-nil).
 func (c *Client) doJSON(ctx context.Context, method, path string, body, out any) error {
@@ -143,6 +147,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 		return ErrNotFound
 	case resp.StatusCode == http.StatusMethodNotAllowed:
 		return errMethodNotAllowed
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		return ErrTooLarge
 	case resp.StatusCode >= 400:
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("%s %s failed (%d): %s", method, path, resp.StatusCode, strings.TrimSpace(string(detail)))
