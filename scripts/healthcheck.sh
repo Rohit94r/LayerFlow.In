@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 # Is LayerFlow healthy? Checks what `docker ps` cannot: each service answers
 # its own health endpoint from inside its container, Redis has memory left,
-# Postgres answers, the disk is not filling up and last night's backup exists.
+# Postgres answers, the disk is not filling up, last night's backup exists, and
+# LayerFlow's own containers are inside their CPU and memory limits.
+#
+# The box is shared with other projects: the resource check looks ONLY at
+# LayerFlow's containers (the compose project's), never at the host as a whole
+# or at anyone else's containers.
 #
 #   scripts/healthcheck.sh                  production stack (via lf-compose.sh)
 #   scripts/healthcheck.sh --e2e            the local stack (infra/compose.local-e2e.yml)
 #   scripts/healthcheck.sh --quiet          print only problems
 #   scripts/healthcheck.sh --alert          on a problem, POST to ALERT_WEBHOOK_URL
 #   scripts/healthcheck.sh --public https://layerflow.dev   also check from outside + TLS expiry
+#                                           (or LF_PUBLIC_URL=... in /opt/layerflow/release.env, for cron)
+#   scripts/healthcheck.sh --no-resources   skip the per-container usage check (it samples
+#                                           `docker stats` for ~2 s)
+#
+# Resource thresholds (env, defaults): LF_MEM_WARN_PCT=85, LF_MEM_FAIL_PCT=97 of a
+# container's memory limit; LF_CPU_WARN_PCT=95 of its CPU quota (one sample, so
+# it only warns when the container is pinned at its quota right now).
 #
 # Exit code (for cron and uptime monitors):
 #   0  healthy
@@ -24,18 +36,29 @@ MODE=prod
 QUIET=0
 ALERT=0
 PUBLIC_URL="${LF_PUBLIC_URL:-}"
+RESOURCES=1
+MEM_WARN_PCT="${LF_MEM_WARN_PCT:-85}"
+MEM_FAIL_PCT="${LF_MEM_FAIL_PCT:-97}"
+CPU_WARN_PCT="${LF_CPU_WARN_PCT:-95}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --e2e) MODE=e2e ;;
     --quiet) QUIET=1 ;;
     --alert) ALERT=1 ;;
+    --no-resources) RESOURCES=0 ;;
     --public) PUBLIC_URL="${2:?--public needs a URL}"; shift ;;
     -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 64 ;;
   esac
   shift
 done
+
+# Cron has no environment: LF_PUBLIC_URL can also live in release.env, so the
+# every-5-minutes run checks DNS, Caddy, TLS and expiry from outside too.
+if [ -z "$PUBLIC_URL" ] && [ "$MODE" = prod ] && [ -r "$LF_HOME/release.env" ]; then
+  PUBLIC_URL="$(sed -n 's/^LF_PUBLIC_URL=//p' "$LF_HOME/release.env" | tail -1)"
+fi
 
 if [ "$MODE" = e2e ]; then
   COMPOSE=(docker compose -f "$REPO_DIR/infra/compose.local-e2e.yml")
@@ -149,6 +172,73 @@ if is_running postgres; then
   fi
 else
   [ "$QUIET" = 1 ] || echo "  --    postgres: no local container (Neon); covered by api /health/ready"
+fi
+
+# ── resources: LayerFlow's own containers against their own limits ──
+# docker stats prints MemPerc against the container's memory limit and CPUPerc
+# against ONE core, so the quota (NanoCpus) is needed to turn it into a share.
+to_mib() { # "123.4MiB", "1.5GiB", "800kB" -> MiB, integer
+  awk -v v="$1" 'BEGIN {
+    n = v + 0; u = v; gsub(/[0-9. ]/, "", u)
+    if (u == "GiB") n *= 1024
+    else if (u == "GB") n *= 953.674
+    else if (u == "MB") n *= 0.953674
+    else if (u == "kB") n *= 0.000953674
+    else if (u == "KiB") n /= 1024
+    else if (u == "B") n /= 1048576
+    printf "%d", n }'
+}
+if [ "$RESOURCES" = 1 ]; then
+  ids="$("${COMPOSE[@]}" ps -q 2> /dev/null | tr '\n' ' ')"
+  if [ -n "${ids// /}" ]; then
+    tot_used=0
+    tot_limit=0
+    tot_cpu_limit=0
+    while IFS='|' read -r name cpu usage memp; do
+      [ -n "$name" ] || continue
+      used_mib="$(to_mib "${usage%% /*}")"
+      read -r nano limit_b oom_killed < <(docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.State.OOMKilled}}' "$name" 2> /dev/null || echo "0 0 false")
+      nano="${nano:-0}"
+      limit_b="${limit_b:-0}"
+      tot_used=$((tot_used + used_mib))
+      if [ "$limit_b" -gt 0 ]; then tot_limit=$((tot_limit + limit_b / 1048576)); fi
+      if [ "$nano" -gt 0 ]; then tot_cpu_limit=$((tot_cpu_limit + nano / 10000000)); fi # 1/100 vCPU
+      cpu_n="${cpu%\%}"
+      if [ "$nano" -gt 0 ]; then
+        cpu_share="$(awk -v c="$cpu_n" -v n="$nano" 'BEGIN { printf "%d", c / (n / 1e9) }')"
+        cpu_txt="cpu ${cpu_share}% of $(awk -v n="$nano" 'BEGIN { printf "%.2f", n / 1e9 }') vCPU"
+      else
+        cpu_share=0
+        cpu_txt="cpu ${cpu_n}% of one core (NO CPU limit)"
+      fi
+      if [ "$limit_b" -gt 0 ]; then
+        mem_pct="${memp%\%}"
+        mem_pct="${mem_pct%.*}"
+        mem_txt="mem ${used_mib} MiB = ${mem_pct}% of $((limit_b / 1048576)) MiB"
+        if [ "${mem_pct:-0}" -ge "$MEM_FAIL_PCT" ]; then
+          fail "$name memory at ${mem_pct}% of its limit ($mem_txt): about to be OOM-killed"
+        elif [ "${mem_pct:-0}" -ge "$MEM_WARN_PCT" ]; then
+          warn "$name memory at ${mem_pct}% of its limit ($mem_txt)"
+        fi
+      else
+        mem_txt="mem ${used_mib} MiB (NO memory limit)"
+        if [ "$MODE" = prod ] && [ "$name" != lf-migrate ]; then
+          warn "$name has no memory limit: on a shared box it can take the neighbours' RAM"
+        fi
+      fi
+      if [ "$cpu_share" -ge "$CPU_WARN_PCT" ]; then
+        warn "$name is pinned at its CPU quota right now ($cpu_txt)"
+      fi
+      if [ "${oom_killed:-false}" = true ]; then
+        warn "$name was OOM-killed (docker inspect $name; raise its LF_*_MEM or find the leak)"
+      fi
+      ok "$name  $cpu_txt, $mem_txt"
+    done < <(
+      # shellcheck disable=SC2086 # $ids is a space-separated list of container ids
+      docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}' $ids 2> /dev/null
+    )
+    ok "LayerFlow total: ${tot_used} MiB used of ${tot_limit} MiB of limits; CPU limits $(awk -v c="$tot_cpu_limit" 'BEGIN { printf "%.2f", c / 100 }') vCPU"
+  fi
 fi
 
 # ── host checks: production only ───────────────────────────────────

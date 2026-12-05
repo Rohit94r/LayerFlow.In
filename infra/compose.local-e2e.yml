@@ -14,6 +14,16 @@
 # Provider for the admin panel: OpenAI-compatible, base URL
 # https://mock-llm:4443/v1, API key sk-mock-e2e, any model id (e.g. mock-chat).
 #
+# On a shared box (the KVM 8) set LF_E2E_BIND=127.0.0.1 so web, mailpit and
+# mock-llm are not reachable from outside, and move the host ports so they
+# cannot clash with a neighbour: LF_E2E_WEB_PORT, LF_E2E_MAILPIT_PORT,
+# LF_E2E_MOCK_PORT, LF_E2E_PG_PORT, LF_E2E_REDIS_PORT (postgres and redis are
+# always loopback only). tools/loadtest/run-kvm8.sh sets all of these. The
+# defaults (0.0.0.0, 3000, 8025, 4010) are what tools/e2e/acceptance.mjs
+# expects: its lf login step reaches the stack through host.docker.internal. Resource limits that mirror the
+# production budget are in infra/compose.loadtest-limits.yml (add it with a
+# second -f; tools/loadtest/run-kvm8.sh does).
+#
 # Knobs (environment variables when you run `up`):
 #   E2E_RATE_LIMIT_ENABLED=false        turn the per-IP/per-user limiters off (load tests)
 #   E2E_DEMO_DAILY_MSGS_PER_USER=0 E2E_DEMO_DAILY_MSGS_GLOBAL=0
@@ -46,6 +56,9 @@ x-app-env: &app-env
   FROM_EMAIL: LayerFlow E2E <noreply@e2e.local>
   REMOTE_TERMINAL_ENABLED: "false"
   AGENTS_PAUSED: "false"
+  # Agent runs allowed to execute at once per workspace (API default 2).
+  # The 5-active load scenario (tools/loadtest/agents-queue.js) sets 5.
+  AGENT_WORKSPACE_CONCURRENCY: ${E2E_AGENT_WORKSPACE_CONCURRENCY:-2}
   # mock-llm lives on the private Docker network. GW's admin base-URL check
   # must let it through in this stack (cross-stream request); never set in prod.
   # Trust mock-llm's throwaway test CA so https://mock-llm:4443 verifies.
@@ -83,7 +96,7 @@ services:
       POSTGRES_PASSWORD: layerflow
       POSTGRES_DB: layerflow
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${LF_E2E_PG_PORT:-55432}:5432"
     volumes:
       - pg-data:/var/lib/postgresql/data
     healthcheck:
@@ -97,7 +110,7 @@ services:
     image: redis:7.4.12-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     ports:
-      - "127.0.0.1:56379:6379"
+      - "127.0.0.1:${LF_E2E_REDIS_PORT:-56379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -110,7 +123,7 @@ services:
   mailpit:
     image: axllent/mailpit:v1.34.1
     ports:
-      - "8025:8025"
+      - "${LF_E2E_BIND:-0.0.0.0}:${LF_E2E_MAILPIT_PORT:-8025}:8025"
     logging: *logging
 
   mock-llm:
@@ -123,7 +136,7 @@ services:
       MOCK_MODELS: mock-chat,mock-coder,kimi-k2
       MOCK_QUIET: "1"
     ports:
-      - "4010:4010"
+      - "${LF_E2E_BIND:-0.0.0.0}:${LF_E2E_MOCK_PORT:-4010}:4010"
     volumes:
       - mock-certs:/certs
     logging: *logging
@@ -153,7 +166,7 @@ services:
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
     ports:
-      - "3000:3000"
+      - "${LF_E2E_BIND:-0.0.0.0}:${LF_E2E_WEB_PORT:-3000}:3000"
     volumes:
       - uploads:/app/apps/web/.data/uploads
       - mock-certs:/certs:ro
