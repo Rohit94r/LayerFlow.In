@@ -83,7 +83,10 @@ export function getDodoClient(): DodoPayments {
   }
   return new DodoPayments({
     bearerToken: env.DODO_PAYMENTS_API_KEY,
-    environment: env.DODO_PAYMENTS_ENVIRONMENT,
+    // The SDK refuses `environment` together with a base URL; the base URL is a test-only knob.
+    ...(env.DODO_PAYMENTS_BASE_URL
+      ? { baseURL: env.DODO_PAYMENTS_BASE_URL }
+      : { environment: env.DODO_PAYMENTS_ENVIRONMENT }),
     webhookKey: env.DODO_PAYMENTS_WEBHOOK_KEY,
   });
 }

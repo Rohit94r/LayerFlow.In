@@ -91,6 +91,12 @@ export const envSchema = z.object({
    * are listed in rupees (packages/contracts/src/plans.ts).
    */
   DODO_BILLING_CURRENCY: z.string().default("INR"),
+  /**
+   * TEST-ONLY: send Dodo SDK calls to this base URL instead of Dodo's hosts
+   * (native E2E stack: point it at a dead port to prove the "Dodo unreachable"
+   * paths). Refused when NODE_ENV=production.
+   */
+  DODO_PAYMENTS_BASE_URL: z.string().optional(),
   /** Dodo product ID for the Pro plan (₹999/month subscription). */
   DODO_PRODUCT_PRO: z.string().optional(),
   /** Dodo product ID for the Max plan (₹1,999/month subscription). */
@@ -206,6 +212,13 @@ export const envSchema = z.object({
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
+  /**
+   * TEST-ONLY (native E2E stack). Comma-separated `ip:port` pairs the SSRF
+   * guard lets through, e.g. 127.0.0.1:4399. Default off; the app refuses to
+   * boot with it set when NODE_ENV=production.
+   */
+  E2E_SSRF_ALLOW_HOSTS: z.string().optional(),
+
   // Deferred features (PRODUCT-V1 §2): off by default, data kept.
   /**
    * Team workspaces UI/API (members, roles, invites). Off: /api/team* answers
@@ -238,6 +251,12 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
       `Invalid environment configuration:\n${issues}\n` +
         `Copy apps/api/.env.example to apps/api/.env and fill in the values.`,
     );
+  }
+  if (result.data.DODO_PAYMENTS_BASE_URL && result.data.NODE_ENV === "production") {
+    throw new Error("DODO_PAYMENTS_BASE_URL is a test-only knob and must not be set when NODE_ENV=production.");
+  }
+  if (result.data.E2E_SSRF_ALLOW_HOSTS && result.data.NODE_ENV === "production") {
+    throw new Error("E2E_SSRF_ALLOW_HOSTS is a test-only knob and must not be set when NODE_ENV=production.");
   }
   return result.data;
 }

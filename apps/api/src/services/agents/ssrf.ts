@@ -140,6 +140,24 @@ export function isPrivateIp(ip: string): boolean {
 export type ValidatedUrl = { ok: true; ip: string; family: 4 | 6; hostname: string; url: URL };
 
 /**
+ * TEST-ONLY. `E2E_SSRF_ALLOW_HOSTS=127.0.0.1:4399,...` exempts exactly those
+ * host:port pairs from the private-address block so the native E2E stack can
+ * monitor a local test server. Default off, exact match only (169.254.169.254
+ * and every other private target stay refused), and the env schema refuses to
+ * boot with it set when NODE_ENV=production; this function also ignores it.
+ */
+function e2eAllowedTarget(url: URL, hostname: string): ValidatedUrl | null {
+  const raw = process.env.E2E_SSRF_ALLOW_HOSTS;
+  if (!raw || process.env.NODE_ENV === "production") return null;
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  const allowed = raw.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (!allowed.includes(`${hostname}:${port}`)) return null;
+  const kind = isIP(hostname);
+  if (!kind) return null; // IP literals only: no DNS in the exemption
+  return { ok: true, ip: hostname, family: kind as 4 | 6, hostname, url };
+}
+
+/**
  * Parse the URL, refuse non-http(s), resolve the hostname and refuse it if ANY
  * resolved address is blocked. On success returns the address to pin to.
  */
@@ -164,6 +182,11 @@ export async function validateUrl(
   // dotted form and wraps IPv6 literals in brackets.
   const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
   if (!hostname) return { ok: false, error: `Invalid URL: "${urlString}"` };
+
+  // Test-only escape hatch (see e2eAllowedTarget): lets the native E2E stack
+  // point a Website Monitor at a throwaway local HTTP server.
+  const e2e = e2eAllowedTarget(url, hostname);
+  if (e2e) return e2e;
 
   // Refused by name: never ask a resolver what "localhost" means.
   if (hostname === "localhost" || hostname.endsWith(".localhost")) {
