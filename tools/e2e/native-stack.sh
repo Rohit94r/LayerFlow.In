@@ -57,7 +57,6 @@ NODE_EXTRA_CA_CERTS=$D/certs/ca.crt
 RATE_LIMIT_ENABLED=${E2E_RATE_LIMIT_ENABLED:-true}
 DEMO_DAILY_MSGS_PER_USER=${E2E_DEMO_DAILY_MSGS_PER_USER:-200}
 DEMO_DAILY_MSGS_GLOBAL=${E2E_DEMO_DAILY_MSGS_GLOBAL:-5000}
-DODO_PAYMENTS_API_KEY=dodo-test-key-not-real
 DODO_PAYMENTS_WEBHOOK_KEY=whsec_$(cat "$D/dodo-secret" 2>/dev/null || echo missing)
 DODO_PRODUCT_PRO=pdt_e2e_pro
 DODO_PRODUCT_MAX=pdt_e2e_max
@@ -70,7 +69,11 @@ EOF
   # only the development-mode api/worker get them. The web runs the production
   # build; "Dodo unreachable" and the local site monitor therefore go through
   # the standalone api / worker.
+  # Only processes that also get the unreachable base URL get an API key; the
+  # production-mode web has none, so billing there is a clean 503
+  # billing_not_configured and never reaches Dodo's real servers.
   if [ "${1:-development}" != production ]; then
+    echo "DODO_PAYMENTS_API_KEY=dodo-test-key-not-real"
     echo "DODO_PAYMENTS_BASE_URL=http://127.0.0.1:9"
     echo "E2E_SSRF_ALLOW_HOSTS=127.0.0.1:$P_SITE"
   fi
