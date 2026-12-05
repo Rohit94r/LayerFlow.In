@@ -11,7 +11,6 @@ import { resetPasswordEmail, verifyEmailEmail } from "../services/email/template
 import {
   buildTrustedOrigins,
   deriveCookieDomain,
-  SESSION_COOKIE_CACHE_MAX_AGE_SEC,
   SESSION_EXPIRES_IN_SEC,
   SESSION_UPDATE_AGE_SEC,
 } from "./config";
@@ -68,10 +67,11 @@ export const auth = betterAuth({
     expiresIn: SESSION_EXPIRES_IN_SEC,
     // Sliding expiry: active users get expiresAt + cookie maxAge renewed daily.
     updateAge: SESSION_UPDATE_AGE_SEC,
-    cookieCache: {
-      enabled: true,
-      maxAge: SESSION_COOKIE_CACHE_MAX_AGE_SEC,
-    },
+    // No signed cookie cache: with it a signed-out, expired or deleted session
+    // kept working for up to SESSION_COOKIE_CACHE_MAX_AGE_SEC because getSession
+    // answered from the cookie alone (found by the live-stack journey, J1). The
+    // price is one indexed Postgres lookup per authenticated request.
+    cookieCache: { enabled: false },
   },
   emailAndPassword: {
     enabled: true,

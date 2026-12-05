@@ -14,8 +14,6 @@ import type { Env } from "../config/env";
 export const SESSION_EXPIRES_IN_SEC = 60 * 60 * 24 * 30;
 /** How often an active session's `expiresAt` (and cookie maxAge) is extended. */
 export const SESSION_UPDATE_AGE_SEC = 60 * 60 * 24;
-/** Short-lived signed cookie cache so getSession need not hit Postgres every time. */
-export const SESSION_COOKIE_CACHE_MAX_AGE_SEC = 5 * 60;
 
 /** Longest common domain suffix with at least two labels, or null. */
 export function sharedParentDomain(hostA: string, hostB: string): string | null {
