@@ -116,6 +116,16 @@ RUN if [ "$INSTALL_CHROMIUM" = "true" ]; then \
 # Create it owned by the runtime user so a named volume mounted here starts
 # writable. uid 1000 (`node`) is also what the web image runs as, so one
 # volume can be shared by both.
+# Security: apply Debian security updates, and drop the npm/npx/corepack bundled
+# with the Node image. The runtime only runs `node`; the bundled npm carries
+# its own outdated copies of packages (cross-spawn, brace-expansion, …) that
+# image scanners flag and nothing here uses.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* \
+              /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 RUN mkdir -p /app/.data/uploads && chown -R node:node /app/.data
 
 USER node

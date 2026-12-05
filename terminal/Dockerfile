@@ -15,7 +15,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/lf ./cmd/lf
 
 #--------- 2. runtime ----------
 FROM alpine:3.21
-RUN apk --no-cache add ca-certificates tzdata
+RUN apk --no-cache upgrade && apk --no-cache add ca-certificates tzdata
 COPY --from=build /out/lf /usr/local/bin/lf
 ENTRYPOINT ["lf"]
 CMD ["--help"]

@@ -185,7 +185,9 @@ jobs:
       # lines are ignored; deploy.sh removes only LayerFlow's own old images.)
       - name: No host-wide docker prune in scripts
         run: |
+          # Scripts and workflows only; docs may mention the command they forbid.
           if grep -rnE '^[^#]*docker[[:space:]]+(system|image|volume|network|container|builder)[[:space:]]+prune' \
+              --include='*.sh' --include='*.py' --include='*.mjs' --include='*.js' --include='*.yml' --include='*.yaml' \
               scripts infra tools .github; then
             echo "::error::a script runs a host-wide 'docker ... prune'; remove only lf-* resources by name"
             exit 1
