@@ -152,7 +152,10 @@ func (e *agentEnv) loadRemote(ctx context.Context, warn io.Writer) {
 		}
 	}
 
-	e.jobID = attachJob(ctx, e.client, e.cfg.JobID)
+	e.jobID = attachJob(e.cfg.JobID)
+	if e.link != nil {
+		offerHint(ctx, e.client, e.link.ProjectID, warn)
+	}
 
 	if e.link != nil {
 		pc, err := e.client.GetProjectContext(ctx, e.link.ProjectID)
@@ -212,6 +215,7 @@ func (e *agentEnv) push(ctx context.Context) {
 	if _, err := lfsync.PushPending(ctx, e.db, lfsync.NewHTTPClientWithKey(e.baseURL, e.key)); err != nil {
 		slog.Warn("sync push", "err", err)
 	}
+	flushTaskOutbox(ctx, e)
 }
 
 // backendState prepares the TUI backend.

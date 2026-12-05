@@ -163,6 +163,11 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf chat --continue "…"` | Continue the latest session of this project (`--id <id>` for a specific one) |
 | `lf compact [--session id]` | Summarize a long session; later turns continue from the summary |
 | `lf undo [--session id] [--all] [--dry-run] [--yes]` | Revert the agent's file changes from the last run (or the whole session); lists the files and asks first; refuses files you changed since |
+| `lf tasks` | Tasks offered from the web chat for this project, plus the ones this device is working on (id, status, age, title) |
+| `lf task show <id>` | A task's requirements, proposed files, acceptance tests and recent events |
+| `lf task accept <id> [--yes] [-p/--headless]` | Confirm, accept on this device and run the agent on it in Build mode; progress is reported to the project page |
+| `lf task cancel <id> [--reason "…"]` | Cancel a task |
+| `lf task sync` | Send task events that could not be delivered while offline |
 | `lf jobs [id]` | Show the open agent job — state, budget, blackboard, what's waiting on you |
 | `lf approve [id]` | Approve a step waiting on you and continue the run |
 | `lf reject [id] --note "…"` | Reject a step (a note is required) |
@@ -171,11 +176,45 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf remote` | Run commands sent from the dashboard, each confirmed here |
 | `lf content plan/draft/status/keywords/cron` | Content marketing automation (founder builds only) |
 
+### Tasks from the web chat (`lf tasks` / `lf task accept`)
+
+Plan in the web chat, create a task from the plan and offer it to the
+terminal. Nothing starts on its own: `lf` only prints a one-line hint
+(`2 task(s) offered for this project, run lf tasks`) when you open a session.
+
+```bash
+lf tasks                    # offered tasks (and this device's open ones): id, status, age, title
+lf task show <id>           # requirements, proposed files, acceptance tests, recent events
+lf task accept <id>         # confirm [y/N], accept, then the agent works in Build mode (TUI)
+lf task accept <id> -p      # same, headless: progress on the terminal, approvals asked there
+lf task cancel <id>
+```
+
+`accept` sends the task's version, so two devices cannot both take it (the
+server answers 409 `already_accepted`; `version_conflict` means the task
+changed since you read it). The device is enrolled through the sync handshake
+automatically; `device_not_enrolled` means run `lf sync` once. The agent's
+first message holds the task's title, requirements, proposed files and
+acceptance tests. Writes and commands are still approved by you. If the task
+lists test commands (for example `` `go test ./...` ``) and `test_command` is not
+configured, they become the verify command, run through the same approval.
+
+While the run executes, the CLI reports to the project page: status
+(`in_progress`, `awaiting_approval` while a prompt waits, and the final
+`completed` / `failed` / `blocked` / `cancelled` with a summary), files changed
+with diff stats, each test run, and tokens and cost. Every event carries an
+idempotency key (`task id : local run id : sequence`), so a retry is harmless.
+Events are written to the local database first (table `task_events_outbox`) and
+removed once the server has them: with no network they wait, and are sent at
+the start of the next task run, after any later chat turn, or by
+`lf task sync`. If the task is cancelled in the web app mid-run, the run stops.
+
 ### Agents (`lf jobs` / `lf approve`)
 
 The terminal is a second surface onto the **same job** the browser is running —
-not a separate one. `lf chat` already picks up the workspace's open job and
-claims it so the timeline records where the work moved.
+not a separate one. `lf chat` does not attach to it on its own any more (that
+was a silent claim): pin one with `job_id` in config, or hand work over with a
+task (below).
 
 ```bash
 lf jobs                 # what is running, what it has spent, what is blocked

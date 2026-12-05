@@ -16,12 +16,9 @@ import (
 
 // newJobsCmd creates the `lf jobs` command.
 //
-// This is the third leg of the product. `lf chat` already picks up the
-// workspace's open job (attachJob in chat.go) so the terminal continues the
-// thread the user was reading in the browser. What was missing was the ability
-// to SEE it — this command shows the job, its budget, and anything waiting on a
-// human, which is what makes the terminal a real second surface rather than a
-// separate chat client.
+// This shows the workspace's open job, its budget, and anything waiting on a
+// human. `lf chat` no longer attaches to it on its own (that was a silent
+// claim); pin a job with job_id in config, or accept a task with `lf tasks`.
 func newJobsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "jobs [id]",

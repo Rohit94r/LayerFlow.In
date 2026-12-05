@@ -86,6 +86,9 @@ func init() {
 		newApproveCmd(),
 		newRejectCmd(),
 		newTellCmd(),
+		// Tasks handed over from the web chat: offered there, accepted here.
+		newTasksCmd(),
+		newTaskCmd(),
 	)
 }
 

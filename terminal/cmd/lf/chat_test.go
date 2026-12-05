@@ -77,12 +77,17 @@ func callChunk(id, name, args string) string {
 
 func testEnv(t *testing.T, f *fakeLayerFlow) *agentEnv {
 	t.Helper()
+	return testEnvHandler(t, f)
+}
+
+func testEnvHandler(t *testing.T, h http.Handler) *agentEnv {
+	t.Helper()
 	db, err := storage.Open(&storage.Options{DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { storage.Close() })
-	srv := httptest.NewServer(f)
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return &agentEnv{
 		cfg:     &config.Config{},

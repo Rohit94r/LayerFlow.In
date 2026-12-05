@@ -125,6 +125,13 @@ type headlessRun struct {
 	query     string
 	mode      tools.Mode
 	verify    *agent.Verifier // nil: do not run the tests
+	title     string          // session title ("" = the start of the query)
+
+	// Task runs report to the task API: observer's callbacks run alongside
+	// the printing ones, begin/end bracket the run.
+	observer agent.Handlers
+	begin    func(sessionID, runID string)
+	end      func(outcome agent.Outcome, runErr error)
 }
 
 // runHeadless runs one agent request, streams the answer to out and
@@ -139,7 +146,11 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 			return fmt.Errorf("open session: %w", err)
 		}
 	} else {
-		sess = &session.Session{Title: shorten(query, 60), ProjectPath: env.root, Model: env.model}
+		title := run.title
+		if title == "" {
+			title = query
+		}
+		sess = &session.Session{Title: shorten(title, 60), ProjectPath: env.root, Model: env.model}
 		if err := store.Create(ctx, sess); err != nil {
 			return fmt.Errorf("create session: %w", err)
 		}
@@ -174,6 +185,7 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 	msgs := append([]cloud.Message{{Role: "system", Content: env.systemPrompt()}}, history...)
 	msgs = append(msgs, cloud.Message{Role: "user", Content: query})
 
+	runID := uuid.New().String()
 	ag := &agent.Agent{
 		Client:    env.client,
 		Model:     env.model,
@@ -184,7 +196,7 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		Mode:      run.mode,
 		Verify:    run.verify,
 		// One run per lf chat invocation: lf undo reverts exactly this.
-		Checkpoints: checkpoints.New(env.db).Recorder(env.root, sess.ID, uuid.New().String()),
+		Checkpoints: checkpoints.New(env.db).Recorder(env.root, sess.ID, runID),
 		Audit:       env.auditLog(),
 		SessionID:   sess.ID,
 	}
@@ -192,13 +204,23 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		fmt.Fprintln(info, "  (plan mode: read-only — the agent proposes a plan and changes nothing)")
 	}
 	var usage cloud.Usage
+	obs := run.observer
+	if run.begin != nil {
+		run.begin(sess.ID, runID)
+	}
 	added, outcome, runErr := ag.RunTask(ctx, msgs, agent.Handlers{
 		OnStatus: func(s agent.Status) {
 			if err := store.SetStatus(context.Background(), sess.ID, string(s)); err != nil {
 				slog.Warn("set session status", "err", err)
 			}
+			if obs.OnStatus != nil {
+				obs.OnStatus(s)
+			}
 		},
 		OnVerify: func(ev agent.VerifyEvent) {
+			if obs.OnVerify != nil {
+				obs.OnVerify(ev)
+			}
 			switch {
 			case ev.Run.Passed:
 				fmt.Fprintf(info, "  ✓ tests pass: %s\n", ev.Command)
@@ -212,6 +234,9 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 		},
 		OnDelta: func(d string) { fmt.Fprint(out, d) },
 		OnTurn: func(m cloud.Message, u cloud.Usage) {
+			if obs.OnTurn != nil {
+				obs.OnTurn(m, u)
+			}
 			if m.Content != "" && !strings.HasSuffix(m.Content, "\n") {
 				fmt.Fprintln(out)
 			}
@@ -220,9 +245,16 @@ func runHeadless(ctx context.Context, env *agentEnv, approver *tools.Approver, r
 			usage.CostMicro += u.CostMicro
 		},
 		OnToolResult: func(call cloud.ToolCall, res tools.CallResult) {
+			if obs.OnToolResult != nil {
+				obs.OnToolResult(call, res)
+			}
 			fmt.Fprintf(info, "  %s %s %s\n", resultMark(res), call.Function.Name, argSummary(call.Function.Arguments))
 		},
 	})
+
+	if run.end != nil {
+		run.end(outcome, runErr)
+	}
 
 	// Persist what happened, even after an error or a cancel: the transcript
 	// is valid (every tool call has a result). The session's own context may
@@ -354,23 +386,26 @@ func resolveChatModel(cfg *config.Config, flag string) string {
 	return cloud.DefaultModel
 }
 
-// attachJob resolves which unified job this session belongs to.
-//
-// Order: an explicit job id wins; otherwise we pick up the workspace's open
-// job so `lf` continues the thread the user was reading in the browser rather
-// than starting a parallel one. A failure here is never fatal — losing job
-// attribution is strictly better than losing the user's ability to chat.
-func attachJob(ctx context.Context, c *cloud.Client, explicit string) string {
-	if id := strings.TrimSpace(explicit); id != "" {
-		return id
+// attachJob resolves which unified job this session belongs to: only an
+// explicit job id (job_id in config). It used to claim the workspace's newest
+// open job on its own; work reaches the terminal only when the user accepts a
+// task (`lf tasks`, `lf task accept`), never silently.
+func attachJob(explicit string) string {
+	return strings.TrimSpace(explicit)
+}
+
+// offerHint tells the user, in one line, that tasks wait for this project.
+// It claims nothing and is silent when there are none or the server is
+// unreachable.
+func offerHint(ctx context.Context, c *cloud.Client, projectID string, w io.Writer) {
+	if c == nil || projectID == "" {
+		return
 	}
-	job, err := c.GetActiveJob(ctx)
-	if err != nil || job == nil || strings.TrimSpace(job.ID) == "" {
-		return ""
+	tasks, err := c.ListTaskOffers(ctx, projectID)
+	if err != nil || len(tasks) == 0 {
+		return
 	}
-	// Claim it so the timeline records that work moved to the terminal.
-	_, _ = c.ClaimJob(ctx, job.ID)
-	return job.ID
+	fmt.Fprintf(w, "  (%d task(s) offered for this project, run `lf tasks`)\n", len(tasks))
 }
 
 func shorten(s string, n int) string {
