@@ -1,15 +1,15 @@
 // A burst of OpenAI-compatible calls on /v1/chat/completions with API keys —
-// the path the CLI agent uses. overall.md §8.4 #4.
+// the path the CLI agent uses. PRODUCT-V1 §8: "20 gateway burst requests".
 //
 //   VUS=20 ITERATIONS=200 STREAM=1
-import http from "k6/http";
 import { check } from "k6";
-import { BASE, MODEL, VUS, createUsers, params, userFor } from "./lib.js";
+import { MODEL, SUMMARY_TREND_STATS, VUS, call, createUsers, makeSummary, thresholds, userFor } from "./lib.js";
 
 const STREAM = __ENV.STREAM === "1";
 
 export const options = {
-  setupTimeout: "180s",
+  setupTimeout: "300s",
+  summaryTrendStats: SUMMARY_TREND_STATS,
   scenarios: {
     burst: {
       executor: "shared-iterations",
@@ -18,12 +18,11 @@ export const options = {
       maxDuration: "5m",
     },
   },
-  thresholds: {
+  thresholds: thresholds({
     // Scenario-scoped so throttled sign-ups during setup() do not count.
     "http_req_failed{scenario:burst}": ["rate<0.01"],
-    checks: ["rate>0.99"],
     "http_req_duration{name:gateway}": ["p(95)<3000"],
-  },
+  }),
 };
 
 export function setup() {
@@ -31,19 +30,20 @@ export function setup() {
 }
 
 export default function burst(data) {
-  const auth = { Authorization: `Bearer ${userFor(data).apiKey}` };
-  const res = http.post(
-    `${BASE}/v1/chat/completions`,
-    JSON.stringify({
+  const res = call("POST", "/v1/chat/completions", {
+    body: {
       model: MODEL,
       stream: STREAM,
       // Unique per call: identical requests would trip the runaway-loop switch.
       messages: [{ role: "user", content: `burst ${__VU}/${__ITER} [[tokens:50]]` }],
-    }),
-    { ...params(auth, { name: "gateway" }), timeout: "60s" },
-  );
+    },
+    headers: { Authorization: `Bearer ${userFor(data).apiKey}` },
+    tags: { name: "gateway" },
+  });
   check(res, {
     "gateway 200": (r) => r.status === 200,
-    "has usage": (r) => STREAM ? r.body.includes('"usage"') : Boolean(r.status === 200 && r.json("usage.total_tokens")),
+    "has usage": (r) => (STREAM ? r.body.includes('"usage"') : Boolean(r.status === 200 && r.json("usage.total_tokens"))),
   });
 }
+
+export const handleSummary = makeSummary("gateway-burst");
