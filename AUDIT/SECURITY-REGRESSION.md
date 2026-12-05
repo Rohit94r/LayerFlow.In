@@ -34,3 +34,11 @@ Other hardening with tests: WebSocket origin check and waitlist X-Forwarded-For 
 - No independent security review (launch gate, PRODUCT-V1 §8).
 - Credential rotation and access-log review for the previously deployed box are incident handling outside this repo; not evidenced here.
 - Rows 8, 12 and 13 need the VPS. Rows 10, 17 and 19 need more tests.
+
+## Dependency audit remediation (2026-12-05)
+
+`pnpm audit --prod --audit-level=high`: 15 findings (3 critical, 5 high, 7 moderate) before, exit 0 after (3 moderate remain, below the gate).
+
+Why test tooling showed up in a `--prod` audit: `better-auth` declares `vitest` as an optional peer dependency. pnpm satisfies that peer from the workspace project's own `vitest` devDependency, so the resolved graph wires vitest (and its optional peers happy-dom and jsdom, which pulls ws) under `better-auth`. Nothing was misplaced in package.json, and none of it is installed or reachable at runtime in production images. Remediation: vitest bumped to ^4.1.10 in apps/web and packages/model-registry (brings patched tinypool), plus pnpm overrides `happy-dom ^21.0.4` and `ws@8 ^8.23.0` in pnpm-workspace.yaml (no parent release resolves these).
+
+Go (`govulncheck ./...` in terminal/): 22 reachable findings before, 0 after. Go directive raised to 1.26.11 (stdlib fixes), `go get -u` for modules incl. golang.org/x/image 0.26.0 to 0.48.0, x/net to 0.63.0, x/text to 0.44.0, goldmark to 1.8.7. Dockerfile and CI setup-go now use go 1.26.11 / terminal/go.mod.
