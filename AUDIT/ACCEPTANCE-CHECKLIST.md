@@ -39,7 +39,7 @@ Test runs cited from this session (2026-12-05): API 684/684 (82 files), web 97/9
 
 | # | Item | Status | Evidence / gap |
 |---|---|---|---|
-| 15 | Repository-aware chat | MISSING | Web chat is project-aware (brief, memory, chats, agent results: `project-context.test.ts`) but has no repository file access or indexing; the old repo-context engine was deleted in `9dea981`. |
+| 15 | Repository-aware chat | IMPLEMENTED-UNVERIFIED | Server + web: incremental code index (`lf`-fed local source and GitHub tree/blob job), hybrid retrieval, cited "Relevant code" block in chat and Plan mode, per-project toggle, Code index card, citation chips and file viewer. Evidence: `apps/api/src/test/repo-index.test.ts`, `apps/web/components/features/chat/citations.test.ts`. The CLI side (`lf index`) is built separately and not yet run against the real API; retrieval quality is not measured. |
 | 16 | Streaming and cancellation | VERIFIED | `apps/api/src/test/chat-cancel.test.ts`, `apps/web/lib/services/chat.stream.test.ts` |
 | 17 | Project memory | VERIFIED | `apps/api/src/test/project-memory.test.ts` (includes cross-project leak test) |
 | 18 | Context retrieval and compaction | VERIFIED | Retrieval: `project-context.test.ts`, `memory-search.test.ts`. Compaction (CLI): `terminal/internal/agent/compact_test.go`. Token reduction and answer quality are NOT measured (PRODUCT-V1 §7). |

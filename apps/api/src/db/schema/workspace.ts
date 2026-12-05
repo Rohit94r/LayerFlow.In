@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -56,6 +57,12 @@ export const projects = pgTable(
      */
     githubRepo: text("github_repo"),
     defaultBranch: text("default_branch"),
+    /** V1 repo index: when false, chat never retrieves from the code index. */
+    codeContextEnabled: boolean("code_context_enabled").notNull().default(true),
+    /** State of the last GitHub indexing job: idle | running | failed. */
+    githubIndexState: text("github_index_state").$type<"idle" | "running" | "failed">().notNull().default("idle"),
+    githubIndexError: text("github_index_error"),
+    githubIndexStartedAt: timestamp("github_index_started_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [

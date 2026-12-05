@@ -15,7 +15,13 @@ import { agentsService } from "@/lib/services/agents";
  * agent's project on the server. So this picker binds the PROJECT, and the
  * choice applies to every agent on it.
  */
-export function GithubRepoPicker({ projectId }: { projectId: string }) {
+export function GithubRepoPicker({
+  projectId,
+  onBound,
+}: {
+  projectId: string;
+  onBound?: (repo: string | null) => void;
+}) {
   const [status, setStatus] = useState<GithubIntegrationStatus | null>(null);
   const [repos, setRepos] = useState<GithubRepoListResponse["repos"]>([]);
   const [bound, setBound] = useState<string | null>(null);
@@ -61,6 +67,7 @@ export function GithubRepoPicker({ projectId }: { projectId: string }) {
       const res = await agentsService.setProjectGithubRepo(projectId, { repo });
       setBound(res.githubRepo);
       setChoice(res.githubRepo ?? "");
+      onBound?.(res.githubRepo);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not bind the repository.");
     } finally {
