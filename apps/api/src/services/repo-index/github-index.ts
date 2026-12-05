@@ -141,7 +141,7 @@ export async function indexGithubRepo(payload: GithubIndexPayload): Promise<{ ac
         revision,
         files,
         ...(withDeletes && deletePaths.length ? { deletePaths } : {}),
-      }, { scheduleEmbedding: false });
+      }, { scheduleEmbedding: false, skipCapCheck: true });
       total.accepted += res.accepted;
       total.skipped += res.skipped;
       total.deleted += res.deleted;

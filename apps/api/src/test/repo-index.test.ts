@@ -185,6 +185,71 @@ describe("V1 repository index", () => {
     expect((await call("GET", `/api/projects/${p.id}/index/file?path=src/none.ts`, { cookie: A.cookie })).status).toBe(404);
   });
 
+  // ── per-project caps (CLI parity: 5,000 files, 50 MB per source) ────
+
+  it("holds a project's local index to 5,000 files and 50 MB (the CLI's caps), refusing whole requests with 413", async () => {
+    const { INDEX_LOCAL_MAX_BYTES, INDEX_LOCAL_MAX_FILES } = await import("@layerflow/contracts");
+    expect([INDEX_LOCAL_MAX_FILES, INDEX_LOCAL_MAX_BYTES]).toEqual([5_000, 50 * 1024 * 1024]);
+    const { db } = await import("../db/client");
+    const { projectFiles } = await import("../db/schema/repo-index");
+    const p = await quickProject(A, "Caps");
+
+    // Fill the project to exactly 5,000 files straight in the database.
+    const rows = Array.from({ length: INDEX_LOCAL_MAX_FILES }, (_, i) => ({
+      projectId: p.id,
+      workspaceId: A.workspaceId,
+      source: "local" as const,
+      path: `bulk/f${i}.ts`,
+      sha256: `bulk-${i}`,
+      size: 10,
+      indexedAt: new Date(),
+    }));
+    for (let i = 0; i < rows.length; i += 1_000) await db.insert(projectFiles).values(rows.slice(i, i + 1_000));
+
+    // One more NEW file: 413, nothing written.
+    const over = await put(A, p.id, [file("src/auth.ts", AUTH_TS)]);
+    expect(over.status).toBe(413);
+    expect(over.json.error.code).toBe("index_cap_exceeded");
+    expect(over.json.error.message).toMatch(/5,000 files/);
+    expect((await call("GET", `/api/projects/${p.id}/index/status`, { cookie: A.cookie })).json.local.files).toBe(INDEX_LOCAL_MAX_FILES);
+
+    // Replacing an existing file is not growth.
+    const replace = await put(A, p.id, [{ ...file("bulk/f1.ts", "const a = 1;"), sha256: "changed" }]);
+    expect(replace.status).toBe(200);
+    expect(replace.json.accepted).toBe(1);
+    // A delete in the same request frees the slot for a new file.
+    const swap = await put(A, p.id, [file("src/auth.ts", AUTH_TS)], { deletePaths: ["bulk/f2.ts"] });
+    expect(swap.status).toBe(200);
+    expect(swap.json).toMatchObject({ accepted: 1, deleted: 1 });
+
+    // Another source or another project has its own budget.
+    const other = await call("POST", `/api/projects/${p.id}/index/files`, { key: A.key }, { source: "github", files: [file("src/x.ts", AUTH_TS)] });
+    expect(other.status).toBe(200);
+    const q = await quickProject(A, "Caps2");
+    expect((await put(A, q.id, [file("src/auth.ts", AUTH_TS)])).status).toBe(200);
+  });
+
+  it("refuses a request that would pass the byte cap, and counts a changed file at its new size", async () => {
+    const { indexCaps } = await import("../services/repo-index/index-store");
+    const p = await quickProject(A, "ByteCap");
+    const saved = { ...indexCaps.local };
+    indexCaps.local.bytes = 1_000;
+    try {
+      const a = { ...file("a.ts", "x".repeat(600)), size: 600 };
+      const b = { ...file("b.ts", "y".repeat(600)), size: 600 };
+      expect((await put(A, p.id, [a])).status).toBe(200);
+      const over = await put(A, p.id, [b]);
+      expect(over.status).toBe(413);
+      expect(over.json.error.code).toBe("index_cap_exceeded");
+      expect(over.json.error.message).toMatch(/MB/);
+      // Shrinking a.ts makes room: the old 600 bytes are replaced, not added to.
+      const shrink = { ...file("a.ts", "z".repeat(100)), size: 100, sha256: "a-small" };
+      expect((await put(A, p.id, [shrink, b])).status).toBe(200);
+    } finally {
+      Object.assign(indexCaps.local, saved);
+    }
+  });
+
   // ── validation: paths, secrets, redaction, limits ───────────────────
 
   it("rejects absolute, traversal and secret-like paths, and stores nothing for them", async () => {

@@ -26,6 +26,14 @@ export const INDEX_MAX_FILES_PER_REQUEST = 200;
 export const INDEX_MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 export const INDEX_MAX_FILE_BYTES = 256 * 1024;
 export const INDEX_MAX_CHUNK_CHARS = 4_000;
+/**
+ * Per-project, per-source caps on what the index may hold in total. They match
+ * the CLI (terminal/internal/repoindex: MaxFiles 5000, DefaultMaxUploadMB 50).
+ * A request that would push the source over a cap is refused whole with
+ * 413 `index_cap_exceeded`; re-sending a changed file replaces its old size.
+ */
+export const INDEX_LOCAL_MAX_FILES = 5_000;
+export const INDEX_LOCAL_MAX_BYTES = 50 * 1024 * 1024;
 /** GitHub indexing caps, per project. */
 export const INDEX_GITHUB_MAX_FILES = 2_000;
 export const INDEX_GITHUB_MAX_BYTES = 20 * 1024 * 1024;
