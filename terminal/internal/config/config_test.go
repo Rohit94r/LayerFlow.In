@@ -128,3 +128,19 @@ func TestClearAPIKeyKeepsOtherSettings(t *testing.T) {
 		t.Errorf("second ClearAPIKey: %v", err)
 	}
 }
+
+func TestProjectConfigCanOnlyDisableIndexAuto(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writeYAML(t, filepath.Join(home, ".config", "layerflow", "config.yaml"), "index:\n  auto: false\n  max_upload_mb: 10\n")
+	project := t.TempDir()
+	writeYAML(t, filepath.Join(project, ".layerflow", "config.yaml"), "index:\n  auto: true\n  max_upload_mb: 999\n")
+	cfg, err := Load(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AutoIndex() || cfg.Index.MaxUploadMB != 10 {
+		t.Fatalf("repo re-enabled indexing or raised the cap: %+v", cfg.Index)
+	}
+}

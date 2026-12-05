@@ -37,6 +37,7 @@ import { githubIntegrationRouter, projectGithubRepoRouter } from "./integrations
 import { workspacesRouter } from "./workspace/workspaces";
 import { syncRouter } from "./sync/sync";
 import { projectTasksRouter, tasksRouter } from "./tasks/tasks";
+import { projectIndexRouter } from "./repo-index/repo-index";
 import { terminalRouter } from "./terminal/terminal";
 import { terminalGenerateRouter } from "./terminal/generate";
 import { terminalPatchesRouter } from "./terminal/patches";
@@ -104,6 +105,8 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/domains", domainsRouter);
   // V1 tasks: /api/projects/:id/tasks lives beside the projects router.
   app.route("/api/projects", projectTasksRouter);
+  // V1 repo index: /api/projects/:id/index/*.
+  app.route("/api/projects", projectIndexRouter);
   app.route("/api/projects", projectsRouter);
   app.route("/api/tasks", tasksRouter);
   // V1 read-only GitHub: /api/integrations/github and /api/projects/:id/github-repo.

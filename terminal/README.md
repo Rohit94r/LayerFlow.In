@@ -153,6 +153,7 @@ There are two kinds of LayerFlow API keys, managed in the dashboard under
 | `lf chat [message]` | No message: the TUI. With one: run the agent once (`-n` never prompts; `--yes` approves writes/commands; `--plan` read-only plan; `--verify`/`--no-verify` test-and-repair, on by default when a test command is found). Exits non-zero when the run ends `failed` or `blocked` |
 | `lf link [projectId]` | Link this folder to a LayerFlow project (`.layerflow/project.json`) |
 | `lf init [name]` | Create a project for this folder and link it |
+| `lf index` | Index the linked project's files for search (`--dry-run` previews, `--yes` skips the consent question, `--max-upload-mb`); subcommands `status` and `clear` |
 | `lf login` | Login — default pastes a platform key; `--browser` = device-code flow |
 | `lf logout` | Revoke the key on the server and delete it locally |
 | `lf sync` | Force push/pull sync |
@@ -375,6 +376,41 @@ the chain.
 - **Link**: `.layerflow/project.json` — written by `lf link` / `lf init`
   (project id, workspace id, name; never secrets).
 
+## Repository indexing
+
+`lf index` scans the linked folder locally and uploads a redacted, chunked
+index so LayerFlow chat and agents can search your code. It reads only what
+you authorize:
+
+- **Ignore rules**: `.gitignore` (nested files, negation) and
+  `.layerflowignore`, plus a default deny list (`.git`, `node_modules`,
+  `vendor`, `dist`, `build`, `.next`, `target`, `coverage`). Binaries (NUL
+  sniff), minified files and oversized lockfiles are skipped. Symlinks are
+  never followed, so nothing outside the project root is read.
+- **Secrets**: `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `credentials*`,
+  `.npmrc`, `.pypirc` and `secrets.*` are never read. Inside other files, AWS
+  keys, GitHub tokens, `sk-` style API keys, private key blocks and
+  `password=`/`secret=`/`token=` values are replaced by `[REDACTED]` before
+  upload.
+- **Caps**: 256 KB per file, 5,000 files, 50 MB per run (`index.max_upload_mb`
+  or `--max-upload-mb`).
+- **Incremental**: files are identified by the sha256 of their original
+  content. Only new or changed files are uploaded, vanished files are deleted
+  on the server, and batches stay under the request limits (a 413 splits the
+  batch). The git HEAD commit (read from `.git`, no `git` process) is sent as
+  the revision.
+- **Consent**: the first time per project `lf index` shows the file count and
+  the excluded categories and asks `y/N` (`--yes` skips it). Consent is kept in
+  `~/.config/layerflow/index-consent.json`, never in the repository.
+  `lf index --dry-run` lists every file that would be sent and uploads nothing.
+- **Auto-index**: `lf link` offers to index after linking, and a session in a
+  consented project re-indexes incrementally when it ends. Turn this off with
+  `index: { auto: false }` in the config (a repo's `.layerflow/config.yaml` can
+  disable it but never enable it).
+
+`lf index status` shows what the server holds; `lf index clear` removes the
+local-source index.
+
 ## Architecture
 
 ```
@@ -386,6 +422,7 @@ lf (Go binary)
     ├── ui          Bubble Tea TUI (ported from opencode, MIT — see NOTICE)
     ├── cloud       LayerFlow API client (gateway, projects, keys)
     ├── link        .layerflow/project.json
+    ├── repoindex   Local repo scan, redaction, chunking, incremental upload
     ├── session     Local sessions and messages (SQLite)
     ├── sync        Journal + push/pull sync
     ├── remote      Dashboard → device commands (confirmed locally)

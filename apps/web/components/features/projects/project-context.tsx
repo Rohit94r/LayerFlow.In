@@ -18,6 +18,7 @@ import { timeAgo } from "@/lib/data/providers";
 import { chatService } from "@/lib/services/chat";
 import { projectsService } from "@/lib/services/projects";
 import { CliConnect } from "./cli-connect";
+import { ProjectCodeIndexPanel } from "./project-code-index";
 import { ProjectMemoryPanel } from "./project-memory";
 import { ProjectTasksPanel } from "./project-tasks";
 import { ProjectActivityPanel } from "./project-activity";
@@ -279,6 +280,8 @@ function ProjectContextBody({ ctx, onReload }: { ctx: ProjectContextResponse; on
               )}
             </PanelBody>
           </Panel>
+
+          <ProjectCodeIndexPanel projectId={project.id} />
 
           <ProjectMemoryPanel projectId={project.id} />
 

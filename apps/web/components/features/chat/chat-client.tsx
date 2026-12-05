@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { Composer } from "./composer";
 import { ImprovePanel } from "./improve-panel";
 import { MessageBubble, type UiMessage } from "./message-bubble";
+import { CodeCitationProvider } from "./code-citations";
 import { ModelPicker } from "./model-picker";
 import { PICKER_MODELS, hasAnyUsableProvider } from "./chat-models";
 import { RescueDialog } from "./rescue-dialog";
@@ -858,6 +859,7 @@ export function ChatClient() {
                   onOpenRail={() => setRailOpen(true)}
                 />
               ) : (
+                <CodeCitationProvider projectId={chatProjectId}>
                 <ol className="space-y-5">
                   {messages.map((m, i) => (
                     <li key={m.id}>
@@ -889,6 +891,7 @@ export function ChatClient() {
                     </li>
                   ))}
                 </ol>
+                </CodeCitationProvider>
               )}
               {streaming ? (
                 <span role="status" className="sr-only">

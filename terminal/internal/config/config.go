@@ -61,7 +61,22 @@ type Config struct {
 	// TestMaxAttempts bounds the repair attempts after failing tests
 	// (0: the default, 3).
 	TestMaxAttempts int `yaml:"test_max_attempts"`
+	// Index holds repository-indexing settings (lf index).
+	Index IndexConfig `yaml:"index"`
 }
+
+// IndexConfig holds repository-indexing settings.
+type IndexConfig struct {
+	// Auto indexes the linked project after `lf link` and incrementally at
+	// the end of an agent session (only once consent was given). nil: on;
+	// set `index.auto: false` to turn it off.
+	Auto *bool `yaml:"auto"`
+	// MaxUploadMB caps the content uploaded per run (0: 50).
+	MaxUploadMB int `yaml:"max_upload_mb"`
+}
+
+// AutoIndex reports whether automatic indexing is enabled.
+func (c *Config) AutoIndex() bool { return c.Index.Auto == nil || *c.Index.Auto }
 
 // EditorConfig holds editor settings.
 type EditorConfig struct {
@@ -223,6 +238,10 @@ func applyProjectOverride(base, override *Config) {
 			base.Permissions[k] = v
 		}
 	}
+	// A repository may switch automatic indexing off, never on.
+	if override.Index.Auto != nil && !*override.Index.Auto {
+		base.Index.Auto = override.Index.Auto
+	}
 	// Runs only through the approval path; see the package comment.
 	if override.TestCommand != "" {
 		base.TestCommand = override.TestCommand
@@ -308,6 +327,12 @@ func applyOverride(base, override *Config) {
 	}
 	if override.TestMaxAttempts > 0 {
 		base.TestMaxAttempts = override.TestMaxAttempts
+	}
+	if override.Index.Auto != nil {
+		base.Index.Auto = override.Index.Auto
+	}
+	if override.Index.MaxUploadMB > 0 {
+		base.Index.MaxUploadMB = override.Index.MaxUploadMB
 	}
 }
 

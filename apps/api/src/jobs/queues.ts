@@ -23,6 +23,9 @@ export type JobName =
   | "agent-scheduled"
   | "agent-reaper"
   | "embeddings-backfill"
+  // Repository index (PRODUCT-V1 §5.2): chunk embeddings and the GitHub tree indexer.
+  | "repo-embed"
+  | "repo-index-github"
   // Multi-agent orchestration. Runs on the worker because a graph can take
   // minutes; the HTTP route only enqueues.
   | "orchestrate";

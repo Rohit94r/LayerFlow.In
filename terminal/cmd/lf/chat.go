@@ -75,7 +75,9 @@ func runTUI(opts chatOptions) error {
 	if opts.noVerify {
 		st.TestCommand = ""
 	}
-	return ui.Run(buildVersion, st)
+	err = ui.Run(buildVersion, st)
+	env.autoIndex(context.Background())
+	return err
 }
 
 // runChat runs `lf chat`. Without a message it opens the TUI. With one it
@@ -116,7 +118,9 @@ func runChat(opts chatOptions) error {
 			fmt.Fprintln(os.Stderr, "  (--verify: no test command found — set test_command in .layerflow/config.yaml)")
 		}
 	}
-	return runHeadless(ctx, env, approver, run, os.Stdout, os.Stderr)
+	err = runHeadless(ctx, env, approver, run, os.Stdout, os.Stderr)
+	env.autoIndex(ctx)
+	return err
 }
 
 // headlessRun is one `lf chat "message"` request.

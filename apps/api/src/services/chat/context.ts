@@ -12,6 +12,8 @@ import { projectContextBudgetTokens, providerSystemPrompt, tokenBudgetForModel }
 import { cleanupText } from "../savings/compress";
 import { searchMemories } from "../memory/memory";
 import type { MemorySearchHit } from "@layerflow/contracts";
+import { projects } from "../../db/schema/workspace";
+import { CODE_BLOCK_PREFIX, formatCodeContext, searchProjectCode } from "../repo-index/search";
 
 /**
  * Chat context builder — 100% provider isolation for multi-model switching.
@@ -109,7 +111,11 @@ export function trimContext(
   budgetTokens: number,
   minRecent = MIN_RECENT_TURNS,
 ): ChatMessage[] {
-  let out = messages.map((m) => ({ ...m, content: cleanupText(m.content) }));
+  // Retrieved code keeps its indentation; everything else is whitespace-cleaned.
+  let out = messages.map((m) => ({
+    ...m,
+    content: m.role === "system" && m.content.startsWith(CODE_BLOCK_PREFIX) ? m.content : cleanupText(m.content),
+  }));
   if (out.length === 0) return out;
 
   const protectedIdx = (list: ChatMessage[]): Set<number> => {
@@ -303,6 +309,39 @@ export async function retrieveMemoryContext(input: {
   return text;
 }
 
+// ── Repository code retrieval (PRODUCT-V1 §5.2) ────────────────────────────
+
+/**
+ * The "Relevant code" block for a project chat: the top chunks of the
+ * project's code index for the user's message, cited as path:startLine-endLine.
+ * Null when the project has switched code context off, nothing is indexed, or
+ * nothing matches. Best-effort: a failure never fails the chat.
+ */
+export async function retrieveCodeContext(input: {
+  workspaceId: string;
+  projectId: string;
+  query: string;
+  maxTokens: number;
+}): Promise<string | null> {
+  if (!input.query.trim()) return null;
+  try {
+    const project = await db.query.projects.findFirst({
+      where: and(eq(projects.id, input.projectId), eq(projects.workspaceId, input.workspaceId)),
+      columns: { codeContextEnabled: true },
+    });
+    if (!project?.codeContextEnabled) return null;
+    const hits = await searchProjectCode({
+      workspaceId: input.workspaceId,
+      projectId: input.projectId,
+      query: input.query,
+      maxTokens: input.maxTokens,
+    });
+    return hits.length > 0 ? formatCodeContext(hits) : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Public API ────────────────────────────────────────────────────────────
 
 export interface BuildMessagesInput {
@@ -322,6 +361,8 @@ export interface BuildMessagesDeps {
     query: string;
     projectId?: string | null;
   }) => Promise<string | null>;
+  /** Test seam — replaces code-index retrieval. */
+  retrieveCode?: typeof retrieveCodeContext;
 }
 
 /** The AI-summary fields injected into chat context (kept in sync with rescue). */
@@ -383,6 +424,7 @@ export function splitSessionContext(context: Record<string, unknown> | null | un
   return { project, conversation: ctx };
 }
 
+const CODE_TRUNCATION_MARKER = "\n…[code context truncated to fit this model's context budget]";
 const PROJECT_TRUNCATION_MARKER = "\n…[project context truncated to fit this model's context budget]";
 
 /**
@@ -397,6 +439,8 @@ export function assembleContext(input: {
   summary?: string | null;
   memory?: string | null;
   project?: string | null;
+  /** Retrieved repository code ("Relevant code"), capped like the project block. */
+  code?: string | null;
   conversation?: string | null;
   recent: ChatMessage[];
 }): ChatMessage[] {
@@ -411,6 +455,12 @@ export function assembleContext(input: {
         projectContextBudgetTokens(input.budget),
         PROJECT_TRUNCATION_MARKER,
       ),
+    });
+  }
+  if (input.code) {
+    base.push({
+      role: "system",
+      content: truncateToTokens(input.code, projectContextBudgetTokens(input.budget), CODE_TRUNCATION_MARKER),
     });
   }
   // Passport BEFORE the recent turns so the last message stays closest to the question.
@@ -471,11 +521,26 @@ export async function buildMessages(
   const conversationText =
     Object.keys(conversation).length > 0 ? formatConversationContext(conversation) : null;
 
+  // Repository code: only in a project chat, and only while the project's
+  // code context is switched on (checked inside retrieveCodeContext).
+  const budget = tokenBudgetForModel(model);
+  const retrieveCode = deps.retrieveCode ?? retrieveCodeContext;
+  const code =
+    session?.projectId && lastUser
+      ? await retrieveCode({
+          workspaceId,
+          projectId: session.projectId,
+          query: lastUser.content,
+          maxTokens: projectContextBudgetTokens(budget),
+        })
+      : null;
+
   const trimmed = assembleContext({
-    budget: tokenBudgetForModel(model),
+    budget,
     summary,
     memory,
     project,
+    code,
     conversation: conversationText,
     recent,
   });

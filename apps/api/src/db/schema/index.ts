@@ -24,3 +24,4 @@ export * from "./jobs";
 export * from "./platform";
 export * from "./tasks";
 export * from "./integrations";
+export * from "./repo-index";
