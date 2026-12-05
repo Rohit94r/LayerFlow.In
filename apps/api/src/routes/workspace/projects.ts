@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import {
   createProjectRequestSchema,
   listProjectsQuerySchema,
@@ -34,6 +34,15 @@ export const projectsRouter = new Hono<AppEnv>();
 const sessionOrKey = requireSessionOrApiKey;
 const sessionOnly = requireAuth;
 
+/**
+ * A project-bound key (`lf link`) reaches its own project only. Another
+ * project in the same workspace answers 404, exactly like a missing one.
+ */
+function assertKeyProject(c: Context<AppEnv>, projectId: string | undefined) {
+  const bound = c.get("apiKeyProjectId") ?? null;
+  if (bound && bound !== projectId) throw new AppError(404, "not_found", "Project not found");
+}
+
 // GET /api/projects?domainId=&status=
 projectsRouter.get("/", sessionOrKey, async (c) => {
   const workspaceId = c.get("workspaceId");
@@ -43,6 +52,7 @@ projectsRouter.get("/", sessionOrKey, async (c) => {
     where: (p, { and, eq }) =>
       and(
         eq(p.workspaceId, workspaceId),
+        c.get("apiKeyProjectId") ? eq(p.id, c.get("apiKeyProjectId") as string) : undefined,
         query.domainId ? eq(p.domainId, query.domainId) : undefined,
         query.status ? eq(p.status, query.status) : undefined,
       ),
@@ -65,6 +75,9 @@ projectsRouter.get("/", sessionOrKey, async (c) => {
 // POST /api/projects/quick — create without choosing a domain ("General" is
 // created on demand). Registered before "/:id" routes so "quick" is literal.
 projectsRouter.post("/quick", sessionOrKey, async (c) => {
+  if (c.get("apiKeyProjectId")) {
+    throw new AppError(403, "forbidden", "A project-bound key cannot create projects");
+  }
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
   const body = quickCreateProjectRequestSchema.parse(await c.req.json());
@@ -92,6 +105,7 @@ projectsRouter.post("/quick", sessionOrKey, async (c) => {
 // GET /api/projects/:id/context — brief, memories, chats (web + CLI), agent
 // runs, agents, month spend and a ready-to-inject text block.
 projectsRouter.get("/:id/context", sessionOrKey, async (c) => {
+  assertKeyProject(c, c.req.param("id"));
   const response: ProjectContextResponse = await buildProjectContext(
     c.get("workspaceId"),
     c.req.param("id"),
@@ -101,6 +115,7 @@ projectsRouter.get("/:id/context", sessionOrKey, async (c) => {
 
 // PUT /api/projects/:id/brief
 projectsRouter.put("/:id/brief", sessionOrKey, async (c) => {
+  assertKeyProject(c, c.req.param("id"));
   const workspaceId = c.get("workspaceId");
   const userId = c.get("userId");
   const id = c.req.param("id");
@@ -128,6 +143,7 @@ projectsRouter.put("/:id/brief", sessionOrKey, async (c) => {
 
 // GET /api/projects/:id
 projectsRouter.get("/:id", sessionOrKey, async (c) => {
+  assertKeyProject(c, c.req.param("id"));
   const workspaceId = c.get("workspaceId");
   const id = c.req.param("id");
 
