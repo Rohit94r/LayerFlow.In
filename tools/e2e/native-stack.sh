@@ -130,7 +130,7 @@ cmd_up() {
   # Postgres
   if [ ! -d "$D/pg" ]; then "$PGBIN/initdb" -D "$D/pg" -U lf --auth=trust -E UTF8 >/dev/null; fi
   "$PGBIN/pg_ctl" -D "$D/pg" -o "-p $P_PG -k $D -c listen_addresses=127.0.0.1" -l "$D/logs/pg.log" -w start >/dev/null
-  "$PGBIN/psql" -h 127.0.0.1 -p "$P_PG" -U lf postgres -tc "select 1 from pg_database where datname='layerflow'" | grep -q 1 \
+  grep -q 1 <<<"$("$PGBIN/psql" -h 127.0.0.1 -p "$P_PG" -U lf postgres -tc "select 1 from pg_database where datname='layerflow'")" \
     || "$PGBIN/createdb" -h 127.0.0.1 -p "$P_PG" -U lf layerflow
   "$PGBIN/psql" -h 127.0.0.1 -p "$P_PG" -U lf layerflow -qc "create extension if not exists vector"
   # Redis: no persistence
