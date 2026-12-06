@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"strings"
 	gosync "sync"
 	"time"
 
@@ -47,6 +48,7 @@ type agentEnv struct {
 	instructions string
 	model        string
 	models       []string // gateway models available to this workspace
+	modelChosen  bool     // the model came from --model or the config, not the fallback
 	jobID        string
 	// contextWindow is the model's context window in tokens (0: default);
 	// history above agent.CompactThreshold of it is compacted first.
@@ -109,6 +111,11 @@ func openAgentEnv(ctx context.Context, modelFlag, providerFlag string, warn io.W
 		root:  root,
 		link:  l,
 		model: resolveChatModel(cfg, modelFlag),
+		// a --model flag or a configured model is the user's choice; otherwise
+		// the operator's default model wins over the built-in fallback.
+		// (the config's built-in default, deepseek-chat, is not a choice).
+		modelChosen: strings.TrimSpace(modelFlag) != "" ||
+			(strings.TrimSpace(cfg.Model) != "" && strings.TrimSpace(cfg.Model) != cloud.DefaultModel),
 	}
 	if l != nil {
 		e.projectName = l.Name
@@ -135,7 +142,9 @@ func (e *agentEnv) loadRemote(ctx context.Context, warn io.Writer) {
 	defer cancel()
 
 	if models, err := e.client.ListModels(ctx); err == nil {
-		found, first := false, ""
+		e.models = nil
+		var found bool
+		var first, operatorDefault string
 		for _, m := range models {
 			if !m.Available {
 				continue
@@ -144,12 +153,12 @@ func (e *agentEnv) loadRemote(ctx context.Context, warn io.Writer) {
 			if first == "" {
 				first = m.ID
 			}
+			if m.Default {
+				operatorDefault = m.ID
+			}
 			found = found || m.ID == e.model
 		}
-		if !found && first != "" {
-			fmt.Fprintf(warn, "  (model %q unavailable here — using %q)\n", e.model, first)
-			e.model = first
-		}
+		e.model = pickModel(e.model, e.modelChosen, found, operatorDefault, first, warn)
 	}
 
 	e.jobID = attachJob(e.cfg.JobID)
@@ -240,4 +249,25 @@ func (e *agentEnv) backendState() *backend.State {
 		TestCommand:     e.testCommand,
 		TestMaxAttempts: e.cfg.TestMaxAttempts,
 	}
+}
+
+// pickModel settles the session's model from the workspace's available list:
+// the user's choice when it is available, else the operator's default, else
+// the first available model. Without a user choice the operator's default
+// comes before the built-in fallback.
+func pickModel(current string, chosen, found bool, operatorDefault, first string, warn io.Writer) string {
+	if found && (chosen || operatorDefault == "") {
+		return current
+	}
+	next := operatorDefault
+	if next == "" {
+		next = first
+	}
+	if next == "" || next == current {
+		return current
+	}
+	if chosen {
+		fmt.Fprintf(warn, "  (model %q unavailable here — using %q)\n", current, next)
+	}
+	return next
 }

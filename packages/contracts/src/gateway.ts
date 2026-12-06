@@ -36,6 +36,8 @@ export const gatewayModelSchema = z.object({
   owned_by: z.string(),
   /** True when the workspace has a non-revoked BYOK key for this provider. */
   available: z.boolean(),
+  /** True for the operator's default model (what "default"/"auto" resolves to). */
+  default: z.boolean().optional(),
 });
 
 export type GatewayModel = z.infer<typeof gatewayModelSchema>;

@@ -152,6 +152,8 @@ type Model struct {
 	Object    string `json:"object"`
 	OwnedBy   string `json:"owned_by"`
 	Available bool   `json:"available"`
+	// Default marks the operator's default model.
+	Default bool `json:"default,omitempty"`
 }
 
 // attribution adds the job and project attribution headers to a chat call.

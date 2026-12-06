@@ -195,9 +195,10 @@ async function writeGatewayLog(args: {
 // GET /v1/models
 gatewayRouter.get("/models", async (c) => {
   const workspaceId = c.get("workspaceId");
-  const [all, available] = await Promise.all([
+  const [all, available, defaultId] = await Promise.all([
     listPlatformModels(),
     listAvailableModels(workspaceId),
+    getDefaultModelId(),
   ]);
   const availableIds = new Set(available.map((m) => m.id));
 
@@ -213,6 +214,7 @@ gatewayRouter.get("/models", async (c) => {
       object: "model" as const,
       owned_by: m.provider,
       available: (directActive && directProvider === m.provider) || availableIds.has(m.id),
+      ...(m.id === defaultId ? { default: true } : {}),
     })),
   };
   return c.json(response);

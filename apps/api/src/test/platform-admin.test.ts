@@ -582,9 +582,11 @@ describe("admin platform API", () => {
         body: JSON.stringify({ suspended: false }),
       });
       expect((await call(target, "/api/budgets/current")).status).toBe(200);
-      expect(
-        (await call(null, "/v1/models", { headers: { authorization: `Bearer ${secret}` } })).status,
-      ).toBe(200);
+      const models = await call(null, "/v1/models", { headers: { authorization: `Bearer ${secret}` } });
+      expect(models.status).toBe(200);
+      // Exactly one model is the operator's default (the CLI starts on it).
+      const listed = ((await models.json()) as { data: { id: string; default?: boolean }[] }).data;
+      expect(listed.filter((m) => m.default)).toHaveLength(1);
     });
   });
 
