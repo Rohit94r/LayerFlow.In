@@ -120,7 +120,7 @@ export const chatTtft = new Trend("chat_ttft", true);
 export const queueWait = new Trend("queue_wait", true);
 
 // ── Thresholds: set BEFORE any run, the same for every scenario ────────────
-// (docs/DEPLOYMENT.md, AUDIT/KVM8-LOAD-TEST.md). A scenario adds its own on top.
+// (docs/DEPLOYMENT.md). A scenario adds its own on top.
 export const SLO = {
   apiReadP95Ms: 300,
   chatTtftP95Ms: 2000,

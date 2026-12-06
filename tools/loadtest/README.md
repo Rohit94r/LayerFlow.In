@@ -176,9 +176,7 @@ Before the scripts reported through `handleSummary`; kept for scale.
 | gateway-burst (100 calls) | p95 403 ms, 100% 200 with usage |
 
 On Docker Desktop the first `api-reads` run after a fresh boot can miss the page
-target while Next warms up; run it twice. The new scenarios were only checked
-against a stub API (see `AUDIT/KVM8-LOAD-TEST.md`): their first real run is on
-the E2E stack.
+target while Next warms up; run it twice. Run the new scenarios against the E2E stack.
 
 ## Real-provider run (costs money)
 

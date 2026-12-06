@@ -147,7 +147,7 @@ if (existsSync(restart)) {
   out(`- **worker-restart** container \`${x.container}\`, mode ${x.mode}: action ${x.actionAt}, started ${x.startedAt}, healthy ${x.healthyAt} (${x.healthAfter}).`);
 }
 out();
-out("Not covered here: the real-provider run (costs money), TLS and Caddy (the load goes to Next directly), Neon latency (this stack uses a local Postgres). See AUDIT/KVM8-LOAD-TEST.md.");
+out("Not covered here: the real-provider run (costs money), TLS and Caddy (the load goes to Next directly), Neon latency (this stack uses a local Postgres). See docs/DEPLOYMENT.md.");
 out();
 
 writeFileSync(outPath, lines.join("\n"));

@@ -26,9 +26,8 @@ Per-package detail: [`../apps/api/README.md`](../apps/api/README.md),
 [`../infra/README.md`](../infra/README.md),
 [`../scripts/README.md`](../scripts/README.md).
 
-## Product and business
+## Product
 
 | Doc | What it is |
 |---|---|
 | [PRODUCT-V1.md](PRODUCT-V1.md) | The V1 master spec |
-| [business/](business/README.md) | Market research, partner overview, incubation proposal and notes, user conversations |

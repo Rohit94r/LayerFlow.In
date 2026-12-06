@@ -596,9 +596,7 @@ over the run, which thresholds failed).
 For production-shaped numbers (Caddy, TLS, Neon) you would run the same scripts
 against the production stack with a mock provider added in `/admin`
 (`BASE_URL=https://...`), which spends nothing but also loads production: do it
-in a window, with limits lifted by `RATE_LIMIT_ENABLED=false`, and revert. The
-recorded results and what is still NOT RUN are in
-[`AUDIT/KVM8-LOAD-TEST.md`](../AUDIT/KVM8-LOAD-TEST.md).
+in a window, with limits lifted by `RATE_LIMIT_ENABLED=false`, and revert.
 
 ## 1.15 Releases, signing and supply-chain checks
 

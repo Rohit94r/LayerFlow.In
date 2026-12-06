@@ -61,3 +61,6 @@ images/
 opencode/
 COMPLETE
 .tmp-*
+
+# local diagram tool output
+.archify/

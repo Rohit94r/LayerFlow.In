@@ -20,7 +20,7 @@ The time-boxed comparison PRODUCT-V1 §7 requires (Go loop vs the OpenCode SDK, 
 
 ## Consequences
 
-- We own loop quality: tool-call handling, compaction, repair loop. Quality against real models is unmeasured until `AUDIT/AI-BENCHMARK.md` is run.
+- We own loop quality: tool-call handling, compaction, repair loop. Quality against real models is measured with `tools/bench/` (see its README).
 - `tools/bench` uses its own minimal loop, so its numbers do not measure the `lf` loop. Closing that gap is part of the revisit.
 
 ## Revisit when

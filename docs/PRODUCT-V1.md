@@ -13,7 +13,7 @@ Act as LayerFlow's principal architect, senior full-stack engineer, Go CLI engin
 - Discover installed Everything Claude Code (ECC) agents, skills, hooks and commands using the actual local configuration and official repository https://github.com/affaan-m/ECC (verify its current canonical location). Use available planning, architecture, security, TDD, code review, database, E2E, performance and verification capabilities. Record actual invocations. Do not invent names. Prior audit found ECC absent; obtain approval before installing or modifying global configuration. Use native agents if unavailable.
 - Inspect all relevant repositories, lockfiles, service boundaries, migrations, environment templates, tests, deployment scripts and documentation before implementation. Use the current stack unless measured evidence warrants change. Do not rewrite the product from scratch.
 - Start with containment of deployed critical vulnerabilities; report immediately if affected code is public. Obtain explicit authorization before production changes, secret rotation, destructive migrations, paid inference tests, external purchases or irreversible changes. Use disposable staging data and synthetic accounts. Never print secrets or real customer source code in logs.
-- Proceed beyond planning: implement safe scoped changes, test, independently review, record evidence, commit in small batches and continue. Persist `AUDIT/PROGRESS.md` for resumability. Never fabricate results or mark a blocked item complete. Do not promise 100% success on arbitrary AI coding tasks; require 100% pass of the frozen, supported V1 acceptance scope.
+- Proceed beyond planning: implement safe scoped changes, test, independently review, record evidence, commit in small batches and continue. Never fabricate results or mark a blocked item complete. Do not promise 100% success on arbitrary AI coding tasks; require 100% pass of the frozen, supported V1 acceptance scope.
 
 ## 1. Frozen product contract
 
@@ -188,7 +188,6 @@ layerflow/
 ├── infra/                           # compose, Caddy, health checks, metrics
 ├── scripts/                         # deploy, migrate, backup, restore, rollback
 ├── docs/                            # PRD, architecture, API, ADRs, runbook
-├── AUDIT/                           # evidence, progress, go/no-go
 ├── .github/workflows/               # tests, build, security, signed release
 ├── .env.example                     # names only, no credentials
 ├── pnpm-workspace.yaml
@@ -325,10 +324,6 @@ Product/marketing founder owns customer research, pricing, incubation, product a
 
 - `docs/PRODUCT-V1.md`: frozen PRD, user journeys, in/out scope, assumptions.
 - `docs/ARCHITECTURE.md` and ADRs: actual and target diagrams, harness decision, trust boundaries, schema and sync protocol, resource budget.
-- `AUDIT/BASELINE.md`: exact commit, repo inventory, current feature status, revalidated audit findings.
-- `AUDIT/FEATURE-MIGRATION.md`: actual path-level add/modify/remove/defer map, data migration, rollback and actual Git diff.
-- `AUDIT/PROGRESS.md`: completed phases, next action, blockers, owners and commits.
-- `AUDIT/SECURITY-REGRESSION.md`, `AUDIT/E2E-RESULTS.md`, `AUDIT/AI-BENCHMARK.md`, `AUDIT/KVM8-LOAD-TEST.md`, `AUDIT/UNIT-ECONOMICS.md`, `AUDIT/ACCEPTANCE-CHECKLIST.md`, `AUDIT/ECC-USAGE.md`, `AUDIT/FINAL-GO-NO-GO.md`: evidence and reproducible commands.
 - Implement code, reviewed migrations, tests, deployment/rollback/backup scripts, CI checks, env template, API/CLI docs and runbook. Produce actual runnable artifacts, not just reports.
 
 **Start execution now:** inspect repository and ECC, establish safe baseline, revalidate and contain P0 findings, write path-level migration plan, then implement the frozen scope in dependency order. Stop only for a genuine approval gate or blocker; continue unrelated safe work. The following appendix is the original product strategy and remains the business source of truth. Its market figures, historical audit estimates and ratings are preserved as provided, not freshly verified facts. Verify them before external investor/customer use.
