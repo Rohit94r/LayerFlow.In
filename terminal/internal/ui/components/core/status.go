@@ -116,7 +116,7 @@ func (m statusCmp) View() string {
 	modelID := config.Get().Agents[config.AgentCoder].Model
 	model := models.SupportedModels[modelID]
 
-	tokenInfoWidth := 0
+	tokenInfo := ""
 	if m.session.ID != "" {
 		totalTokens := m.session.PromptTokens + m.session.CompletionTokens
 		tokens := formatTokensAndCost(totalTokens, model.ContextWindow, m.session.Cost)
@@ -126,16 +126,26 @@ func (m statusCmp) View() string {
 		if model.ContextWindow > 0 && float64(totalTokens)/float64(model.ContextWindow) > 0.8 {
 			tokensStyle = tokensStyle.Background(t.Warning())
 		}
-		rendered := tokensStyle.Render(tokens)
-		tokenInfoWidth = lipgloss.Width(rendered)
-		status += rendered
+		tokenInfo = tokensStyle.Render(tokens)
 	}
 
 	project := m.project()
 	modelWidget := m.model()
-	available := max(0, m.width-lipgloss.Width(help)-lipgloss.Width(modelWidget)-lipgloss.Width(project)-tokenInfoWidth)
+	// A narrow terminal drops the least important widgets first, so the bar
+	// stays one line exactly as wide as the window.
+	fixed := func() int {
+		return lipgloss.Width(help) + lipgloss.Width(tokenInfo) + lipgloss.Width(project) + lipgloss.Width(modelWidget)
+	}
+	if fixed() > m.width {
+		tokenInfo = ""
+	}
+	if fixed() > m.width {
+		project = ""
+	}
+	status += tokenInfo
+	available := max(0, m.width-fixed())
 
-	if m.info.Msg != "" {
+	if m.info.Msg != "" && available > 2 {
 		infoStyle := styles.Padded().
 			Foreground(t.Background()).
 			Width(available)
@@ -150,9 +160,8 @@ func (m statusCmp) View() string {
 		// Keep the bar on one line: never let a long message wrap.
 		msg := ansi.Truncate(strings.ReplaceAll(m.info.Msg, "\n", " "), max(0, available-2), "...")
 		status += infoStyle.Render(msg)
-	} else {
-		status += styles.Padded().
-			Foreground(t.Text()).
+	} else if available > 0 {
+		status += lipgloss.NewStyle().
 			Background(t.BackgroundSecondary()).
 			Width(available).
 			Render("")
@@ -160,7 +169,7 @@ func (m statusCmp) View() string {
 
 	status += project
 	status += modelWidget
-	return status
+	return ansi.Truncate(status, max(m.width, 0), "")
 }
 
 // modeWidget shows the agent mode: PLAN (read-only) stands out, BUILD is

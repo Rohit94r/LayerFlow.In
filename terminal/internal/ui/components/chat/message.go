@@ -199,7 +199,7 @@ func renderAssistantMessage(
 	}
 
 	for _, toolCall := range msg.ToolCalls() {
-		toolCallContent := renderToolMessage(toolCall, allMessages, width, position)
+		toolCallContent := renderToolMessage(toolCall, messagesAfter(allMessages, msgIndex), width, position)
 		messages = append(messages, toolCallContent)
 		position += toolCallContent.height
 		position++ // for the space
@@ -243,6 +243,19 @@ func truncateErrorLine(s string) string {
 	return s
 }
 
+// messagesAfter is the conversation after the message at index i: where the
+// results of that message's tool calls are. Searching the whole conversation
+// would show an older turn's result whenever a provider reuses tool-call ids
+// across turns (some number them per turn, e.g. "functions.write_file:0").
+func messagesAfter(all []message.Message, i int) []message.Message {
+	if i < 0 || i+1 > len(all) {
+		return nil
+	}
+	return all[i+1:]
+}
+
+// findToolResponse returns the first result for toolCallID in futureMessages,
+// the messages after the call's own assistant message.
 func findToolResponse(toolCallID string, futureMessages []message.Message) *message.ToolResult {
 	for _, msg := range futureMessages {
 		for _, result := range msg.ToolResults() {

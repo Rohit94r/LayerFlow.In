@@ -560,3 +560,16 @@ func TestToUIMessageDoesNotDuplicateToolCalls(t *testing.T) {
 		t.Errorf("tool calls = %d, want 1", n)
 	}
 }
+
+// A run cancelled before its first token leaves an assistant message stored as
+// "[]" (no parts). It must render as nothing, not as the text "[]".
+func TestToUIMessageEmptyPartsIsNotText(t *testing.T) {
+	m := toUIMessage(&session.Message{Role: "assistant", Content: "[]"})
+	if got := m.Content().String(); got != "" {
+		t.Fatalf("assistant content = %q, want empty", got)
+	}
+	u := toUIMessage(&session.Message{Role: "user", Content: "[]"})
+	if got := u.Content().String(); got != "[]" {
+		t.Fatalf("a user who typed [] keeps it: got %q", got)
+	}
+}

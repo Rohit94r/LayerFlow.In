@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/layerflow/terminal/internal/ui/config"
 	"github.com/layerflow/terminal/internal/ui/diff"
 	"github.com/layerflow/terminal/internal/ui/history"
@@ -65,26 +66,32 @@ func (m *sidebarCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// sidebar padding: PaddingLeft(4) + PaddingRight(2).
+const sidebarPadX = 6
+
+// inner is the width the sidebar's content may use. Children rendered wider
+// than this are re-wrapped by the padded box, which splits every line in two.
+func (m *sidebarCmp) inner() int {
+	return max(m.width-sidebarPadX, 1)
+}
+
 func (m *sidebarCmp) View() string {
 	baseStyle := styles.BaseStyle()
+	w := m.inner()
+
+	sections := []string{header(w), " ", m.sessionSection()}
+	if lsps := lspsConfigured(w); lsps != "" {
+		sections = append(sections, " ", lsps)
+	}
+	sections = append(sections, " ", m.modifiedFiles())
 
 	return baseStyle.
 		Width(m.width).
 		PaddingLeft(4).
 		PaddingRight(2).
 		Height(m.height - 1).
-		Render(
-			lipgloss.JoinVertical(
-				lipgloss.Top,
-				header(m.width),
-				" ",
-				m.sessionSection(),
-				" ",
-				lspsConfigured(m.width),
-				" ",
-				m.modifiedFiles(),
-			),
-		)
+		MaxHeight(max(m.height, 0)).
+		Render(lipgloss.JoinVertical(lipgloss.Top, sections...))
 }
 
 func (m *sidebarCmp) sessionSection() string {
@@ -96,10 +103,11 @@ func (m *sidebarCmp) sessionSection() string {
 		Bold(true).
 		Render("Session")
 
+	valueWidth := max(m.inner()-lipgloss.Width(sessionKey), 1)
 	sessionValue := baseStyle.
 		Foreground(t.Text()).
-		Width(m.width - lipgloss.Width(sessionKey)).
-		Render(fmt.Sprintf(": %s", m.session.Title))
+		Width(valueWidth).
+		Render(ansi.Truncate(fmt.Sprintf(": %s", m.session.Title), valueWidth, "…"))
 
 	return lipgloss.JoinHorizontal(
 		lipgloss.Left,
@@ -140,10 +148,10 @@ func (m *sidebarCmp) modifiedFile(filePath string, additions, removals int) stri
 		stats = baseStyle.Width(lipgloss.Width(removalsStr)).Render(removalsStr)
 	}
 
-	filePathStr := baseStyle.Render(filePath)
+	filePathStr := baseStyle.Render(ansi.Truncate(filePath, max(m.inner()-lipgloss.Width(stats), 1), "…"))
 
 	return baseStyle.
-		Width(m.width).
+		Width(m.inner()).
 		Render(
 			lipgloss.JoinHorizontal(
 				lipgloss.Left,
@@ -158,7 +166,7 @@ func (m *sidebarCmp) modifiedFiles() string {
 	baseStyle := styles.BaseStyle()
 
 	modifiedFiles := baseStyle.
-		Width(m.width).
+		Width(m.inner()).
 		Foreground(t.Primary()).
 		Bold(true).
 		Render("Modified Files:")
@@ -166,12 +174,12 @@ func (m *sidebarCmp) modifiedFiles() string {
 	// If no modified files, show a placeholder message
 	if m.modFiles == nil || len(m.modFiles) == 0 {
 		message := "No modified files"
-		remainingWidth := m.width - lipgloss.Width(message)
+		remainingWidth := m.inner() - lipgloss.Width(message)
 		if remainingWidth > 0 {
 			message += strings.Repeat(" ", remainingWidth)
 		}
 		return baseStyle.
-			Width(m.width).
+			Width(m.inner()).
 			Render(
 				lipgloss.JoinVertical(
 					lipgloss.Top,
@@ -196,7 +204,7 @@ func (m *sidebarCmp) modifiedFiles() string {
 	}
 
 	return baseStyle.
-		Width(m.width).
+		Width(m.inner()).
 		Render(
 			lipgloss.JoinVertical(
 				lipgloss.Top,

@@ -191,6 +191,9 @@ func (m *modelDialogCmp) View() string {
 
 	// Capitalize first letter of provider name
 	providerName := strings.ToUpper(string(m.provider)[:1]) + string(m.provider[1:])
+	if m.provider == models.ProviderLayerFlow {
+		providerName = "LayerFlow"
+	}
 	title := baseStyle.
 		Foreground(t.Primary()).
 		Bold(true).

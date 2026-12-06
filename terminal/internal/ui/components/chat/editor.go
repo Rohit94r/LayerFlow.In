@@ -226,9 +226,10 @@ func (m *editorCmp) View() string {
 		Foreground(t.Primary())
 
 	if len(m.attachments) == 0 {
+		m.textarea.SetHeight(max(m.height, 1))
 		return lipgloss.JoinHorizontal(lipgloss.Top, style.Render(">"), m.textarea.View())
 	}
-	m.textarea.SetHeight(m.height - 1)
+	m.textarea.SetHeight(max(m.height-1, 1)) // one row for the attachment list
 	return lipgloss.JoinVertical(lipgloss.Top,
 		m.attachmentsContent(),
 		lipgloss.JoinHorizontal(lipgloss.Top, style.Render(">"),
@@ -239,9 +240,11 @@ func (m *editorCmp) View() string {
 func (m *editorCmp) SetSize(width, height int) tea.Cmd {
 	m.width = width
 	m.height = height
-	m.textarea.SetWidth(width - 3) // account for the prompt and padding right
-	m.textarea.SetHeight(height)
-	m.textarea.SetWidth(width)
+	// The "> " prompt beside the textarea takes 2 columns, plus 1 spare on the
+	// right. A textarea as wide as the editor wraps every row in two, doubling
+	// the editor's height and pushing the top of the screen off.
+	m.textarea.SetWidth(max(width-3, 1))
+	m.textarea.SetHeight(max(height, 1))
 	return nil
 }
 

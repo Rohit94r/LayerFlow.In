@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/layerflow/terminal/internal/ui/app"
 	"github.com/layerflow/terminal/internal/ui/components/dialog"
 	"github.com/layerflow/terminal/internal/ui/message"
@@ -335,94 +336,47 @@ func (m *messagesCmp) renderView() {
 func (m *messagesCmp) View() string {
 	baseStyle := styles.BaseStyle()
 
-	if m.rendering {
-		return baseStyle.
-			Width(m.width).
-			Render(
-				lipgloss.JoinVertical(
-					lipgloss.Top,
-					"Loading...",
-					m.working(),
-					m.help(),
-				),
-			)
-	}
-	if len(m.messages) == 0 {
-		content := baseStyle.
-			Width(m.width).
-			Height(m.height - 1).
-			Render(
-				m.initialScreen(),
-			)
-
-		return baseStyle.
-			Width(m.width).
-			Render(
-				lipgloss.JoinVertical(
-					lipgloss.Top,
-					content,
-					"",
-					m.help(),
-				),
-			)
-	}
-
-	if m.rendering {
-		return baseStyle.
-			Width(m.width).
-			Render(
-				lipgloss.JoinVertical(
-					lipgloss.Top,
-					"Loading...",
-					m.working(),
-					m.help(),
-				),
-			)
-	}
-	if len(m.messages) == 0 {
-		content := baseStyle.
-			Width(m.width).
-			Height(m.height - 1).
-			Render(
-				m.initialScreen(),
-			)
-
-		return baseStyle.
-			Width(m.width).
-			Render(
-				lipgloss.JoinVertical(
-					lipgloss.Top,
-					content,
-					"",
-					m.help(),
-				),
-			)
-	}
-
-	messageView := m.viewport.View()
-	if m.newOutput && !m.follow {
-		if pill := m.newOutputNotice(); pill != "" {
-			lines := strings.Split(messageView, "\n")
-			if len(lines) > 0 && lines[0] != "" {
-				lines[0] = lipgloss.NewStyle().
-					MaxWidth(m.width).
-					MaxHeight(1).
-					Render(pill)
-				messageView = strings.Join(lines, "\n")
+	var view string
+	switch {
+	case m.rendering:
+		view = lipgloss.JoinVertical(lipgloss.Top, "Loading...", m.working(), m.help())
+	case len(m.messages) == 0:
+		content := baseStyle.Width(m.width).Height(max(m.height-1, 0)).Render(m.initialScreen())
+		view = lipgloss.JoinVertical(lipgloss.Top, content, m.help())
+	default:
+		messageView := m.viewport.View()
+		if m.newOutput && !m.follow {
+			if pill := m.newOutputNotice(); pill != "" {
+				lines := strings.Split(messageView, "\n")
+				if len(lines) > 0 && lines[0] != "" {
+					lines[0] = lipgloss.NewStyle().
+						MaxWidth(m.width).
+						MaxHeight(1).
+						Render(pill)
+					messageView = strings.Join(lines, "\n")
+				}
 			}
 		}
+		view = lipgloss.JoinVertical(lipgloss.Top, messageView, m.working(), m.help())
 	}
+	return fitHeight(baseStyle.Width(m.width).Render(view), m.height)
+}
 
-	return baseStyle.
-		Width(m.width).
-		Render(
-			lipgloss.JoinVertical(
-				lipgloss.Top,
-				messageView,
-				m.working(),
-				m.help(),
-			),
-		)
+// fitHeight returns exactly h lines of s: the last h when s is taller (the
+// newest messages and the help line stay on screen), padded when shorter. A
+// panel taller than its slot pushes the top of the whole screen off.
+func fitHeight(s string, h int) string {
+	if h <= 0 {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > h {
+		lines = lines[len(lines)-h:]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func hasToolsWithoutResponse(messages []message.Message) bool {
@@ -511,8 +465,16 @@ func (m *messagesCmp) help() string {
 			baseStyle.Foreground(t.TextMuted()).Bold(true).Render(" and enter to add a new line"),
 		)
 	}
+	if lipgloss.Width(text) > m.width {
+		short := "enter send · \\ + enter new line"
+		if m.app.CoderAgent.IsBusy() {
+			short = "esc cancel"
+		}
+		text = baseStyle.Foreground(t.TextMuted()).Bold(true).Render(ansi.Truncate(short, max(m.width, 0), "…"))
+	}
 	return baseStyle.
 		Width(m.width).
+		MaxHeight(1).
 		Render(text)
 }
 

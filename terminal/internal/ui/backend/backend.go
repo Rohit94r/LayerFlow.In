@@ -413,6 +413,11 @@ func (a *messageAdapter) DeleteSessionMessages(ctx context.Context, sessionID st
 func toUIMessage(m *session.Message) uimsg.Message {
 	role := uimsg.MessageRole(m.Role)
 	var parts []uimsg.ContentPart
+	// An assistant/tool message created before its first part is stored as
+	// "[]": it has no parts yet, it is not the text "[]".
+	if m.Content == "[]" && (role == uimsg.Assistant || role == uimsg.Tool) && len(m.ToolCalls) == 0 {
+		parts = []uimsg.ContentPart{}
+	}
 	if len(m.Content) > 2 && (m.Content[0] == '[' || m.Content[0] == '{') && json.Valid([]byte(m.Content)) {
 		if parsed, err := uimsg.UnmarshallParts([]byte(m.Content)); err == nil && len(parsed) > 0 {
 			parts = parsed

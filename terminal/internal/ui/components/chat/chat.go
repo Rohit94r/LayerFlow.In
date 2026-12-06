@@ -2,7 +2,9 @@ package chat
 
 import (
 	"fmt"
+	"os"
 	"sort"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -29,14 +31,18 @@ func header(width int) string {
 	return lipgloss.JoinVertical(
 		lipgloss.Top,
 		logo(width),
-		repo(width),
 		"",
 		cwd(width),
 	)
 }
 
+// lspsConfigured lists the configured language servers; empty when there are
+// none (lf configures none by default), so the sidebar shows no empty section.
 func lspsConfigured(width int) string {
 	cfg := config.Get()
+	if len(cfg.LSP) == 0 {
+		return ""
+	}
 	title := "LSP Configuration"
 	title = ansi.Truncate(title, width, "…")
 
@@ -119,18 +125,18 @@ func logo(width int) string {
 		)
 }
 
-func repo(width int) string {
-	repo := "https://github.com/Rohit94r/LayerFlow.In"
-	t := theme.CurrentTheme()
-
-	return styles.BaseStyle().
-		Foreground(t.TextMuted()).
-		Width(width).
-		Render(repo)
-}
-
+// cwd is one line: a long path keeps its end ("cwd: …/app/src"), the part
+// that tells projects apart.
 func cwd(width int) string {
-	cwd := fmt.Sprintf("cwd: %s", config.WorkingDirectory())
+	dir := config.WorkingDirectory()
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(dir, home) {
+		dir = "~" + strings.TrimPrefix(dir, home)
+	}
+	const prefix = "cwd: "
+	if room := width - len(prefix); room > 1 && ansi.StringWidth(dir) > room {
+		dir = "…" + ansi.TruncateLeft(dir, ansi.StringWidth(dir)-room+1, "")
+	}
+	cwd := prefix + dir
 	t := theme.CurrentTheme()
 
 	return styles.BaseStyle().
