@@ -47,10 +47,23 @@ function ensureAuthEnv(): void {
     coerceAuthBaseUrlToWeb();
     return;
   }
+  loadLocalApiEnv();
+  coerceAuthBaseUrlToWeb();
+}
+
+/**
+ * Local `next dev` only: load apps/api/.env (DB/Redis/secrets) into the Next
+ * process, once. Never in a production build (its env comes from the
+ * container or host), and never when DOTENV_CONFIG_PATH names the env file to
+ * use: an isolated stack (tools/e2e/native-stack.sh) points it at a file that
+ * does not exist precisely so that no developer key from apps/api/.env leaks in.
+ */
+export function loadLocalApiEnv(): void {
   if (process.env.LAYERFLOW_API_ENV_LOADED === "1") return;
   process.env.LAYERFLOW_API_ENV_LOADED = "1";
-  // Local dev env lives in apps/api/.env (cwd = apps/web → one level up);
-  // the second candidate covers running Next from the repo root.
+  if (process.env.NODE_ENV === "production" || process.env.DOTENV_CONFIG_PATH) return;
+  // cwd = apps/web → one level up; the second candidate covers running Next
+  // from the repo root.
   const envPath = [
     resolve(process.cwd(), "../api/.env"),
     resolve(process.cwd(), "apps/api/.env"),
@@ -58,7 +71,6 @@ function ensureAuthEnv(): void {
   if (envPath) {
     loadEnv({ path: envPath });
   }
-  coerceAuthBaseUrlToWeb();
 }
 
 /** Singleton Better Auth instance (env bootstrapped once). */

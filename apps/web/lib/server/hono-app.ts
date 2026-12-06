@@ -6,10 +6,7 @@
  * are served by the same Hono app under Next's Node runtime.
  */
 
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { config as loadEnv } from "dotenv";
-import { coerceAuthBaseUrlToWeb } from "@/lib/server/auth-loader";
+import { coerceAuthBaseUrlToWeb, loadLocalApiEnv } from "@/lib/server/auth-loader";
 
 type HonoFetchApp = {
   fetch: (request: Request) => Response | Promise<Response>;
@@ -26,18 +23,7 @@ function ensureVercelAuthEnv() {
  * localhost:3000. The standalone :8787 API keeps serving CLI/worker/tests. */
 function ensureLocalAuthEnv() {
   if (process.env.VERCEL === "1") return;
-  if (process.env.LAYERFLOW_API_ENV_LOADED === "1") return;
-  process.env.LAYERFLOW_API_ENV_LOADED = "1";
-  // Local dev env lives in apps/api/.env. Next runs with cwd = apps/web
-  // (workspace), so the file sits one level up; the second candidate covers
-  // running Next from the repo root (e.g. `next dev apps/web`).
-  const envPath = [
-    resolve(process.cwd(), "../api/.env"),
-    resolve(process.cwd(), "apps/api/.env"),
-  ].find((p) => existsSync(p));
-  if (envPath) {
-    loadEnv({ path: envPath });
-  }
+  loadLocalApiEnv();
   if (process.env.WEB_URL?.trim()) {
     process.env.BETTER_AUTH_URL = process.env.WEB_URL.trim();
   } else if (process.env.NODE_ENV !== "production") {
