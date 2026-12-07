@@ -142,6 +142,7 @@ The file explains every variable. The ones you must fill in:
 | `MIGRATE_DATABASE_URL` | Neon only: the **direct** (non-pooler) URL. Migrations take a session lock |
 | `BETTER_AUTH_SECRET` | `openssl rand -hex 32` |
 | `PROVIDER_KEYS_KEK` | `openssl rand -hex 32`. **Never change it after launch** (stored provider keys become unreadable); keep a copy in your password manager |
+| `LAYERFLOW_SECRET` | `openssl rand -hex 32`. Signing secret for the blog webhook `POST /api/layerflow`; the same value goes in the LayerFlow integration form. Unset = the route answers 503 |
 | `ADMIN_EMAILS` | Your email. Only verified accounts with these emails get `/admin` |
 | `RESEND_API_KEY` or `SMTP_URL`, `FROM_EMAIL` | Email for verification links. With `REQUIRE_EMAIL_VERIFICATION=true` (the default) production refuses to boot without one |
 
