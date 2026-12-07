@@ -6,9 +6,11 @@ import { SITE_URL } from "@/lib/blog";
 import { safeBlogPaths, verifyLayerflowSignature } from "@/lib/server/layerflow-webhook";
 
 /**
- * LayerFlow automation receiver. Point the integration's "Receiver URL" at
- * https://<site>/api/layerflow and set the same LAYERFLOW_SECRET in this
- * site's environment. Requests are HMAC-signed (X-LayerFlow-Signature).
+ * LayerFlow / Aentazo content webhook receiver.
+ *
+ * Point the integration's "Receiver URL" at https://<site>/api/layerflow (or
+ * /api/aentazo) and set the same secret in this site's environment.
+ * Requests are HMAC-SHA256 signed (X-LayerFlow-Signature or X-Aentazo-Signature).
  *
  * Handles: test/ping (answers 200, posts nothing) and published content
  * (saved to the remote_posts table, then /blog and the post page revalidate).
@@ -19,7 +21,11 @@ export const dynamic = "force-dynamic";
 const MAX_BODY = 1_000_000;
 
 export async function POST(request: Request) {
-  const secret = (process.env.LAYERFLOW_WEBHOOK_SECRET ?? process.env.LAYERFLOW_SECRET)?.trim();
+  const secret = (
+    process.env.LAYERFLOW_WEBHOOK_SECRET ??
+    process.env.LAYERFLOW_SECRET ??
+    process.env.AENTAZO_WEBHOOK_SECRET
+  )?.trim();
   if (!secret) {
     return NextResponse.json({ error: "receiver not configured" }, { status: 503 });
   }
@@ -28,7 +34,10 @@ export async function POST(request: Request) {
   if (raw.length > MAX_BODY) {
     return NextResponse.json({ error: "payload too large" }, { status: 413 });
   }
-  if (!verifyLayerflowSignature(raw, request.headers.get("x-layerflow-signature"), secret)) {
+  const signature =
+    request.headers.get("x-layerflow-signature") ??
+    request.headers.get("x-aentazo-signature");
+  if (!verifyLayerflowSignature(raw, signature, secret)) {
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
   }
 
