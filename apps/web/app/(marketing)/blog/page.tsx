@@ -4,10 +4,9 @@ import Link from "next/link";
 import BlogHero from "@/components/blog/BlogHero";
 import BlogFilters from "@/components/blog/BlogFilters";
 import BlogPostRow from "@/components/blog/BlogPostRow";
+import { getRemotePosts } from "@/lib/blog/remote";
 import {
   getPublishedPosts,
-  getCategories,
-  getTags,
   SITE_URL,
 } from "@/lib/blog";
 
@@ -35,7 +34,7 @@ export default async function BlogIndexPage({
   searchParams: SearchParams;
 }) {
   const { category, tag } = await searchParams;
-  let posts = getPublishedPosts();
+  let posts = [...(await getRemotePosts()), ...getPublishedPosts()];
 
   if (category) {
     posts = posts.filter((p) => p.category === category);
@@ -47,8 +46,8 @@ export default async function BlogIndexPage({
     );
   }
 
-  const categories = getCategories();
-  const tags = getTags();
+  const categories = [...new Set(posts.map((p) => p.category))];
+  const tags = [...new Set(posts.flatMap((p) => p.tags))].sort();
 
   const collectionJsonLd = {
     "@context": "https://schema.org",

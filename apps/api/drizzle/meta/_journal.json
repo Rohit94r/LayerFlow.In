@@ -316,6 +316,13 @@
       "when": 1792459211000,
       "tag": "0044_v1_repo_index",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1792459212000,
+      "tag": "0045_remote_posts",
+      "breakpoints": true
     }
   ]
 }

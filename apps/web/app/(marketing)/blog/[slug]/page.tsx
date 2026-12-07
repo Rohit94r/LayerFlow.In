@@ -5,6 +5,7 @@ import BlogContent from "@/components/blog/BlogContent";
 import BlogTOC from "@/components/blog/BlogTOC";
 import RelatedPosts from "@/components/blog/RelatedPosts";
 import BlogCta from "@/components/blog/BlogCta";
+import { getRemotePosts } from "@/lib/blog/remote";
 import {
   getAllSlugs,
   getPublishedPostBySlug,
@@ -32,7 +33,9 @@ export async function generateMetadata({
   params: Params;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const post = getPublishedPostBySlug(slug);
+  const post =
+    getPublishedPostBySlug(slug) ??
+    (await getRemotePosts()).find((p) => p.slug === slug);
   if (!post) return { robots: { index: false, follow: false } };
 
   const url = `/blog/${post.slug}`;
@@ -73,7 +76,9 @@ function formatDate(iso: string) {
 
 export default async function BlogPostPage({ params }: { params: Params }) {
   const { slug } = await params;
-  const post = getPublishedPostBySlug(slug);
+  const post =
+    getPublishedPostBySlug(slug) ??
+    (await getRemotePosts()).find((p) => p.slug === slug);
   if (!post) notFound();
 
   const related = getRelatedPosts(post, 3);

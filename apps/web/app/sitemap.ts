@@ -1,10 +1,11 @@
 import type { MetadataRoute } from "next";
+import { getRemotePosts } from "@/lib/blog/remote";
 import { getPublishedPosts, categoryMeta } from "@/lib/blog";
 import { PROVIDER_ROWS } from "@/lib/data/model-comparison";
 
 export const revalidate = 3600;
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = "https://layerflow.dev";
   const now = new Date();
 
@@ -56,7 +57,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     });
   }
 
-  for (const post of getPublishedPosts()) {
+  for (const post of [...(await getRemotePosts()), ...getPublishedPosts()]) {
     entries.push({
       url: `${base}/blog/${post.slug}`,
       lastModified: post.updatedAt ?? post.publishedAt,

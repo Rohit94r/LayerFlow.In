@@ -1,0 +1,74 @@
+import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { normalizeArticle } from "@/lib/blog/remote-normalize";
+import { deleteRemotePost, upsertRemotePost } from "@/lib/blog/remote";
+import { safeBlogPaths, verifyLayerflowSignature } from "@/lib/server/layerflow-webhook";
+
+/**
+ * LayerFlow automation receiver. Point the integration's "Receiver URL" at
+ * https://<site>/api/layerflow and set the same LAYERFLOW_SECRET in this
+ * site's environment. Requests are HMAC-signed (X-LayerFlow-Signature).
+ *
+ * Handles: test/ping (answers 200, posts nothing) and published content
+ * (saved to the remote_posts table, then /blog and the post page revalidate).
+ */
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const MAX_BODY = 1_000_000;
+
+export async function POST(request: Request) {
+  const secret = process.env.LAYERFLOW_SECRET?.trim();
+  if (!secret) {
+    return NextResponse.json({ error: "receiver not configured" }, { status: 503 });
+  }
+
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) {
+    return NextResponse.json({ error: "payload too large" }, { status: 413 });
+  }
+  if (!verifyLayerflowSignature(raw, request.headers.get("x-layerflow-signature"), secret)) {
+    return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  }
+
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "invalid json" }, { status: 400 });
+  }
+
+  const event = typeof body.event === "string" ? body.event : "";
+  if (event === "test" || event === "ping" || event === "") {
+    return NextResponse.json({ ok: true, received: event || "ping" });
+  }
+
+  const article = (body.article ?? body.data ?? body) as Record<string, unknown>;
+
+  if (event.endsWith("deleted") || event.endsWith("unpublished")) {
+    const slug = typeof article.slug === "string" ? article.slug : "";
+    if (!/^[a-z0-9][a-z0-9-]{0,200}$/i.test(slug)) {
+      return NextResponse.json({ error: "slug required" }, { status: 400 });
+    }
+    await deleteRemotePost(slug);
+    const paths = safeBlogPaths(slug);
+    for (const p of paths) revalidatePath(p);
+    return NextResponse.json({ ok: true, event, deleted: slug });
+  }
+
+  const post = normalizeArticle(article);
+  if (!post) {
+    return NextResponse.json({ error: "article needs a title and content" }, { status: 422 });
+  }
+  try {
+    await upsertRemotePost(post);
+  } catch (err) {
+    console.error("[layerflow-webhook] save failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: "could not save article" }, { status: 500 });
+  }
+  const paths = safeBlogPaths(post.slug);
+  for (const p of paths) revalidatePath(p);
+  revalidatePath("/sitemap.xml");
+  return NextResponse.json({ ok: true, event, saved: post.slug, url: `/blog/${post.slug}`, revalidated: paths });
+}
