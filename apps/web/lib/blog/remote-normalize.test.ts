@@ -26,3 +26,15 @@ describe("normalizeArticle", () => {
     expect(normalizeArticle({ title: "t", content: "c", coverImage: "javascript:alert(1)" })!.coverImage).toBeUndefined();
   });
 });
+
+describe("LayerFlow Agents payload", () => {
+  it("maps content.published fields", () => {
+    const p = normalizeArticle({
+      slug: "rbi-holds-repo", title: "RBI holds", summary: "short",
+      body_markdown: "Para one.", tags: ["rbi"], image_url: "https://x.io/a.png",
+      seo: { title_tag: "RBI Holds Repo", meta_description: "meta" },
+      published_at: "2026-11-13T08:30:00Z",
+    })!;
+    expect(p).toMatchObject({ slug: "rbi-holds-repo", metaTitle: "RBI Holds Repo", description: "meta", coverImage: "https://x.io/a.png", publishedAt: "2026-11-13T08:30:00Z" });
+  });
+});

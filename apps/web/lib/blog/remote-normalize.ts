@@ -68,24 +68,27 @@ function validBlocks(v: unknown): BlogBlock[] | null {
 
 /** Turn an arbitrary webhook article payload into a BlogPost, or null if it has no usable title/body. */
 export function normalizeArticle(raw: Record<string, unknown>, now = new Date()): BlogPost | null {
+  // LayerFlow Agents sends: title, slug, summary, body_markdown, body_html, tags,
+  // image_url, seo{title_tag, meta_description}, published_at. Older/other shapes still work.
+  const seo = (raw.seo && typeof raw.seo === "object" ? raw.seo : {}) as Record<string, unknown>;
   const title = str(raw.title, 200);
-  const body = str(raw.content ?? raw.markdown ?? raw.body, 200_000);
+  const body = str(raw.body_markdown ?? raw.content ?? raw.markdown ?? raw.body, 200_000);
   const blocks = validBlocks(raw.blocks) ?? (body ? markdownToBlocks(body) : []);
   const slug = slugify(str(raw.slug, 200) || title);
   if (!title || !slug || blocks.length === 0) return null;
 
-  const description = str(raw.description ?? raw.excerpt ?? raw.summary, 400) ||
+  const description = str(seo.meta_description ?? raw.description ?? raw.excerpt ?? raw.summary, 400) ||
     (blocks.find((b) => b.type === "p") as { text: string } | undefined)?.text.slice(0, 160) || title;
   const category = CATEGORIES.find((c) => c.toLowerCase() === str(raw.category).toLowerCase()) ?? "Productivity";
   const tags = strArr(raw.tags);
   const words = body ? body.split(/\s+/).length : blocks.length * 40;
-  const cover = str(raw.coverImage ?? raw.image, 1000);
-  const pub = str(raw.publishedAt, 40);
+  const cover = str(raw.image_url ?? raw.coverImage ?? raw.image, 1000);
+  const pub = str(raw.published_at ?? raw.publishedAt, 40);
 
   return {
     slug,
     title,
-    metaTitle: str(raw.metaTitle, 200) || title,
+    metaTitle: str(seo.title_tag ?? raw.metaTitle, 200) || title,
     description,
     publishedAt: pub && !Number.isNaN(Date.parse(pub)) ? pub : now.toISOString(),
     category,

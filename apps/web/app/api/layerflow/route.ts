@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { normalizeArticle } from "@/lib/blog/remote-normalize";
 import { deleteRemotePost, upsertRemotePost } from "@/lib/blog/remote";
+import { SITE_URL } from "@/lib/blog";
 import { safeBlogPaths, verifyLayerflowSignature } from "@/lib/server/layerflow-webhook";
 
 /**
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
 const MAX_BODY = 1_000_000;
 
 export async function POST(request: Request) {
-  const secret = process.env.LAYERFLOW_SECRET?.trim();
+  const secret = (process.env.LAYERFLOW_WEBHOOK_SECRET ?? process.env.LAYERFLOW_SECRET)?.trim();
   if (!secret) {
     return NextResponse.json({ error: "receiver not configured" }, { status: 503 });
   }
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, received: event || "ping" });
   }
 
-  const article = (body.article ?? body.data ?? body) as Record<string, unknown>;
+  const article = (body.content ?? body.article ?? body.data ?? body) as Record<string, unknown>;
 
   if (event.endsWith("deleted") || event.endsWith("unpublished")) {
     const slug = typeof article.slug === "string" ? article.slug : "";
@@ -70,5 +71,5 @@ export async function POST(request: Request) {
   const paths = safeBlogPaths(post.slug);
   for (const p of paths) revalidatePath(p);
   revalidatePath("/sitemap.xml");
-  return NextResponse.json({ ok: true, event, saved: post.slug, url: `/blog/${post.slug}`, revalidated: paths });
+  return NextResponse.json({ ok: true, event, saved: post.slug, url: `${SITE_URL}/blog/${post.slug}`, revalidated: paths });
 }
