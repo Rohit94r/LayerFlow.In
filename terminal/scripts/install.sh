@@ -84,8 +84,10 @@ esac
 
 # ── Resolve version + artifact ─────────────────────────────────────────────
 if [ "$VERSION" = "latest" ]; then
-  TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1 || true)"
+  # Follow the /releases/latest redirect (no GitHub API: that is rate-limited
+  # to 60 requests/hour per IP and fails behind shared NAT/CI).
+  TAG="$(curl -fsSLI --connect-timeout 10 --retry 3 -o /dev/null -w '%{url_effective}' \
+    "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/tag/##p' || true)"
   [ -n "$TAG" ] || die "could not determine latest release from ${REPO}"
 else
   TAG="v${VERSION#v}"
@@ -103,11 +105,16 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-say "Downloading ${APP} ${VERSION} (${os}/${arch})…"
+say "Downloading ${APP} ${VERSION} (${os}/${arch}, ~9 MB)…"
+# GitHub's download CDN sometimes stalls a connection at 0 bytes for a minute
+# or more. Abort any connection that moves < 10 KB/s for 15 s and retry, so a
+# stall costs seconds instead of minutes.
+dl() { curl -fSL --connect-timeout 10 --speed-limit 10240 --speed-time 15 \
+  --retry 4 --retry-delay 1 --retry-all-errors "$@"; }
 if [ -t 1 ]; then
-  curl -# -fSL "${BASE}/${ARCHIVE}" -o "${TMP}/${ARCHIVE}"
+  dl -# "${BASE}/${ARCHIVE}" -o "${TMP}/${ARCHIVE}"
 else
-  curl -fSL "${BASE}/${ARCHIVE}" -o "${TMP}/${ARCHIVE}"
+  dl -s "${BASE}/${ARCHIVE}" -o "${TMP}/${ARCHIVE}"
 fi
 
 # ── Verify SHA-256 against checksums.txt ───────────────────────────────────
@@ -120,7 +127,7 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   die "no sha256 tool found (need sha256sum or shasum) — refusing to install an unverified binary"
 fi
-curl -fsSL -o "$TMP/checksums.txt" "${BASE}/checksums.txt" ||
+dl -s -o "$TMP/checksums.txt" "${BASE}/checksums.txt" ||
   die "could not download checksums.txt for ${TAG} — refusing to install an unverified binary"
 # ── Verify the signature on checksums.txt (cosign, keyless) ───────────────
 # A matching checksum only proves the archive is the one checksums.txt lists; it

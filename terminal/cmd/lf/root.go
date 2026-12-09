@@ -31,6 +31,9 @@ func SetVersionInfo(v, c, d string) {
 	buildVersion = v
 	buildCommit = c
 	buildDate = d
+	// `lf --version` / `lf -v` (the installer and package managers probe this).
+	rootCmd.Version = fmt.Sprintf("%s (commit: %s, built: %s)", v, c, d)
+	rootCmd.SetVersionTemplate("lf {{.Version}}\n")
 }
 
 // rootCmd is the Cobra root command.
