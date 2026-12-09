@@ -5,9 +5,13 @@ name: release
 # repo (Rohit94r/layerflow-releases) so `curl | bash` works without exposing
 # any source. Requires the GH_TOKEN secret: a fine-grained PAT with
 # `contents: write` scoped to ONLY that public repo.
+#
+# RETIRED (2026-12-09): lf is now built from the opencode-based repo
+# Rohit94r/layerflow-code (.github/workflows/release-lf.yml), which publishes to
+# the same releases repo. A v* tag here must no longer publish the legacy Go lf
+# over it, so this workflow only runs by hand.
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
