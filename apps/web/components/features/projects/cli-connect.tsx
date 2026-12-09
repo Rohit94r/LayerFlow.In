@@ -48,11 +48,11 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 }
 
 /**
- * "Connect the CLI": install, create an API key, `lf login`, `lf link`.
+ * "Connect the CLI": install, create an API key, start `lf`, then /connect → LayerFlow.
  * Used in onboarding, on the project page and on /terminal. The key is
  * created here (POST /api/keys) and shown once.
  */
-export function CliConnect({ projectId, className }: { projectId?: string | null; className?: string }) {
+export function CliConnect({ projectId: _projectId, className }: { projectId?: string | null; className?: string }) {
   const [name, setName] = useState("my laptop");
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
@@ -115,20 +115,16 @@ export function CliConnect({ projectId, className }: { projectId?: string | null
         ) : null}
       </Step>
 
-      <Step n={3} title="Sign the CLI in (paste the key when asked)">
-        <CommandLine command="lf login" />
-      </Step>
-
-      <Step n={4} title={projectId ? "Link your repo to this project" : "Link your repo to a project"}>
-        <CommandLine command={`lf link ${projectId ?? "<projectId>"}`} label="link this folder to the project" />
-        <p className="text-xs text-muted">
-          Run it in your repo folder. It writes <code className="font-mono">.layerflow/project.json</code>, so{" "}
-          <code className="font-mono">lf</code> reads this project&apos;s brief and its sessions show up here.
-        </p>
-      </Step>
-
-      <Step n={5} title="Start coding">
+      <Step n={3} title="Start lf in your repo folder">
         <CommandLine command="lf" />
+      </Step>
+
+      <Step n={4} title="Connect your workspace (paste the key when asked)">
+        <CommandLine command="/connect" label="inside lf, then choose LayerFlow" />
+        <p className="text-xs text-muted">
+          Or from the shell: <code className="font-mono">lf auth login layerflow</code>. lf then lists your
+          workspace&apos;s models and starts on its default.
+        </p>
       </Step>
     </ol>
   );

@@ -49,7 +49,7 @@ export function CliStatus() {
 
   return (
     <div className="grid max-w-5xl gap-4 lg:grid-cols-3">
-      <Section icon={<Terminal className="h-4 w-4 text-muted" />} title="Linked devices" value={devices} retry={reloadDevices} empty="No device has synced yet. Run lf login, then lf sync.">
+      <Section icon={<Terminal className="h-4 w-4 text-muted" />} title="Linked devices" value={devices} retry={reloadDevices} empty="No device has synced yet.">
         {(d) => (
           <li key={d.id} className="flex items-start justify-between gap-2 text-xs">
             <span className="min-w-0 truncate text-ink/90" title={d.device_id}>

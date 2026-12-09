@@ -5,10 +5,10 @@ import { InstallCommand } from "@/components/marketing/InstallCommand";
 
 /** Illustrative session: the plan made in chat continues in the terminal. */
 const SESSION: { kind: "cmd" | "out" | "ok" | "dim"; text: string }[] = [
-  { kind: "cmd", text: "lf link" },
-  { kind: "ok", text: "Linked ~/code/invoice-api to project “invoice-api”" },
-  { kind: "cmd", text: "lf chat \"implement the retry plan from this morning\"" },
-  { kind: "dim", text: "Loaded project brief, 4 memories and the chat session “Webhook retries”" },
+  { kind: "cmd", text: "lf" },
+  { kind: "ok", text: "Connected to LayerFlow · Build · layerflow-coder" },
+  { kind: "cmd", text: "add backoff to the webhook sender and test it" },
+  { kind: "dim", text: "Reading src/webhooks/send.ts and the existing tests" },
   { kind: "out", text: "Plan: add backoff to the webhook sender, then cover it with tests" },
   { kind: "out", text: "Edit src/webhooks/send.ts  (+38 −6)  — allow? [a/s/d]" },
   { kind: "cmd", text: "a" },

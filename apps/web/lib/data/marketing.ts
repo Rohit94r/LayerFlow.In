@@ -136,7 +136,7 @@ export const ROADMAP: RoadmapPhase[] = [
     title: "CLI & Direct Mode",
     description: "Use lf from any shell — through the gateway for budgets, or direct to your provider.",
     status: "live",
-    items: ["lf chat direct mode", "lf config", "Custom base URLs", "Provider env keys"],
+    items: ["lf run direct mode", "/connect any provider", "Custom base URLs", "Provider env keys"],
   },
   {
     phase: "Phase 4",

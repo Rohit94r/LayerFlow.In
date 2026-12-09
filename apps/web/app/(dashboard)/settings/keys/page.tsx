@@ -105,8 +105,7 @@ function QuickStart({ gateway }: { gateway: string }) {
 
   const cli = [
     `export OPENAI_API_KEY="sk-..."    # bring your own, no plan needed`,
-    `# or store it:  lf config key openai sk-...`,
-    `lf chat --provider openai        # direct mode → your provider`,
+    `lf run -m openai/gpt-4o-mini "say ready"   # direct mode → your provider`,
   ].join("\n");
 
   const snippets: { title: string; hint: string; body: string }[] = [
@@ -312,7 +311,7 @@ function PlatformKeysPanel() {
     <Panel>
       <PanelHeader
         title="Platform keys"
-        description="LayerFlow-hosted keys (lf_live_…) for the CLI and gateway — like opencode's own key. Paste into `lf login` or use as a Bearer token. No provider account needed."
+        description="LayerFlow-hosted keys (lf_live_…) for the CLI and gateway — like opencode's own key. In lf run /connect → LayerFlow and paste it, or use it as a Bearer token. No provider account needed."
         action={<Badge tone="mint">{keys.length} active</Badge>}
       />
       <PanelBody className="space-y-3">
@@ -403,7 +402,7 @@ function PlatformKeysPanel() {
                 irm https://layerflow.dev/install.ps1 | iex
               </code>
               {" · "}
-              <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">lf login</code>
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">lf auth login layerflow</code>
             </p>
           </div>
         ) : null}
@@ -425,8 +424,8 @@ function PlatformKeysPanel() {
             <div>
               <p className="text-sm font-semibold text-ink">No platform keys yet</p>
               <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">
-                Create one above, then run <code className="font-mono text-[11px]">lf login</code> in your
-                terminal to connect the CLI. Your usage is billed through your LayerFlow plan.
+                Create one above, then in lf run <code className="font-mono text-[11px]">/connect</code> and
+                choose LayerFlow to connect the terminal. Your usage is billed through your LayerFlow plan.
               </p>
             </div>
           </div>

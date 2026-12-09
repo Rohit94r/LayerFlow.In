@@ -16,7 +16,6 @@ export const metadata: Metadata = {
 
 const INSTALL = [
   { label: "macOS / Linux", command: appConfig.installCommand },
-  { label: "macOS (Homebrew)", command: "brew install Rohit94r/tap/lf" },
   {
     label: "Windows (PowerShell)",
     command: 'powershell -ExecutionPolicy Bypass -c "irm https://layerflow.dev/install.ps1 | iex"',
@@ -25,35 +24,36 @@ const INSTALL = [
 
 const QUICK_START = [
   {
-    command: "lf login",
-    what: "Sign in with a platform key from the dashboard (API Keys). Use lf login --browser for the device-code flow.",
-  },
-  {
-    command: "lf link",
-    what: "Link the current folder to a LayerFlow project. Or run lf init --brief \"…\" to create one and link it.",
-  },
-  {
     command: "lf",
-    what: "Start the coding agent in the project folder. Each session loads the project brief and memory.",
+    what: "Start the terminal agent in your project folder. It reads code, edits files and runs commands, asking before anything risky.",
   },
   {
-    command: 'lf chat "add a --verbose flag to the CLI"',
-    what: "Run a single request. Every edit shows its diff and every command asks for approval first.",
+    command: "/connect → LayerFlow",
+    what: "Inside lf, connect your workspace: paste a platform key (lf_live_…) from Settings → API keys. Or run lf auth login layerflow.",
   },
   {
-    command: 'lf chat -n "summarize the failing tests"',
-    what: "Headless mode for scripts and CI. Writes and commands are refused unless you pass --yes.",
+    command: "/models",
+    what: "Pick a model. lf lists the models your LayerFlow workspace offers and starts on your workspace default.",
+  },
+  {
+    command: 'lf run "add a --verbose flag to the CLI"',
+    what: "Run a single request without the full-screen UI, for scripts and CI. Add --auto to approve tool use automatically.",
+  },
+  {
+    command: "lf --continue",
+    what: "Pick up your last session where you left off.",
   },
 ];
 
 const REFERENCE = [
-  { command: "lf jobs", what: "Show the open agent job: state, budget and what is waiting on you." },
-  { command: "lf approve", what: "Approve a step that is waiting on you and continue the run." },
-  { command: 'lf reject --note "…"', what: "Reject a step. A note is required." },
-  { command: "lf sync", what: "Force a push and pull of sessions for the linked project." },
-  { command: "lf cost", what: "Show token and cost usage." },
-  { command: "lf doctor", what: "Run local diagnostics." },
-  { command: "lf logout", what: "Revoke the key on the server and delete it locally." },
+  { command: "lf models", what: "List the models available to you." },
+  { command: "lf session", what: "List and manage sessions." },
+  { command: "lf auth list", what: "Show connected accounts and keys." },
+  { command: "lf auth logout", what: "Remove a saved key from this machine." },
+  { command: "lf mcp", what: "Add and manage MCP servers." },
+  { command: "lf stats", what: "Show token and cost usage." },
+  { command: "lf upgrade", what: "Update lf (re-runs the installer)." },
+  { command: "LAYERFLOW_API_KEY", what: "Environment variable alternative to /connect, for CI." },
 ];
 
 export default function DocsPage() {
@@ -62,7 +62,7 @@ export default function DocsPage() {
       <PageHeader
         eyebrow="Docs"
         title="Get started with LayerFlow"
-        lede="Install the lf CLI, link a folder to a project, and the same context follows you between the browser, the terminal and agents."
+        lede="Install lf, the LayerFlow terminal agent, connect your workspace, and use your workspace\u2019s models from any project folder."
       />
 
       <Section id="install" aria-labelledby="install-title">

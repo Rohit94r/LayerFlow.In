@@ -17,7 +17,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "How does the terminal connect to my project?",
-    a: "Install lf, run lf login, then lf link inside your repository. Sessions sync to that project, and each new session starts with its brief and memory. The agent asks before every edit and every command.",
+    a: "Install lf, run it inside your repository, then run /connect and choose LayerFlow to use your workspace's models with your platform key. The agent asks before risky edits and commands.",
   },
   {
     q: "What do agents do?",
