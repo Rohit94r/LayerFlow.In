@@ -33,8 +33,24 @@ ALIAS="layerflow"
 INSTALL_DIR="${LF_INSTALL_DIR:-${INSTALL_DIR:-$HOME/.local/bin}}"
 VERSION="latest"
 
-say() { printf '\033[1;32m[layerflow]\033[0m %s\n' "$*"; }
+# LayerFlow brand orange (#f97316).
+say() { printf '\033[1;38;2;249;115;22m[layerflow]\033[0m %s\n' "$*"; }
 good() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
+# spin MESSAGE CMD...: run CMD with an orange spinner on a terminal, so slow steps never look frozen.
+spin() {
+  local msg="$1"; shift
+  if [ ! -t 2 ]; then "$@"; return; fi
+  "$@" &
+  local pid=$! i=0 rc=0
+  local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+  while kill -0 "$pid" 2>/dev/null; do
+    printf '\r\033[38;2;249;115;22m%s\033[0m %s' "${frames[i % 10]}" "$msg" >&2
+    i=$((i + 1)); sleep 0.08
+  done
+  wait "$pid" || rc=$?
+  printf '\r\033[2K' >&2
+  return "$rc"
+}
 warn() { printf '\033[1;33m!\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[layerflow] error:\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -83,11 +99,16 @@ case "$(uname -m)" in
 esac
 
 # ── Resolve version + artifact ─────────────────────────────────────────────
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
 if [ "$VERSION" = "latest" ]; then
   # Follow the /releases/latest redirect (no GitHub API: that is rate-limited
   # to 60 requests/hour per IP and fails behind shared NAT/CI).
-  TAG="$(curl -fsSLI --connect-timeout 10 --retry 3 -o /dev/null -w '%{url_effective}' \
-    "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/tag/##p' || true)"
+  spin "Finding the latest release…" \
+    curl -fsSLI --connect-timeout 10 --retry 3 -o /dev/null -w '%{url_effective}' \
+    "https://github.com/${REPO}/releases/latest" -o /dev/null --stderr /dev/null >"$TMP/latest" || true
+  TAG="$(sed -n 's#.*/tag/##p' "$TMP/latest" 2>/dev/null || true)"
   [ -n "$TAG" ] || die "could not determine latest release from ${REPO}"
 else
   TAG="v${VERSION#v}"
@@ -102,8 +123,6 @@ else
 fi
 [ "$os" != windows ] || command -v unzip >/dev/null 2>&1 || die "'unzip' is required for Windows installs"
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
 
 say "Downloading ${APP} ${VERSION} (${os}/${arch})…"
 # GitHub's download CDN sometimes stalls a connection at 0 bytes for a minute
@@ -127,7 +146,7 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   die "no sha256 tool found (need sha256sum or shasum) — refusing to install an unverified binary"
 fi
-dl -s -o "$TMP/checksums.txt" "${BASE}/checksums.txt" ||
+spin "Fetching checksums…" dl -s -o "$TMP/checksums.txt" "${BASE}/checksums.txt" ||
   die "could not download checksums.txt for ${TAG} — refusing to install an unverified binary"
 # ── Verify the signature on checksums.txt (cosign, keyless) ───────────────
 # A matching checksum only proves the archive is the one checksums.txt lists; it
@@ -164,11 +183,11 @@ good "Checksum verified."
 # ── Install ─────────────────────────────────────────────────────────────────
 mkdir -p "$INSTALL_DIR"
 if [ "$os" = windows ]; then
-  unzip -oq "$TMP/$ARCHIVE" -d "$TMP"
+  spin "Unpacking lf…" unzip -oq "$TMP/$ARCHIVE" -d "$TMP"
   install -m 0755 "$TMP/lf.exe" "$INSTALL_DIR/lf.exe"
   cp -f "$INSTALL_DIR/lf.exe" "$INSTALL_DIR/$ALIAS.exe"
 else
-  tar -xzf "$TMP/$ARCHIVE" -C "$TMP"
+  spin "Unpacking lf…" tar -xzf "$TMP/$ARCHIVE" -C "$TMP"
   install -m 0755 "$TMP/lf" "$INSTALL_DIR/$APP"
   ln -sf "$APP" "$INSTALL_DIR/$ALIAS"
 fi

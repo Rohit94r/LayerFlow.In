@@ -32,14 +32,43 @@ $Alias     = "layerflow"
 $Dest      = if ($env:INSTALL_DIR) { $env:INSTALL_DIR } else { Join-Path $HOME ".local\bin" }
 $Version   = if ($env:VERSION) { $env:VERSION } else { "latest" }
 
+# A spinner for slow steps, so the installer never looks frozen. The work runs in a
+# separate runspace (fast to start in Windows PowerShell 5.1, unlike Start-Job).
+function Invoke-LfStep([string]$Message, [scriptblock]$Work, [object[]]$Arguments = @()) {
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript($Work)
+    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+    $handle = $ps.BeginInvoke()
+    $frames = @("|", "/", "-", "\")
+    $i = 0
+    while (-not $handle.IsCompleted) {
+        Write-Host -NoNewline ("`r  {0} {1}" -f $frames[$i % 4], $Message) -ForegroundColor DarkYellow
+        Start-Sleep -Milliseconds 100
+        $i++
+    }
+    try {
+        $result = $ps.EndInvoke($handle)
+        if ($ps.HadErrors) { throw $ps.Streams.Error[0].Exception }
+    } catch {
+        Write-Host ""
+        throw
+    } finally {
+        $ps.Dispose()
+    }
+    Write-Host ("`r  OK  {0}      " -f $Message) -ForegroundColor Green
+    return $result
+}
+
 Write-Host ""
-Write-Host "  LayerFlow CLI installer" -ForegroundColor Cyan
+Write-Host "  LayerFlow installer" -ForegroundColor DarkYellow
 
 # ── Resolve the latest release tag ─────────────────────────────────────────
 if ($Version -eq "latest") {
-    Write-Host "  Resolving latest release..." -ForegroundColor DarkGray
-    $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
-    $Version = $release.tag_name
+    $release = Invoke-LfStep "Finding the latest release" {
+        param($repo)
+        Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
+    } @($Repo)
+    $Version = @($release)[0].tag_name
 }
 $Version = $Version.TrimStart("v")
 $Base = "https://github.com/$Repo/releases/download/v$Version"
@@ -178,11 +207,19 @@ Write-Host "  Checksum verified." -ForegroundColor Green
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 $tmp = Join-Path $env:TEMP "layerflow-install"
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-Expand-Archive -Path $zip -DestinationPath $tmp -Force
+# .NET's ZipFile is much faster than Expand-Archive on Windows PowerShell 5.1.
+Invoke-LfStep "Unpacking lf" {
+    param($zipPath, $outDir, $destDir)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $outDir)
+    Copy-Item -Path (Join-Path $outDir "lf.exe") -Destination (Join-Path $destDir "lf.exe") -Force
+} @($zip, $tmp, $Dest) | Out-Null
 
-Copy-Item -Path (Join-Path $tmp "lf.exe") -Destination (Join-Path $Dest "lf.exe") -Force
-Copy-Item -Path (Join-Path $tmp "lf.exe") -Destination (Join-Path $Dest "$Alias.exe") -Force
-Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+# `layerflow` runs lf through a small shim instead of a second copy of the ~290 MB exe.
+# Remove a layerflow.exe from older installs: .exe wins over .cmd on PATH.
+Remove-Item -Force (Join-Path $Dest "$Alias.exe") -ErrorAction SilentlyContinue
+Set-Content -Path (Join-Path $Dest "$Alias.cmd") -Value "@echo off`r`n`"%~dp0lf.exe`" %*" -Encoding ASCII
+Remove-Item -Recurse -Force $tmp, $zip -ErrorAction SilentlyContinue
 
 Write-Host ("  OK  Installed lf {0} to {1}" -f $Version, $Dest) -ForegroundColor Green
 
