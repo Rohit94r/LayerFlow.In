@@ -62,10 +62,26 @@ $Archive = "lf_${Version}_windows_${osarch}.zip"
 $ArchiveUrl = "$Base/$Archive"
 
 # ── Download ───────────────────────────────────────────────────────────────
-Write-Host "  Downloading $App $Version (windows/$osarch)..." -ForegroundColor DarkGray
+# Windows PowerShell 5.1 redraws Invoke-WebRequest's progress bar for every
+# chunk, which makes a ~130 MB download crawl. Hide it, and prefer the curl.exe
+# that ships with Windows 10+: it aborts a stalled connection (< 10 KB/s for
+# 15 s) and retries, instead of hanging.
+$ProgressPreference = "SilentlyContinue"
+function Get-LfFile([string]$Url, [string]$OutFile) {
+    $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($curl) {
+        & $curl.Source -fL --connect-timeout 10 --speed-limit 10240 --speed-time 15 `
+            --retry 4 --retry-delay 1 --progress-bar -o $OutFile $Url
+        if ($LASTEXITCODE -eq 0) { return }
+        Write-Host "  curl.exe failed (exit $LASTEXITCODE); retrying with Invoke-WebRequest..." -ForegroundColor Yellow
+        Remove-Item -Force $OutFile -ErrorAction SilentlyContinue
+    }
+    Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+}
+Write-Host "  Downloading $App $Version (windows/$osarch, ~130 MB)..." -ForegroundColor DarkGray
 $zip = Join-Path $env:TEMP $Archive
 try {
-    Invoke-WebRequest -Uri $ArchiveUrl -OutFile $zip
+    Get-LfFile $ArchiveUrl $zip
 } catch {
     # Not every release ships a windows_arm64 build yet. Windows on ARM runs
     # x64 apps via emulation, so fall back to the amd64 build in that case.
@@ -75,7 +91,7 @@ try {
         $Archive = "lf_${Version}_windows_${osarch}.zip"
         $ArchiveUrl = "$Base/$Archive"
         $zip = Join-Path $env:TEMP $Archive
-        Invoke-WebRequest -Uri $ArchiveUrl -OutFile $zip
+        Get-LfFile $ArchiveUrl $zip
     } else {
         throw "Download failed: $ArchiveUrl ($_)"
     }
