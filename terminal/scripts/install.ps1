@@ -190,6 +190,6 @@ Write-Host "  $App installed. To use it:" -ForegroundColor Cyan
 Write-Host "    1. Close this terminal and open a new one (so PATH reloads)." -ForegroundColor DarkGray
 Write-Host "    2. Run:  lf" -ForegroundColor White
 Write-Host "       (or 'layerflow' - both work)" -ForegroundColor DarkGray
-Write-Host "    3. Run 'lf login' to connect your account." -ForegroundColor DarkGray
+Write-Host "    3. In lf, run /connect and choose LayerFlow (or run 'lf auth login')." -ForegroundColor DarkGray
 Write-Host "    4. Run 'lf' inside any project folder to start chatting." -ForegroundColor DarkGray
 Write-Host ""

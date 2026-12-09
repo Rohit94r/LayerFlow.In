@@ -199,8 +199,8 @@ fi
 
 printf '\n'
 if [[ ":$PATH:" == *":$INSTALL_DIR:"* ]] || [ "$no_modify_path" = "true" ]; then
-  say "Run  lf  to start the terminal.  ($APP version to confirm, $APP login to get started)"
+  say "Run  lf  to start the terminal. Connect your workspace with /connect → LayerFlow (or: lf auth login)."
 else
   say "Restart your terminal, or run:  source ~/.zshrc  (or ~/.bashrc)"
-  say "Then run:  lf"
+  say "Then run:  lf   and connect your workspace with /connect → LayerFlow"
 fi
