@@ -337,6 +337,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
     max_completion_tokens: body.max_completion_tokens,
     stop: body.stop,
     ...(body.tools ? { tools: body.tools } : {}),
+    ...(body.tool_choice != null ? { tool_choice: body.tool_choice } : {}),
   });
 
   // Direct keys are per-request and opaque (no two requests share a vault
@@ -465,6 +466,11 @@ gatewayRouter.post("/chat/completions", async (c) => {
     apiKey,
     ...(keyInfo.baseUrl ? { baseUrl: keyInfo.baseUrl } : {}),
     ...(maxTokens != null ? { maxTokens } : {}),
+    // Sampling and tool controls the client sent (OpenAI-compatible clients such as lf rely on them).
+    ...(body.temperature != null ? { temperature: body.temperature } : {}),
+    ...(body.top_p != null ? { topP: body.top_p } : {}),
+    ...(body.stop != null ? { stop: typeof body.stop === "string" ? [body.stop] : body.stop } : {}),
+    ...(body.tool_choice != null ? { toolChoice: body.tool_choice } : {}),
     ...(Array.isArray(body.tools) && body.tools.length > 0
       ? { tools: body.tools as unknown as ChatTool[] }
       : {}),

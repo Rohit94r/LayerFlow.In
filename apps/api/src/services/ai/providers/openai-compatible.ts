@@ -46,6 +46,9 @@ export function createOpenAICompatibleAdapter(opts: {
             ...(req.temperature != null ? { temperature: req.temperature } : {}),
             ...(req.maxTokens != null ? { max_tokens: req.maxTokens } : {}),
             ...(req.tools != null ? { tools: req.tools } : {}),
+            ...(req.topP != null ? { top_p: req.topP } : {}),
+            ...(req.stop?.length ? { stop: req.stop } : {}),
+            ...(req.tools != null && req.toolChoice != null ? { tool_choice: req.toolChoice } : {}),
           }),
           ...(req.signal ? { signal: req.signal } : {}),
         });
@@ -118,6 +121,9 @@ export function createOpenAICompatibleAdapter(opts: {
             ...(req.temperature != null ? { temperature: req.temperature } : {}),
             ...(req.maxTokens != null ? { max_tokens: req.maxTokens } : {}),
             ...(req.tools != null ? { tools: req.tools } : {}),
+            ...(req.topP != null ? { top_p: req.topP } : {}),
+            ...(req.stop?.length ? { stop: req.stop } : {}),
+            ...(req.tools != null && req.toolChoice != null ? { tool_choice: req.toolChoice } : {}),
           }),
           ...(req.signal ? { signal: req.signal } : {}),
         });

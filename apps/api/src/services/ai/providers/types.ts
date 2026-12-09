@@ -46,6 +46,15 @@ export interface ChatCompletionRequest {
    * previous model's temperature.
    */
   temperature?: number;
+  /** Nucleus sampling (0..1). Omit for the provider default. */
+  topP?: number;
+  /** Stop sequences. */
+  stop?: string[];
+  /**
+   * OpenAI-shaped tool_choice ("auto" | "none" | "required" | {type:"function",function:{name}}).
+   * Forwarded only by OpenAI-compatible adapters.
+   */
+  toolChoice?: unknown;
   /** Optional client abort signal — cancels the upstream provider request. */
   signal?: AbortSignal;
   /** OpenAI-shaped function definitions (function calling). */

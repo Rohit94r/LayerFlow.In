@@ -24,6 +24,13 @@ export const chatCompletionsRequestSchema = z.object({
   user: z.string().optional(),
   /** OpenAI-shaped tool definitions for function calling. */
   tools: z.array(z.unknown()).optional(),
+  /** OpenAI-shaped tool_choice: "auto" | "none" | "required" | { type: "function", function: { name } }. */
+  tool_choice: z
+    .union([
+      z.enum(["auto", "none", "required"]),
+      z.object({ type: z.literal("function"), function: z.object({ name: z.string() }) }),
+    ])
+    .optional(),
   /** LayerFlow extension: optional project attribution for budget scopes. */
   project_id: z.string().optional(),
 });

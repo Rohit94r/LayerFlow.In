@@ -87,6 +87,8 @@ describe("gateway opencode compatibility", () => {
       parallel_tool_calls: true,
       max_completion_tokens: 1000,
       temperature: 0,
+      top_p: 0.9,
+      stop: "END",
       tools,
       messages: [
         { role: "system", content: "sys" },
@@ -122,6 +124,8 @@ describe("gateway opencode compatibility", () => {
     const msgs = seen!.messages;
     expect(msgs[2]).toMatchObject({ role: "assistant", tool_calls: [{ id: "call_0" }] });
     expect(msgs[3]).toMatchObject({ role: "tool", tool_call_id: "call_0", content: "file body" });
+    // Sampling and tool controls are forwarded, not dropped.
+    expect(seen).toMatchObject({ temperature: 0, topP: 0.9, stop: ["END"], toolChoice: "auto", maxTokens: 1000 });
   });
 
   it("returns a real HTTP error (not a 200 stream) when the provider fails before any output", async () => {
