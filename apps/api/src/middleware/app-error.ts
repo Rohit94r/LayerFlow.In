@@ -17,7 +17,8 @@ export class AppError extends Error {
 }
 
 function errorBody(code: string, message: string) {
-  return { error: { code, message } };
+  // `type` mirrors `code`: OpenAI-shaped clients read error.type/message/code.
+  return { error: { code, message, type: code } };
 }
 
 /** Global error handler — every error becomes { error: { code, message } }. */

@@ -405,7 +405,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
     c.header("x-lf-loop-state", runaway.paused ? "paused" : `count:${runaway.count}`);
   }
 
-  let reservation;
+  let reservation: Awaited<ReturnType<typeof reserveBudget>> | null;
   try {
     // Rule 2: passing jobId makes this also claim from the job's shared pool,
     // inside the same reserve. A terminal call attributed to a job counts
@@ -493,11 +493,25 @@ gatewayRouter.post("/chat/completions", async (c) => {
       const upstream = new AbortController();
       let clientGone = false;
       let seenChars = 0;
+      // The 200 + SSE headers are only committed once the provider has produced
+      // something. A failure before that is returned as a real HTTP error
+      // (502/429/...), not as a 200 stream carrying an error chunk: OpenAI
+      // clients (opencode/ai-sdk) retry a 200-with-error forever.
+      let earlyError: AppError | null = null;
+      let headersCommitted = false;
+      let commitHeaders!: () => void;
+      const committed = new Promise<void>((resolve) => {
+        commitHeaders = resolve;
+      });
 
       const sse = new ReadableStream({
         async start(controller) {
           const emit = (obj: unknown) => {
             if (clientGone) return;
+            if (!headersCommitted) {
+              headersCommitted = true;
+              commitHeaders();
+            }
             try {
               controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
             } catch {
@@ -508,13 +522,18 @@ gatewayRouter.post("/chat/completions", async (c) => {
           };
           let settled = false;
           try {
-            emit(makeChunk({ role: "assistant", content: "" }));
-
             let result: ChatCompletionResult;
+            let roleSent = false;
+            const emitRole = () => {
+              if (roleSent) return;
+              roleSent = true;
+              emit(makeChunk({ role: "assistant", content: "" }));
+            };
             // OpenAI streaming shape: every tool-call delta carries its
             // position, so clients can tell parallel calls apart.
             const toolCalls: ChatToolCall[] = [];
             const emitToolCall = (tc: ChatToolCall) => {
+              emitRole();
               emit(makeChunk({ tool_calls: [{ index: toolCalls.length, ...tc }] }));
               toolCalls.push(tc);
             };
@@ -523,12 +542,14 @@ gatewayRouter.post("/chat/completions", async (c) => {
               result = await adapter.chatCompletionStream(req, {
                 onDelta: (text) => {
                   seenChars += text.length;
+                  emitRole();
                   emit(makeChunk({ content: text }));
                 },
                 onToolCall: async (tc) => emitToolCall(tc),
               });
             } else {
               result = await adapter.chatCompletion(req);
+              emitRole();
               if (result.content) emit(makeChunk({ content: result.content }));
               for (const tc of result.tool_calls ?? []) emitToolCall(tc);
             }
@@ -562,6 +583,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
               outputTokens: result.outputTokens,
             });
 
+            emitRole();
             emit(
               makeChunk({}, toolCalls.length > 0 ? "tool_calls" : "stop", {
                 usage: {
@@ -618,6 +640,17 @@ gatewayRouter.post("/chat/completions", async (c) => {
             }
             const code = clientGone ? "client_closed" : err instanceof AppError ? err.code : "provider_error";
             const message = err instanceof Error ? err.message : "stream failed";
+            if (!headersCommitted && !clientGone) {
+              // Nothing was sent yet: surface as a plain HTTP error. The budget
+              // is already released above, so the outer handler must not do it
+              // again (reservation = null) and writes the log line itself.
+              earlyError =
+                err instanceof AppError ? err : new AppError(502, code, message);
+              reservation = null;
+              headersCommitted = true;
+              commitHeaders();
+              return;
+            }
             emit({ error: { code, message } });
             await writeGatewayLog({
               workspaceId,
@@ -643,6 +676,10 @@ gatewayRouter.post("/chat/completions", async (c) => {
           upstream.abort();
         },
       });
+
+      await committed;
+      const failedEarly = earlyError as AppError | null;
+      if (failedEarly) throw failedEarly;
 
       const streamSavings = buildRunSavings({
         prepared,
