@@ -105,7 +105,7 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-say "Downloading ${APP} ${VERSION} (${os}/${arch}, ~9 MB)…"
+say "Downloading ${APP} ${VERSION} (${os}/${arch})…"
 # GitHub's download CDN sometimes stalls a connection at 0 bytes for a minute
 # or more. Abort any connection that moves < 10 KB/s for 15 s and retry, so a
 # stall costs seconds instead of minutes.
