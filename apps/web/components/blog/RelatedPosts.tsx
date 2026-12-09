@@ -1,14 +1,9 @@
 import Link from "next/link";
+import { formatPublished } from "@/lib/blog/format";
 import type { BlogPost } from "@/lib/blog/types";
 import { coverImagePathFor } from "@/lib/blog";
 
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
+const formatDate = (iso: string) => formatPublished(iso, "short");
 
 export default function RelatedPosts({ posts }: { posts: BlogPost[] }) {
   if (!posts.length) return null;

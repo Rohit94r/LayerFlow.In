@@ -59,6 +59,40 @@ export function markdownToBlocks(md: string): BlogBlock[] {
   return blocks;
 }
 
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+const decode = (s: string) => s.replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, e: string) => ENTITIES[e] ?? "");
+
+/** Rough HTML → markdown so markdownToBlocks can read it (headings, lists, paragraphs, quotes). */
+export function htmlToMarkdown(html: string): string {
+  return decode(
+    html
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+      .replace(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/gi, "\n\n## $1\n\n")
+      .replace(/<h[3-6][^>]*>([\s\S]*?)<\/h[3-6]>/gi, "\n\n### $1\n\n")
+      .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1")
+      .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, "\n\n> $1\n\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|ul|ol|section|article)>/gi, "\n\n")
+      .replace(/<[^>]+>/g, ""),
+  )
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** First non-empty article body among the field names publishers use. */
+function pickBody(raw: Record<string, unknown>): string {
+  for (const k of ["body_markdown", "markdown", "content_markdown", "body", "content", "text"]) {
+    const v = str(raw[k], 200_000);
+    if (v) return /<\/?(p|h[1-6]|ul|ol|li|div|br)\b/i.test(v) ? htmlToMarkdown(v) : v;
+  }
+  for (const k of ["body_html", "html", "content_html"]) {
+    const v = str(raw[k], 400_000);
+    if (v) return htmlToMarkdown(v).slice(0, 200_000);
+  }
+  return "";
+}
+
 function validBlocks(v: unknown): BlogBlock[] | null {
   if (!Array.isArray(v) || v.length === 0) return null;
   const ok = v.every((b) => b && typeof b === "object" && typeof (b as { type?: unknown }).type === "string" &&
@@ -71,8 +105,8 @@ export function normalizeArticle(raw: Record<string, unknown>, now = new Date())
   // LayerFlow Agents sends: title, slug, summary, body_markdown, body_html, tags,
   // image_url, seo{title_tag, meta_description}, published_at. Older/other shapes still work.
   const seo = (raw.seo && typeof raw.seo === "object" ? raw.seo : {}) as Record<string, unknown>;
-  const title = str(raw.title, 200);
-  const body = str(raw.body_markdown ?? raw.content ?? raw.markdown ?? raw.body, 200_000);
+  const title = str(raw.title ?? raw.name ?? raw.headline ?? seo.title_tag, 200);
+  const body = pickBody(raw);
   const blocks = validBlocks(raw.blocks) ?? (body ? markdownToBlocks(body) : []);
   const slug = slugify(str(raw.slug, 200) || title);
   if (!title || !slug || blocks.length === 0) return null;
@@ -82,8 +116,8 @@ export function normalizeArticle(raw: Record<string, unknown>, now = new Date())
   const category = CATEGORIES.find((c) => c.toLowerCase() === str(raw.category).toLowerCase()) ?? "Productivity";
   const tags = strArr(raw.tags);
   const words = body ? body.split(/\s+/).length : blocks.length * 40;
-  const cover = str(raw.image_url ?? raw.coverImage ?? raw.image, 1000);
-  const pub = str(raw.published_at ?? raw.publishedAt, 40);
+  const cover = str(raw.image_url ?? raw.coverImage ?? raw.cover_image ?? raw.image, 1000);
+  const pub = str(raw.published_at ?? raw.publishedAt ?? raw.created_at ?? raw.createdAt, 40);
 
   return {
     slug,

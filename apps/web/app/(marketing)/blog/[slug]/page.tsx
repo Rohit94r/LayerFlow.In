@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { formatPublished } from "@/lib/blog/format";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import BlogContent from "@/components/blog/BlogContent";
@@ -66,13 +67,7 @@ export async function generateMetadata({
   };
 }
 
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-}
+const formatDate = (iso: string) => formatPublished(iso, "long");
 
 export default async function BlogPostPage({ params }: { params: Params }) {
   const { slug } = await params;
@@ -224,6 +219,15 @@ export default async function BlogPostPage({ params }: { params: Params }) {
         <div className="mx-auto mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_240px]">
           <div className="min-w-0 lg:order-1">
             <BlogContent blocks={post.blocks} />
+            <p className="mt-10 border-t border-border pt-4 text-sm text-faint">
+              Published{" "}
+              <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
+              {post.updatedAt && post.updatedAt !== post.publishedAt ? (
+                <>
+                  {" "}· Updated <time dateTime={post.updatedAt}>{formatDate(post.updatedAt)}</time>
+                </>
+              ) : null}
+            </p>
             <RelatedPosts posts={related} />
             <BlogCta className="mt-12" />
           </div>

@@ -38,3 +38,18 @@ describe("LayerFlow Agents payload", () => {
     expect(p).toMatchObject({ slug: "rbi-holds-repo", metaTitle: "RBI Holds Repo", description: "meta", coverImage: "https://x.io/a.png", publishedAt: "2026-11-13T08:30:00Z" });
   });
 });
+
+describe("tolerant bodies", () => {
+  it("accepts an HTML body", () => {
+    const p = normalizeArticle({ title: "T", body_html: "<h2>Intro</h2><p>Hello &amp; welcome</p><ul><li>a</li><li>b</li></ul>" })!;
+    expect(p.blocks).toEqual([
+      { type: "h2", id: "intro", text: "Intro" },
+      { type: "p", text: "Hello & welcome" },
+      { type: "ul", items: ["a", "b"] },
+    ]);
+  });
+  it("accepts body under 'body' or 'text'", () => {
+    expect(normalizeArticle({ title: "T", text: "Plain." })!.blocks).toHaveLength(1);
+    expect(normalizeArticle({ headline: "T", body: "Plain." })!.title).toBe("T");
+  });
+});

@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { normalizeArticle } from "@/lib/blog/remote-normalize";
 import { deleteRemotePost, upsertRemotePost } from "@/lib/blog/remote";
 import { SITE_URL } from "@/lib/blog";
+import { fetchAentazoArticle } from "@/lib/server/aentazo-content";
 import { safeBlogPaths, verifyLayerflowSignature } from "@/lib/server/layerflow-webhook";
 
 /**
@@ -54,7 +55,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, received: event || "ping" });
   }
 
-  const article = (body.content ?? body.article ?? body.data ?? body) as Record<string, unknown>;
+  const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  const article = obj(body.content) ?? obj(body.article) ?? obj(body.post) ?? obj(body.data) ?? body;
 
   if (event.endsWith("deleted") || event.endsWith("unpublished")) {
     const slug = typeof article.slug === "string" ? article.slug : "";
@@ -67,9 +69,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, event, deleted: slug });
   }
 
-  const post = normalizeArticle(article);
+  let post = normalizeArticle(article);
   if (!post) {
-    return NextResponse.json({ error: "article needs a title and content" }, { status: 422 });
+    // Aentazo may send only { slug, title } and keep the body on its side: fetch it.
+    const slug = typeof article.slug === "string" ? article.slug : "";
+    const full = slug ? await fetchAentazoArticle(slug) : null;
+    if (full) post = normalizeArticle({ ...article, ...full });
+  }
+  if (!post) {
+    console.error("[layerflow-webhook] unusable article, keys:", Object.keys(article).join(","));
+    return NextResponse.json(
+      {
+        error: "article needs a title and content",
+        received_keys: Object.keys(article),
+        hint: "set AENTAZO_API_URL and AENTAZO_API_KEY so the receiver can fetch the article body",
+      },
+      { status: 422 },
+    );
   }
   try {
     await upsertRemotePost(post);
