@@ -40,6 +40,15 @@ export function handleError(err: Error, c: Context) {
 
   logger.error({ err, requestId, path: c.req.path }, "unhandled error");
   captureException(err, { requestId, path: c.req.path, method: c.req.method });
+  void import("../services/telemetry/bugs").then(({ recordBug }) =>
+    recordBug({
+      source: "api",
+      message: err.message || "unhandled error",
+      stack: err.stack ?? null,
+      url: `${c.req.method} ${c.req.path}`,
+      userAgent: c.req.header("user-agent") ?? null,
+    }),
+  );
   return c.json(errorBody("internal_error", "Something went wrong"), 500);
 }
 

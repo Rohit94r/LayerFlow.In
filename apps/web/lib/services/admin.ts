@@ -45,11 +45,55 @@ const settingsResponseSchema = z.union([
 
 const enc = encodeURIComponent;
 
+const dayCountSchema = z.array(z.object({ day: z.string(), count: z.number() }));
+const keyCountSchema = z.array(z.object({ key: z.string(), count: z.number() }));
+
+/** GET /api/admin/telemetry */
+export const adminTelemetrySchema = z.object({
+  installs: z.object({
+    total: z.number(),
+    byOs: keyCountSchema,
+    byVersion: keyCountSchema,
+    perDay: dayCountSchema,
+  }),
+  logins: z.object({ activeToday: z.number(), perDay: dayCountSchema }),
+  signups: z.object({ perDay: dayCountSchema }),
+  usage: z.object({ requests30d: z.number(), costMicro30d: z.number() }),
+  bugs: z.object({ open: z.number(), total: z.number() }),
+  generatedAt: z.string(),
+});
+export type AdminTelemetry = z.infer<typeof adminTelemetrySchema>;
+
+export const adminBugSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  message: z.string(),
+  stack: z.string().nullable(),
+  url: z.string().nullable(),
+  version: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  status: z.string(),
+  occurrences: z.number(),
+  firstSeenAt: z.string(),
+  lastSeenAt: z.string(),
+});
+export type AdminBug = z.infer<typeof adminBugSchema>;
+const bugsResponseSchema = z.object({ bugs: z.array(adminBugSchema) });
+
 export const adminService = {
   me: (): Promise<AdminMeResponse> => apiFetch("/api/admin/me", {}, adminMeResponseSchema),
 
   overview: (): Promise<AdminOverviewResponse> =>
     apiFetch("/api/admin/overview", {}, adminOverviewResponseSchema),
+
+  telemetry: (): Promise<AdminTelemetry> => apiFetch("/api/admin/telemetry", {}, adminTelemetrySchema),
+
+  listBugs: (status: "open" | "resolved" | "all"): Promise<AdminBug[]> =>
+    apiFetch("/api/admin/bugs", { query: { status } }, bugsResponseSchema).then((r) => r.bugs),
+
+  setBugStatus: async (id: string, status: "open" | "resolved"): Promise<void> => {
+    await apiFetch(`/api/admin/bugs/${enc(id)}`, { method: "PATCH", body: { status }, parseJson: false });
+  },
 
   // ── providers ──────────────────────────────────────────────
   listProviders: (): Promise<ListPlatformProvidersResponse> =>

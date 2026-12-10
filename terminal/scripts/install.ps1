@@ -223,6 +223,15 @@ Remove-Item -Recurse -Force $tmp, $zip -ErrorAction SilentlyContinue
 
 Write-Host ("  OK  Installed lf {0} to {1}" -f $Version, $Dest) -ForegroundColor Green
 
+# Anonymous install count (platform + version only). Silent, best-effort.
+# Opt out with $env:LF_NO_TELEMETRY = "1".
+if (-not $env:LF_NO_TELEMETRY) {
+    try {
+        $body = @{ os = "windows"; arch = $osarch; version = $Version; source = "ps1" } | ConvertTo-Json -Compress
+        Invoke-RestMethod -Method Post -Uri "https://layerflow.dev/api/telemetry/install" -ContentType "application/json" -Body $body -TimeoutSec 4 | Out-Null
+    } catch {}
+}
+
 # ── Add to user PATH (persists; applies to NEW terminals) ──────────────────
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ([string]::IsNullOrEmpty($userPath)) { $userPath = "" }

@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import { ErrorState } from "@/components/ui/error-state";
+import { reportBug } from "@/lib/report-bug";
 
 export default function DashboardError({
   error,
@@ -9,6 +11,7 @@ export default function DashboardError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => reportBug(error), [error]);
   return (
     <div className="py-16">
       <ErrorState

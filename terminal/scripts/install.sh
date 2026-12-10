@@ -194,6 +194,14 @@ fi
 
 good "Installed ${APP} ${VERSION} → ${INSTALL_DIR}"
 
+# Anonymous install count (platform + version only; no IP stored). Silent and
+# best-effort. Opt out with LF_NO_TELEMETRY=1.
+if [ -z "${LF_NO_TELEMETRY:-}" ]; then
+  curl -fsS -m 4 -X POST -H 'Content-Type: application/json' \
+    -d "{\"os\":\"${os}\",\"arch\":\"${arch}\",\"version\":\"${VERSION}\",\"source\":\"sh\"}" \
+    "https://layerflow.dev/api/telemetry/install" >/dev/null 2>&1 || true
+fi
+
 if [ "$os" != windows ]; then
   "$INSTALL_DIR/lf" --version >/dev/null 2>&1 \
     || "$INSTALL_DIR/lf" version >/dev/null 2>&1 \

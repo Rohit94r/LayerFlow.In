@@ -51,6 +51,8 @@ import { requireFeature } from "../middleware/feature-flag";
 import { wsRouter } from "./ws/ws";
 import { deviceAuthRouter } from "./auth/device";
 import { waitlistRouter } from "./waitlist/waitlist";
+import { telemetryRouter } from "./telemetry/telemetry";
+import { adminTelemetryRouter } from "./admin/telemetry";
 import { jobsRouter } from "./jobs/jobs";
 import { orchestrationRouter } from "./jobs/orchestration";
 import { businessRouter } from "./business/business";
@@ -82,6 +84,8 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/admin", adminRouter);
   app.route("/api/admin", adminSecurityRouter);
   app.route("/api/admin", adminUsersRouter);
+  app.route("/api/admin", adminTelemetryRouter);
+  app.route("/api/telemetry", telemetryRouter);
   app.route("/api/admin/platform", adminPlatformRouter);
   app.route("/api/waitlist", waitlistRouter);
   // V1 CTX: job reads accept `lf_live_` keys. Must come before every other

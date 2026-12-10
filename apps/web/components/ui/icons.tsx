@@ -117,3 +117,4 @@ export const Globe = createIcon(H.GlobeIcon);
 export const Terminal = createIcon(H.TerminalIcon);
 export const Quote = createIcon(H.QuoteUpIcon);
 export const Github = createIcon(H.GithubIcon);
+export const Bug = createIcon(H.BugIcon);

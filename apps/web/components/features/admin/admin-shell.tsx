@@ -12,10 +12,12 @@ import { cn } from "@/lib/utils";
 
 const TABS = [
   { href: "/admin", label: "Overview" },
+  { href: "/admin/analytics", label: "Analytics" },
   { href: "/admin/providers", label: "Providers" },
   { href: "/admin/models", label: "Models" },
   { href: "/admin/settings", label: "Settings" },
   { href: "/admin/users", label: "Users" },
+  { href: "/admin/bugs", label: "Bugs" },
 ] as const;
 
 /**

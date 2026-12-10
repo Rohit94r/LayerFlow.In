@@ -26,3 +26,4 @@ export * from "./tasks";
 export * from "./integrations";
 export * from "./repo-index";
 export * from "./remote-posts";
+export * from "./telemetry";

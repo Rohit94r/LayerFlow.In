@@ -323,6 +323,13 @@
       "when": 1792459212000,
       "tag": "0045_remote_posts",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1792459213000,
+      "tag": "0046_telemetry",
+      "breakpoints": true
     }
   ]
 }
