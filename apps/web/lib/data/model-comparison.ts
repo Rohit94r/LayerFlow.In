@@ -19,6 +19,7 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   xai: "xAI",
   kimi: "Moonshot",
   openrouter: "OpenRouter",
+  nvidia: "NVIDIA",
 };
 
 export const PROVIDER_BADGE_COLOR: Record<Provider, string> = {
@@ -30,6 +31,7 @@ export const PROVIDER_BADGE_COLOR: Record<Provider, string> = {
   xai: "bg-zinc-600",
   kimi: "bg-amber-500",
   openrouter: "bg-purple-500",
+  nvidia: "bg-lime-600",
 };
 
 export interface PriceRow {

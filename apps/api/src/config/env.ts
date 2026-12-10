@@ -54,6 +54,8 @@ export const envSchema = z.object({
   /** Kimi API base URL — defaults to api.moonshot.ai (international). */
   KIMI_BASE_URL: z.url().optional(),
   /** xAI (Grok). */
+  /** NVIDIA NIM (build.nvidia.com): OpenAI-compatible at integrate.api.nvidia.com. */
+  NVIDIA_API_KEY: z.string().optional(),
   XAI_API_KEY: z.string().optional(),
   XAI_MODEL: z.string().optional(),
   /** OpenRouter — OpenAI-compatible router for many vendors. */

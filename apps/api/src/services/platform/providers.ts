@@ -34,6 +34,7 @@ export const PROVIDER_LABELS: Record<PlatformProviderId, string> = {
   xai: "xAI",
   kimi: "Kimi (Moonshot AI)",
   openrouter: "OpenRouter",
+  nvidia: "NVIDIA NIM",
 };
 
 /** Native-API providers ignore a base URL, so one cannot be set for them. */
@@ -50,6 +51,7 @@ function envKey(provider: PlatformProviderId): string | undefined {
     xai: env.XAI_API_KEY,
     kimi: env.KIMI_API_KEY,
     openrouter: env.OPENROUTER_API_KEY,
+    nvidia: env.NVIDIA_API_KEY,
   }[provider];
   return value?.trim() ? value.trim() : undefined;
 }

@@ -19,6 +19,7 @@ export const DEFAULT_TEMPERATURE: Record<Provider, number> = {
   xai: 0.8,
   kimi: 0.7,
   openrouter: 0.7,
+  nvidia: 0.7,
 };
 
 export function defaultTemperature(provider: Provider): number {
@@ -59,6 +60,9 @@ const SYSTEM_PROMPTS: Record<Provider, string> = {
     "Markdown headings and lists to structure longer answers.",
   openrouter:
     "You are the AI assistant the user selected through OpenRouter for LayerFlow. Match the best practices " +
+    "of the model you are: clear, structured Markdown, direct answers, and no claim of a different identity.",
+  nvidia:
+    "You are the AI assistant the user selected through NVIDIA NIM for LayerFlow. Match the best practices " +
     "of the model you are: clear, structured Markdown, direct answers, and no claim of a different identity.",
 };
 
