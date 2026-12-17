@@ -26,6 +26,7 @@ export const requireApiKey: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("workspaceId", key.workspaceId);
   c.set("apiKeyId", key.id);
   c.set("apiKeyProjectId", key.projectId);
+  c.set("apiKeyDailyCap", key.dailyRequestCap ?? null);
 
   // Fire-and-forget last-used stamp
   void touchApiKeyLastUsed(key.id);

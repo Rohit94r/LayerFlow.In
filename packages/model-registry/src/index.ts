@@ -18,6 +18,7 @@ export const PROVIDERS = [
   "kimi",
   "openrouter",
   "nvidia",
+  "ollama",
 ] as const;
 
 export type Provider = (typeof PROVIDERS)[number];

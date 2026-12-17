@@ -6,7 +6,7 @@ import { providerKeys } from "../../db/schema/gateway";
 import { decryptSecret } from "../crypto";
 import { isKeyUsable, listKeyHealth, platformKeyIdentity } from "../chat/health";
 import { estimateTokens } from "../intelligence/analyze";
-import { assertManagedAccess } from "../platform/access";
+import { assertPlatformAccess } from "../platform/access";
 import { computeModelCostMicro } from "../platform/models";
 import { resolvePlatformKey } from "../platform/providers";
 import { budgetRelease, budgetReserve, budgetSettle } from "../runs/budget-hook";
@@ -22,7 +22,7 @@ export async function resolveBackgroundKey(
   workspaceId: string,
   provider: Provider,
   model?: string,
-): Promise<{ apiKey: string; baseUrl?: string; source: "byok" | "platform" } | null> {
+): Promise<{ apiKey: string; baseUrl?: string; source: "byok" | "platform" | "free" } | null> {
   const [rows, health] = await Promise.all([
     db.query.providerKeys.findMany({
       where: and(
@@ -49,18 +49,15 @@ export async function resolveBackgroundKey(
   const platform = await resolvePlatformKey(provider);
   if (!platform) return null;
   if (!isKeyUsable(healthByHint.get(platformKeyIdentity(workspaceId, provider).keyHint))) return null;
-  const allowed = await assertManagedAccess({
+  const kind = await assertPlatformAccess({
     workspaceId,
     provider,
     ...(model !== undefined ? { model } : {}),
-  }).then(
-    () => true,
-    () => false,
-  );
-  if (!allowed) return null;
+  }).catch(() => null);
+  if (!kind) return null;
   return {
     apiKey: platform.apiKey,
-    source: "platform",
+    source: kind,
     ...(platform.baseUrl ? { baseUrl: platform.baseUrl } : {}),
   };
 }
@@ -101,6 +98,7 @@ export async function meteredCompletion(input: {
   let result: ChatCompletionResult;
   try {
     result = await resolveAdapter(input.provider).chatCompletion({
+      tenantId: input.workspaceId,
       model: input.model,
       messages: input.messages,
       apiKey: key.apiKey,

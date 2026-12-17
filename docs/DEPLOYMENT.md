@@ -341,9 +341,53 @@ Model spend is the one cost that can run away. The layers, cheapest first:
    The runaway-loop guard pauses an API key that repeats identical requests.
 5. **Remote terminal stays off** (`REMOTE_TERMINAL_ENABLED=false`).
 6. **Email verification on**, so throwaway accounts cannot farm the free caps.
+   On top of Better Auth's defaults (sign-in and sign-up 3 per 10 s, reset
+   mail 3 a minute), one IP may create at most 10 accounts an hour.
+6a. **Request floods.** `/v1/*` is limited per client IP (300 a minute,
+   before any key check, so guessed keys get no further), per API key (60 a
+   minute) and per account across all its keys (120 a minute). An account may
+   hold at most 25 live keys, and a key's optional daily request cap is
+   enforced. JSON bodies over 1 MB are refused and `/v1` calls time out at
+   120 s. All limiters fail closed when Redis is down (`REDIS_DOWN_MODE=deny`).
 7. **Benchmarks and load tests** never touch real providers unless asked:
    `tools/loadtest` runs against mock-llm; `tools/bench` is a dry run by
    default and a paid run needs a key, `--yes` and stops at `--max-usd`.
+
+### Free models (self-hosted Ollama)
+
+Models on the Ollama slot are LayerFlow's free models. Anyone signed in can use
+them through the gateway (`lf`, any OpenAI SDK with an `lf_live_` key), web chat
+and agents. They are never charged in dollars and need no plan or trial credit.
+Each account instead gets a daily token allowance: input plus output tokens per
+UTC day, shared by all its keys. The default is 250,000. Change it in `/admin` →
+Settings → Free models; 0 turns free models off.
+
+1. Run Ollama on the VPS so the containers can reach it. Either set
+   `OLLAMA_HOST=0.0.0.0:11434` and keep port 11434 closed in the firewall, or
+   run Ollama as a container on the `layerflow_edge` network.
+2. Set `OLLAMA_BASE_URL=http://host.docker.internal:11434/v1` in `.env`, or
+   `http://ollama:11434/v1` for the container. You can also set it in `/admin`
+   → Providers → Ollama → Set up. The app containers map
+   `host.docker.internal` to the host.
+3. In `/admin` → Providers → Ollama, click **Test**, then **Import models**.
+   This adds every pulled model as a free model. Switch tool calling off in
+   Models for any model that cannot call tools.
+4. Load guards keep the free models from taking the box down. They live in
+   the Ollama adapter, so the gateway, web chat, agents and background work all
+   pass through them. All limits are shared in Redis.
+
+   | Limit | Default (env) | When exceeded |
+   |---|---|---|
+   | Generations running at once, everyone | 4 (`FREE_MAX_CONCURRENT`) | waits up to `FREE_QUEUE_WAIT_SECONDS` (15), then 503 `free_models_busy` |
+   | Generations running at once, per account | 2 (`FREE_MAX_CONCURRENT_PER_ACCOUNT`) | 429 `free_concurrency_limited` |
+   | Free requests per minute, per account | 20 (`FREE_REQUESTS_PER_MINUTE`) | 429 `free_rate_limited` |
+   | Reply length | 4096 tokens (`FREE_MAX_OUTPUT_TOKENS`) | `max_tokens` is lowered |
+
+   Every refusal sends `Retry-After`, which lf and the OpenAI SDKs honour. A
+   slot is a 5-minute lease, so a crashed process cannot leak one.
+5. Users see the allowance on Settings → API keys. Clients read it from
+   `GET /v1/usage` (`free.remainingTokens`) and from the
+   `x-lf-free-tokens-remaining` header on each free call.
 
 ## 1.11 Staging and local testing
 

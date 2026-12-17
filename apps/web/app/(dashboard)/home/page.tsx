@@ -121,17 +121,18 @@ async function pendingApprovals(jobs: JobDto[]): Promise<PendingApproval[]> {
 }
 
 export default async function HomePage() {
-  const [costs, agents, sessions, memories, notifications, runs, syncOps, jobList, projects] =
+  const [costs, agents, sessions, memories, notifications, runs, syncOps, jobList, projects, terminalSessions] =
     await Promise.all([
       workspaceService.getCostAnalytics().catch(() => null),
       agentsService.list().catch(() => null),
-      chatService.list({ limit: 8 }).catch(() => null),
+      chatService.listServer({ limit: 8 }).catch(() => null),
       memoryService.list({ limit: 3 }).catch(() => null),
       notificationsService.listServer({ limit: 10 }).catch(() => null),
       listRecentRuns(5),
       syncService.operationsServer({ limit: 6 }).catch(() => null),
       jobsService.list({ limit: 20 }).catch(() => null),
       projectsService.list().catch(() => null),
+      chatService.listServer({ origin: "cli", limit: 3 }).catch(() => null),
     ]);
 
   const ops = syncOps?.operations ?? null;
@@ -420,7 +421,18 @@ export default async function HomePage() {
             }
           />
           <PanelBody className="space-y-2">
-            {runs && runs.length > 0 ? (
+            {terminalSessions && terminalSessions.sessions.length > 0 ? (
+              terminalSessions.sessions.map((s) => (
+                <Link
+                  key={s.id}
+                  href={`/chat/${s.id}`}
+                  className="flex items-start justify-between gap-2 rounded-md hover:bg-surface-2"
+                >
+                  <span className="min-w-0 truncate text-xs text-ink">{s.title || "Terminal session"}</span>
+                  <span className="shrink-0 text-[10px] text-faint">{s.updatedAt ? timeAgo(s.updatedAt) : ""}</span>
+                </Link>
+              ))
+            ) : runs && runs.length > 0 ? (
               runs.slice(0, 3).map((r) => (
                 <div key={r.id} className="flex items-start justify-between gap-2">
                   <span className="min-w-0 truncate text-xs text-ink">
@@ -433,8 +445,9 @@ export default async function HomePage() {
               ))
             ) : (
               <p className="py-2 text-xs text-muted">
-                No terminal runs yet. Install with{" "}
-                <code className="font-mono text-[11px]">lf</code> and your runs land here.
+                No terminal sessions yet. Install{" "}
+                <code className="font-mono text-[11px]">lf</code>, connect it with{" "}
+                <code className="font-mono text-[11px]">/connect</code> → LayerFlow, and every session lands here.
               </p>
             )}
             {ops && ops.length > 0 ? (

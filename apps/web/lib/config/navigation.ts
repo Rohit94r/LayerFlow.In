@@ -48,8 +48,8 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/agents", label: "Agents", description: "Scheduled developer agents", icon: Bot },
   {
     href: "/history",
-    label: "Activity",
-    description: "Jobs, sessions and history",
+    label: "History",
+    description: "Chat, terminal and agent history",
     icon: History,
     match: ["/jobs"],
   },

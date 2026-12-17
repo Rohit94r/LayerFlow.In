@@ -59,6 +59,11 @@ export interface ChatCompletionRequest {
   signal?: AbortSignal;
   /** OpenAI-shaped function definitions (function calling). */
   tools?: ChatTool[];
+  /**
+   * Workspace making the call. Never sent to the provider: the self-hosted
+   * (free) Ollama adapter uses it for per-account rate and concurrency limits.
+   */
+  tenantId?: string;
 }
 
 export interface ChatCompletionResult {

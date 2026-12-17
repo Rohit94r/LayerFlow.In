@@ -89,7 +89,7 @@ export const usageLedger = pgTable(
      * Which key paid (migration 0038): "platform" (LayerFlow's managed keys,
      * capped per plan and globally), "byok" or "direct". Null on older rows.
      */
-    keySource: text("key_source").$type<"platform" | "byok" | "direct">(),
+    keySource: text("key_source").$type<"platform" | "byok" | "direct" | "free">(),
     ...createdAtOnly,
   },
   (t) => [

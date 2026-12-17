@@ -62,6 +62,8 @@ export const platformSettings = pgTable("platform_settings", {
   trialCreditMicro: microDollars("trial_credit_micro").notNull(),
   aiPaused: boolean("ai_paused").notNull().default(false),
   agentsPaused: boolean("agents_paused").notNull().default(false),
+  /** Added in 0047: free (Ollama) tokens per account per UTC day. 0 = free models off. */
+  freeTokensPerDay: integer("free_tokens_per_day").notNull().default(250_000),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   updatedBy: text("updated_by"),
 });

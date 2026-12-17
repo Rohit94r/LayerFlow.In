@@ -1,8 +1,8 @@
-import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import type Redis from "ioredis";
 import { db } from "../../db/client";
 import { createId } from "../../db/schema/_helpers";
-import { budgets, usageLedger, usageRollups } from "../../db/schema/cost";
+import { budgets, usageLedger } from "../../db/schema/cost";
 import { AppError } from "../../middleware/app-error";
 import { redis as defaultRedis } from "../../redis/client";
 import { aiPausedError, getManagedAllowance } from "../platform/access";
@@ -22,7 +22,8 @@ import {
 } from "./redis-keys";
 
 /** Which key pays for a call. Platform calls are capped per plan and globally. */
-export type BudgetKeySource = "platform" | "byok" | "direct";
+/** "free" = a free hosted model: never charged, counted in free tokens. */
+export type BudgetKeySource = "platform" | "byok" | "direct" | "free";
 
 export interface ReserveBudgetInput {
   workspaceId: string;
@@ -469,8 +470,6 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<BudgetRe
 /** Adjust counters from estimate → actual and append an immutable ledger row. */
 export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId: string }> {
   const client = input.redis ?? defaultRedis;
-  const actualMicro = Math.max(0, Math.floor(input.actualMicro));
-
   const reservation =
     softReservations.get(input.reservationId) ??
     (await loadReservation(client, input.reservationId).catch(() => null));
@@ -478,6 +477,8 @@ export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId
     throw new AppError(404, "reservation_not_found", "Budget reservation not found or expired");
   }
   softReservations.delete(input.reservationId);
+  // A free hosted model is never charged, whatever the caller computed.
+  const actualMicro = reservation.keySource === "free" ? 0 : Math.max(0, Math.floor(input.actualMicro));
 
   const delta = actualMicro - reservation.estimateMicro;
   if (reservation.keys.length > 0) {
@@ -509,6 +510,13 @@ export async function settleBudget(input: SettleBudgetInput): Promise<{ ledgerId
       keySource: reservation.keySource ?? null,
     })
     .returning();
+
+  // Free hosted models: the dollar cost is 0 and the tokens count against the
+  // account's daily free allowance instead.
+  if (reservation.keySource === "free") {
+    const { recordFreeTokens } = await import("../platform/free-tier");
+    await recordFreeTokens(reservation.workspaceId, (input.inputTokens ?? 0) + (input.outputTokens ?? 0));
+  }
 
   // Roll the settled cost up onto the job and, when we know which participant
   // spent it, onto that participant. This is the only place cost needs to
@@ -599,41 +607,24 @@ async function upsertRollup(args: {
   outputTokens: number;
   costMicro: number;
 }): Promise<void> {
-  const existing = await db.query.usageRollups.findFirst({
-    where: (r, { and, eq }) =>
-      and(
-        eq(r.workspaceId, args.workspaceId),
-        eq(r.day, args.day),
-        args.projectId ? eq(r.projectId, args.projectId) : isNull(r.projectId),
-        eq(r.model, args.model),
-        args.apiKeyId ? eq(r.apiKeyId, args.apiKeyId) : isNull(r.apiKeyId),
-      ),
-  });
-
-  if (existing) {
-    await db
-      .update(usageRollups)
-      .set({
-        requests: existing.requests + 1,
-        inputTokens: existing.inputTokens + args.inputTokens,
-        outputTokens: existing.outputTokens + args.outputTokens,
-        costMicro: existing.costMicro + args.costMicro,
-      })
-      .where(eq(usageRollups.id, existing.id));
-    return;
-  }
-
-  await db.insert(usageRollups).values({
-    workspaceId: args.workspaceId,
-    day: args.day,
-    projectId: args.projectId,
-    model: args.model,
-    apiKeyId: args.apiKeyId,
-    requests: 1,
-    inputTokens: args.inputTokens,
-    outputTokens: args.outputTokens,
-    costMicro: args.costMicro,
-  });
+  // One atomic statement on the dimension index (0016): concurrent calls on
+  // the same key/model/day used to race between the read and the insert, and
+  // the loser's unique violation surfaced to the client as a 502 even though
+  // the provider had answered (and lost increments under load).
+  await db.execute(sql`
+    INSERT INTO usage_rollups
+      (id, workspace_id, day, project_id, model, api_key_id, requests, input_tokens, output_tokens, cost_micro)
+    VALUES
+      (${createId("ur")}, ${args.workspaceId}, ${args.day}, ${args.projectId}, ${args.model}, ${args.apiKeyId},
+       1, ${args.inputTokens}, ${args.outputTokens}, ${args.costMicro})
+    ON CONFLICT (workspace_id, day, COALESCE(project_id, ''), COALESCE(model, ''), COALESCE(api_key_id, ''))
+    DO UPDATE SET
+      requests = usage_rollups.requests + 1,
+      input_tokens = usage_rollups.input_tokens + EXCLUDED.input_tokens,
+      output_tokens = usage_rollups.output_tokens + EXCLUDED.output_tokens,
+      cost_micro = usage_rollups.cost_micro + EXCLUDED.cost_micro,
+      updated_at = NOW()
+  `);
 }
 
 /** Best-effort read of a Redis counter; returns null quickly when Redis is down. */

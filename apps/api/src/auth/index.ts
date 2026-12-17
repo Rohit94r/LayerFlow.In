@@ -133,6 +133,19 @@ export const auth = betterAuth({
     }
     return base;
   },
+  // Abuse guard on the auth endpoints, per client IP (Caddy sets
+  // X-Forwarded-For to the real client). On in production. Better Auth's
+  // defaults already hold sign-in/sign-up to 3 per 10 s and reset/verification
+  // mail to 3 a minute; on top of that an IP may create at most 10 accounts an
+  // hour, so nobody can mass-create accounts to farm the free-model allowance.
+  rateLimit: {
+    enabled: isProduction,
+    window: 60,
+    max: 200,
+    customRules: {
+      "/sign-up/email": { window: 60 * 60, max: 10 },
+    },
+  },
   advanced: {
     useSecureCookies: isProduction,
     ...(cookieDomain

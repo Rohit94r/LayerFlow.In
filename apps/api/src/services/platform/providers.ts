@@ -35,6 +35,7 @@ export const PROVIDER_LABELS: Record<PlatformProviderId, string> = {
   kimi: "Kimi (Moonshot AI)",
   openrouter: "OpenRouter",
   nvidia: "NVIDIA NIM",
+  ollama: "Ollama (self-hosted, free)",
 };
 
 /** Native-API providers ignore a base URL, so one cannot be set for them. */
@@ -52,6 +53,8 @@ function envKey(provider: PlatformProviderId): string | undefined {
     kimi: env.KIMI_API_KEY,
     openrouter: env.OPENROUTER_API_KEY,
     nvidia: env.NVIDIA_API_KEY,
+    // Ollama needs no key; a configured base URL is what turns the slot on.
+    ollama: env.OLLAMA_API_KEY || (env.OLLAMA_BASE_URL ? "ollama" : undefined),
   }[provider];
   return value?.trim() ? value.trim() : undefined;
 }
@@ -83,7 +86,20 @@ export interface PlatformKey {
   source: "db" | "env";
 }
 
+/** Ollama's endpoint when the admin row sets none: OLLAMA_BASE_URL. */
+function envBaseUrl(provider: PlatformProviderId): string | undefined {
+  if (provider !== "ollama") return undefined;
+  return getEnv().OLLAMA_BASE_URL?.trim().replace(/\/$/, "") || undefined;
+}
+
 async function keyFor(provider: PlatformProviderId, row: Row | undefined): Promise<PlatformKey | null> {
+  const key = await storedOrEnvKey(provider, row);
+  if (!key || key.baseUrl) return key;
+  const fallback = envBaseUrl(provider);
+  return fallback ? { ...key, baseUrl: fallback } : key;
+}
+
+async function storedOrEnvKey(provider: PlatformProviderId, row: Row | undefined): Promise<PlatformKey | null> {
   if (row?.ciphertext) {
     try {
       return {
@@ -97,6 +113,8 @@ async function keyFor(provider: PlatformProviderId, row: Row | undefined): Promi
     }
   }
   const fromEnv = envKey(provider);
+  // Ollama takes no key: an admin-set base URL alone turns the slot on.
+  if (!fromEnv && provider === "ollama" && row?.baseUrl) return { apiKey: "ollama", source: "env", baseUrl: row.baseUrl };
   if (!fromEnv) return null;
   return { apiKey: fromEnv, source: "env", ...(row?.baseUrl ? { baseUrl: row.baseUrl } : {}) };
 }
@@ -119,15 +137,22 @@ export async function listPlatformProviders(): Promise<PlatformProvider[]> {
   return PLATFORM_PROVIDER_IDS.map((provider) => {
     const row = rows.get(provider);
     const fromEnv = envKey(provider);
-    const source = row?.ciphertext ? "db" : fromEnv ? "env" : "none";
+    const source = row?.ciphertext
+      ? "db"
+      : fromEnv || (provider === "ollama" && row?.baseUrl)
+        ? "env"
+        : "none";
     return {
       provider,
       label: PROVIDER_LABELS[provider],
       source,
       enabled: row ? row.enabled : true,
-      baseUrl: row?.baseUrl ?? null,
-      keyHint: source === "db" ? (row?.keyHint ?? null) : source === "env" ? fromEnv!.slice(-4) : null,
-      notice: null,
+      baseUrl: row?.baseUrl ?? envBaseUrl(provider) ?? null,
+      keyHint: source === "db" ? (row?.keyHint ?? null) : source === "env" && fromEnv ? fromEnv.slice(-4) : null,
+      notice:
+        provider === "ollama"
+          ? "Free models: no dollar charge, limited by the daily free-token allowance (Settings). No API key needed, set the base URL."
+          : null,
       updatedAt: row?.updatedAt.toISOString() ?? null,
     };
   });
@@ -141,6 +166,11 @@ export async function upsertPlatformProvider(
 ): Promise<PlatformProvider> {
   if (body.baseUrl && NATIVE_API.has(provider)) {
     throw new AppError(400, "base_url_not_supported", `${PROVIDER_LABELS[provider]} does not take a base URL`);
+  }
+  // Keys travel to hosted providers, so they need TLS. Only self-hosted Ollama
+  // (on the VPS or a private network) may be reached over plain http.
+  if (body.baseUrl && provider !== "ollama" && !body.baseUrl.startsWith("https://")) {
+    throw new AppError(400, "base_url_not_https", "The base URL must start with https://");
   }
   const existing = (await loadRows()).get(provider);
   const now = new Date();

@@ -6,6 +6,7 @@ import { usageLedger } from "../../db/schema/cost";
 import { workspaces } from "../../db/schema/tenancy";
 import { AppError } from "../../middleware/app-error";
 import { getCurrentSubscription } from "../billing/dodo";
+import { assertFreeTokens, isFreeModel } from "./free-tier";
 import { getPlatformModel, isPriced, planAllows } from "./models";
 import { getPlatformSettings, planCapMicro } from "./settings";
 import { isWorkspaceOwnerSuspended } from "./suspension";
@@ -129,4 +130,44 @@ export async function assertManagedAccess(input: {
     );
   }
   return allowance;
+}
+
+/**
+ * Throws unless this workspace may call a free (self-hosted Ollama) model now:
+ * not paused, not suspended, the model enabled, and free tokens left today.
+ * No plan, trial or dollar allowance is needed (services/platform/free-tier).
+ */
+export async function assertFreeAccess(input: { workspaceId: string; model: string }): Promise<void> {
+  const settings = await getPlatformSettings();
+  if (settings.aiPaused) throw aiPausedError();
+  if (await isWorkspaceOwnerSuspended(input.workspaceId)) {
+    throw new AppError(403, "account_suspended", "This account is suspended.");
+  }
+  const model = await getPlatformModel(input.model);
+  if (!model || !isFreeModel(model) || !model.enabled) {
+    throw new AppError(403, "model_not_enabled", `"${input.model}" is not available as a free model.`);
+  }
+  await assertFreeTokens(input.workspaceId);
+}
+
+/**
+ * Gate for any call on a LayerFlow platform key: free models check the daily
+ * free-token allowance, every other model the managed (dollar) access rules.
+ * Returns which kind of call it is, so the caller reserves and settles with
+ * the right key source ("free" calls are never charged in dollars).
+ */
+export async function assertPlatformAccess(input: {
+  workspaceId: string;
+  provider: string;
+  model?: string;
+}): Promise<"free" | "platform"> {
+  if (input.model !== undefined) {
+    const model = await getPlatformModel(input.model);
+    if (model && isFreeModel(model) && model.provider === input.provider) {
+      await assertFreeAccess({ workspaceId: input.workspaceId, model: input.model });
+      return "free";
+    }
+  }
+  await assertManagedAccess(input);
+  return "platform";
 }

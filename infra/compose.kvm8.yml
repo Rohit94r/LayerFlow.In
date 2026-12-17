@@ -61,6 +61,11 @@ x-app: &app
   init: true
   logging: *logging
   networks: [edge, backend]
+  # Self-hosted Ollama on this VPS (free models): OLLAMA_BASE_URL=
+  # http://host.docker.internal:11434/v1, with Ollama listening on the docker
+  # bridge (OLLAMA_HOST=0.0.0.0 and a firewall that keeps 11434 off the internet).
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   volumes:
     - uploads:/app/.data/uploads
   depends_on:
@@ -139,6 +144,9 @@ services:
         condition: service_healthy
         required: false
     networks: [edge, backend]
+    # Same as x-app: lets the in-process API reach Ollama on the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     cpus: ${LF_WEB_CPUS:-1.0}
     mem_limit: ${LF_WEB_MEM:-2g}
     memswap_limit: ${LF_WEB_MEM:-2g} # = mem_limit: never swap (the swap is shared)

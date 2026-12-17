@@ -29,7 +29,8 @@ import { buildModelRequest, initialModelForm, type ModelFormState as FormState }
 /**
  * The priced model catalog. Users only see models that are enabled here
  * (and allowed by their plan); unpriced models are refused on platform keys,
- * so the price fields are required.
+ * so the price fields are required. Ollama models are the exception: they are
+ * free, limited by the daily free-token allowance, and their price is ignored.
  */
 export function AdminModels() {
   const { data, error, loading, reload } = useResource(adminService.listModels);
@@ -155,8 +156,16 @@ export function AdminModels() {
                     </p>
                   </TD>
                   <TD>{m.provider}</TD>
-                  <TD className="text-right tabular-nums">{formatMicroPrecise(m.inputPricePerMTokMicro)}</TD>
-                  <TD className="text-right tabular-nums">{formatMicroPrecise(m.outputPricePerMTokMicro)}</TD>
+                  {m.provider === "ollama" ? (
+                    <TD className="text-right text-emerald-500" colSpan={2}>
+                      free · token allowance
+                    </TD>
+                  ) : (
+                    <>
+                      <TD className="text-right tabular-nums">{formatMicroPrecise(m.inputPricePerMTokMicro)}</TD>
+                      <TD className="text-right tabular-nums">{formatMicroPrecise(m.outputPricePerMTokMicro)}</TD>
+                    </>
+                  )}
                   <TD className="text-right tabular-nums">{formatTokens(m.contextWindow)}</TD>
                   <TD>
                     <span className="flex flex-wrap gap-1">

@@ -323,6 +323,7 @@ export async function executeRun(input: ExecuteRunInput): Promise<ExecuteRunResu
 
   const providerReq: ChatCompletionRequest = {
     apiKey,
+    tenantId: input.workspaceId,
     ...(baseUrl ? { baseUrl } : {}),
     model,
     // Normalize RunMessage → ChatMessage so optional tool fields stay intact.

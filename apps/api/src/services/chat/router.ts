@@ -21,7 +21,7 @@ import { ownerUserId } from "../ai/providers/keys";
 import { generateTraceId } from "../ai/trace";
 import { enforceDemoLimit } from "../demo/demo-limits";
 import { estimateTokens } from "../intelligence/analyze";
-import { aiPausedError, assertManagedAccess } from "../platform/access";
+import { aiPausedError, assertPlatformAccess } from "../platform/access";
 import { getPlatformSettings } from "../platform/settings";
 import {
   computeModelCostMicro,
@@ -106,7 +106,8 @@ export interface ChatRunEvent {
 interface KeyPayload {
   keyId: string | null;
   keyHint: string;
-  source: "byok" | "platform";
+  /** "free" = a free hosted model on the platform key (token allowance, no charge). */
+  source: "byok" | "platform" | "free";
   apiKey: () => Promise<string>;
   baseUrl?: string;
 }
@@ -185,21 +186,34 @@ async function buildCandidates(
     // Otherwise the platform candidate is simply not offered — chat fails
     // over to the next allowed provider instead of erroring. BYOK candidates
     // above are never gated.
-    const allowed = await assertManagedAccess({ workspaceId, provider, model }).then(
-      () => true,
-      () => false,
-    );
-    if (allowed) {
+    const kind = await assertPlatformAccess({ workspaceId, provider, model }).catch(() => null);
+    if (kind) {
       candidates.push({
         keyId: null,
         keyHint: identity.keyHint,
-        source: "platform",
+        source: kind,
         apiKey: async () => platform.apiKey,
         ...(platform.baseUrl ? { baseUrl: platform.baseUrl } : {}),
       });
     }
   }
   return candidates;
+}
+
+/** Why a free model was not offered (allowance used up, free models off), if it is one. */
+async function freeModelRefusal(
+  workspaceId: string,
+  model: string,
+): Promise<{ status: number; code: string; message: string } | null> {
+  const { isFreeModel } = await import("../platform/free-tier");
+  if (!isFreeModel(await getPlatformModel(model))) return null;
+  const { assertFreeAccess } = await import("../platform/access");
+  try {
+    await assertFreeAccess({ workspaceId, model });
+    return null;
+  } catch (err) {
+    return err instanceof AppError ? { status: err.status, code: err.code, message: err.message } : null;
+  }
 }
 
 /**
@@ -237,6 +251,7 @@ async function runSingleCall(input: {
     model,
     messages,
     apiKey,
+    tenantId: input.workspaceId,
     ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
     maxTokens: MAX_CHAT_OUTPUT_TOKENS,
     temperature: defaultTemperature(provider),
@@ -417,7 +432,13 @@ export async function runChatMessage(input: {
 
   for (const choice of chain) {
     const candidates = await buildCandidates(workspaceId, choice.provider, choice.model);
-    if (candidates.length === 0) continue;
+    if (candidates.length === 0) {
+      // A free model refused for its daily allowance: say so, rather than a
+      // generic "no usable key", if no later model answers either.
+      const denied = await freeModelRefusal(workspaceId, choice.model);
+      if (denied && !lastError) lastError = denied;
+      continue;
+    }
 
     await input.onEvent({
       type: "start",

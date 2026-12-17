@@ -17,6 +17,7 @@ import {
 } from "../services/budgets/enforce";
 import { trackEvent } from "../services/analytics/posthog";
 import { db } from "../db/client";
+import { redis } from "../redis/client";
 import { gatewayLogs } from "../db/schema/gateway";
 import { requireApiKey } from "../middleware/api-key-auth";
 import { AppError } from "../middleware/app-error";
@@ -33,6 +34,9 @@ import {
   resolveAdapter,
 } from "../services/ai/providers";
 import { listAvailableModels } from "../services/platform/catalog";
+import { getManagedAllowance } from "../services/platform/access";
+import { getFreeTierStatus } from "../services/platform/free-tier";
+import { ensureGatewaySession, gatewaySessionRef, recordGatewayTurn } from "../services/terminal/gateway-sessions";
 import { computeModelCostMicro, getDefaultModelId, getPlatformModel, listPlatformModels } from "../services/platform/models";
 import { buildRunSavings, prepareRunCall } from "../services/savings/prepare";
 import { improvePrompt } from "../services/improve/improve";
@@ -52,6 +56,40 @@ export const gatewayRouter = new Hono<AppEnv>();
 
 gatewayRouter.use(requireApiKey);
 gatewayRouter.use(rateLimit({ requestsPerMinute: 60, scope: "gateway" }));
+// Per account, across all its keys: minting more keys does not multiply the
+// request budget.
+gatewayRouter.use(
+  rateLimit({ requestsPerMinute: 120, scope: "gateway-ws", keyFn: (c) => String(c.get("workspaceId") ?? "") }),
+);
+
+// A key's own daily request cap (set when the key is created), so a key handed
+// to a script or a teammate can be bounded.
+gatewayRouter.use("/chat/completions", async (c, next) => {
+  const cap = c.get("apiKeyDailyCap");
+  const keyId = c.get("apiKeyId");
+  if (cap != null && cap > 0 && keyId) {
+    const day = new Date().toISOString().slice(0, 10);
+    const key = `lf:key:daily:${keyId}:${day}`;
+    let count = 0;
+    try {
+      count = await redis.incr(key);
+      if (count === 1) await redis.expire(key, 2 * 24 * 60 * 60);
+    } catch {
+      count = 0; // the per-minute limiters still apply (and fail closed in production)
+    }
+    if (count > cap) {
+      const now = new Date();
+      const reset = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+      throw new AppError(
+        429,
+        "key_daily_cap_reached",
+        `This API key has used its ${cap} requests for today.`,
+        Math.ceil((reset - now.getTime()) / 1000),
+      );
+    }
+  }
+  await next();
+});
 
 // Paused keys are rejected up-front so even cache-hit requests don't slip
 // through while a key is kill-switched.
@@ -103,7 +141,7 @@ function providerFromHeader(header: string | undefined): Provider | null {
 
 function setKeyModeHeaders(
   c: { header: (k: string, v: string) => void },
-  source: "direct" | "byok" | "platform",
+  source: "direct" | "byok" | "platform" | "free",
   demo?: { remainingUser: number; remainingGlobal: number } | null,
 ): void {
   c.header("x-lf-key-mode", source);
@@ -265,6 +303,42 @@ gatewayRouter.post("/chat/completions", async (c) => {
     (projectRef ? await resolveGatewayProject(workspaceId, projectRef) : null) ??
     c.get("apiKeyProjectId") ??
     null;
+  // Terminal history: a client that names its session (lf sends
+  // x-opencode-session-id) gets the session kept as a thread beside web chat,
+  // with its own job so the whole session is one cost total.
+  const sessionRef = gatewaySessionRef((name) => c.req.header(name));
+  const gatewaySession = sessionRef
+    ? await ensureGatewaySession({
+        workspaceId,
+        ...(apiKeyId ? { apiKeyId } : {}),
+        projectId,
+        sessionRef: sessionRef.sessionRef,
+        parentRef: sessionRef.parentRef,
+        client: sessionRef.client,
+        model: body.model,
+      })
+    : null;
+  if (!jobId && gatewaySession?.jobId) jobId = gatewaySession.jobId;
+  // Awaited before the response finishes, so the next call in the same session
+  // sees this turn (no duplicate prompts). Never throws.
+  const recordTurn = async (result: ChatCompletionResult, costMicroCharged: number) => {
+    if (!gatewaySession) return;
+    await recordGatewayTurn({
+      session: gatewaySession,
+      requestMessages: body.messages as Array<{ role?: unknown; content?: unknown }>,
+      reply: {
+        content: result.content ?? null,
+        toolNames: (result.tool_calls ?? []).map((tc) => tc.function?.name).filter(Boolean),
+      },
+      model,
+      provider,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      costMicro: costMicroCharged,
+      latencyMs: Date.now() - started,
+    });
+  };
+
   const rawMessages = toChatMessages(body.messages);
   const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
 
@@ -389,6 +463,16 @@ gatewayRouter.post("/chat/completions", async (c) => {
   });
   const apiKey = keyInfo.apiKey;
   const managed = keyInfo.source === "platform";
+  // Free hosted model: tell the client how much of today's allowance is left
+  // (before this call; the response's usage says what this call took).
+  const freeTier = keyInfo.source === "free" ? await getFreeTierStatus(workspaceId) : null;
+  const freeHeaders: Record<string, string> = freeTier
+    ? {
+        "x-lf-free-tokens-limit": String(freeTier.limitTokens),
+        "x-lf-free-tokens-remaining": String(freeTier.remainingTokens),
+        "x-lf-free-tokens-reset": freeTier.resetsAt,
+      }
+    : {};
   const estInputTokens = estimateInputTokens(messages);
   const estimateMicro = await costMicro(model, estInputTokens, maxTokens ?? 512);
 
@@ -464,6 +548,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
     model,
     messages,
     apiKey,
+    tenantId: workspaceId,
     ...(keyInfo.baseUrl ? { baseUrl: keyInfo.baseUrl } : {}),
     ...(maxTokens != null ? { maxTokens } : {}),
     // Sampling and tool controls the client sent (OpenAI-compatible clients such as lf rely on them).
@@ -578,6 +663,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
               });
             }
             settled = true;
+            await recordTurn(result, keyInfo.source === "free" ? 0 : actualMicro);
 
             trackGatewayRequest({
               workspaceId,
@@ -702,6 +788,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
           "X-Accel-Buffering": "no",
           "x-layerflow-cache": "miss",
           "x-lf-key-mode": keyInfo.source,
+          ...freeHeaders,
           ...(keyInfo.demo
             ? {
                 "x-lf-demo-remaining-user": String(keyInfo.demo.remainingUser),
@@ -742,6 +829,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
         if (unused > 0) await releaseJobBudget(jobId, unused);
       }
     }
+    await recordTurn(result, keyInfo.source === "free" ? 0 : actualMicro);
 
     trackGatewayRequest({
       workspaceId,
@@ -801,6 +889,7 @@ gatewayRouter.post("/chat/completions", async (c) => {
 
     c.header("x-layerflow-cache", "miss");
     setKeyModeHeaders(c, keyInfo.source, keyInfo.demo ?? null);
+    for (const [k, v] of Object.entries(freeHeaders)) c.header(k, v);
     setSavingsHeaders(c, savings);
     return c.json(completion);
   } catch (err) {
@@ -855,9 +944,11 @@ gatewayRouter.post("/improve", async (c) => {
 gatewayRouter.get("/usage", async (c) => {
   const workspaceId = c.get("workspaceId");
 
-  const [budget, subscription] = await Promise.all([
+  const [budget, subscription, allowance, free] = await Promise.all([
     buildCurrentBudgetResponse(workspaceId),
     getCurrentSubscription(workspaceId),
+    getManagedAllowance(workspaceId),
+    getFreeTierStatus(workspaceId),
   ]);
 
   return c.json({
@@ -873,6 +964,19 @@ gatewayRouter.get("/usage", async (c) => {
       plan: subscription.plan,
       active: subscription.active,
       currentPeriodEnd: subscription.currentPeriodEnd,
+    },
+    /** LayerFlow-paid models this month (plan cap + trial credit), micro-dollars. */
+    managed: {
+      allowanceMicro: allowance.allowanceMicro,
+      planCapMicro: allowance.planCapMicro,
+      trialRemainingMicro: allowance.trialRemainingMicro,
+    },
+    /** Free hosted models today: tokens, not dollars. */
+    free: {
+      limitTokens: free.limitTokens,
+      usedTokens: free.usedTokens,
+      remainingTokens: free.remainingTokens,
+      resetsAt: free.resetsAt,
     },
   });
 });

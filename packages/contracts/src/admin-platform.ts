@@ -24,6 +24,7 @@ export const PLATFORM_PROVIDER_IDS = [
   "kimi",
   "openrouter",
   "nvidia",
+  "ollama",
 ] as const;
 export const platformProviderIdSchema = z.enum(PLATFORM_PROVIDER_IDS);
 export type PlatformProviderId = z.infer<typeof platformProviderIdSchema>;
@@ -54,7 +55,8 @@ export type ListPlatformProvidersResponse = z.infer<typeof listPlatformProviders
 /** PUT /api/admin/platform/providers/:provider — omit apiKey to keep the stored one. */
 export const upsertPlatformProviderRequestSchema = z.object({
   apiKey: z.string().min(8).max(500).optional(),
-  baseUrl: z.string().url().startsWith("https://").nullable().optional(),
+  /** https:// for hosted providers; Ollama (self-hosted, private network) may use http://. */
+  baseUrl: z.string().url().regex(/^https?:\/\//).nullable().optional(),
   enabled: z.boolean().optional(),
 });
 export type UpsertPlatformProviderRequest = z.infer<typeof upsertPlatformProviderRequestSchema>;
@@ -133,6 +135,11 @@ export const platformSettingsSchema = z.object({
   aiPaused: z.boolean(),
   /** Kill switch: the worker skips all agent runs and schedules. */
   agentsPaused: z.boolean(),
+  /**
+   * Free hosted models (self-hosted Ollama): tokens (input + output) each
+   * account may use per UTC day. No dollar charge. 0 turns free models off.
+   */
+  freeTokensPerDay: z.number().int().min(0).max(100_000_000),
   /** New accounts must verify their email before using the product. */
   requireEmailVerification: z.boolean(),
 });

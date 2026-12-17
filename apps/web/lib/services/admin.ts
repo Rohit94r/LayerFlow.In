@@ -101,6 +101,11 @@ export const adminService = {
 
   /** Omit `apiKey` to keep the stored key. The key is never sent back. */
   upsertProvider: async (provider: PlatformProviderId, body: UpsertPlatformProviderRequest): Promise<void> => {
+    // Keys travel to hosted providers, so they need TLS; only self-hosted
+    // Ollama may use plain http (the server enforces the same rule).
+    if (body.baseUrl && provider !== "ollama" && !body.baseUrl.startsWith("https://")) {
+      throw new Error("The base URL must start with https://");
+    }
     await apiFetch(`/api/admin/platform/providers/${enc(provider)}`, {
       method: "PUT",
       body: upsertPlatformProviderRequestSchema.parse(body),
@@ -118,6 +123,10 @@ export const adminService = {
       { method: "POST" },
       testPlatformProviderResponseSchema,
     ),
+
+  /** Ollama only: add every model the server reports as a free model. */
+  importOllamaModels: (): Promise<{ added: string[]; total: number }> =>
+    apiFetch("/api/admin/platform/providers/ollama/import", { method: "POST" }),
 
   // ── models ─────────────────────────────────────────────────
   listModels: (): Promise<ListPlatformModelsResponse> =>

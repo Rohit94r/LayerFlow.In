@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field, Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/ui/error-state";
 import { modelService } from "@/lib/services/models";
+import { FreeAllowance } from "@/components/features/usage/free-allowance";
 import { getGatewayBaseUrl } from "@/lib/api/config";
 import { PROVIDER_LABELS, timeAgo } from "@/lib/data/providers";
 import type { PlatformKey, ProviderKey } from "@/lib/types";
@@ -40,6 +41,8 @@ export default function KeysPage() {
         title="API Keys"
         description="Two kinds of keys: platform keys let the CLI talk to LayerFlow's hosted gateway (like opencode), and private own keys bring your own provider accounts."
       />
+
+      <FreeAllowance />
 
       <QuickStart gateway={getGatewayBaseUrl()} />
 
@@ -90,14 +93,14 @@ function QuickStart({ gateway }: { gateway: string }) {
     `  -H "Authorization: Bearer lf_live_YOUR_KEY" \\`,
     `  -H "Content-Type: application/json" \\`,
     `  -H "x-lf-project: my-app" \\`,
-    `  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Say ready"}],"max_tokens":16}'`,
+    `  -d '{"model":"default","messages":[{"role":"user","content":"Say ready"}],"max_tokens":16}'`,
   ].join("\n");
 
   const python = [
     `from openai import OpenAI`,
     `client = OpenAI(base_url="${gateway}", api_key="lf_live_YOUR_KEY")`,
     `reply = client.chat.completions.create(`,
-    `    model="gpt-4o-mini",`,
+    `    model="default",  # or any id from GET /v1/models`,
     `    messages=[{"role": "user", "content": "Say ready"}],`,
     `)`,
     `print(reply.choices[0].message.content)`,
@@ -279,12 +282,14 @@ function PlatformKeysPanel() {
           Authorization: `Bearer ${created.secret}`,
         },
         body: JSON.stringify({
-          model: "gpt-4o-mini",
+          // "default" is the operator's default model, so the test works on any setup.
+          model: "default",
           messages: [{ role: "user", content: "ping" }],
           max_tokens: 16,
         }),
       });
-      const keyMode = res.headers.get("x-lf-key-mode") ?? "unknown";
+      const freeLeft = res.headers.get("x-lf-free-tokens-remaining");
+      const keyMode = `${res.headers.get("x-lf-key-mode") ?? "unknown"}${freeLeft ? ` · ${Number(freeLeft).toLocaleString("en-US")} free tokens left` : ""}`;
       let detail = "";
       try {
         const body = (await res.json()) as {
@@ -401,8 +406,11 @@ function PlatformKeysPanel() {
               <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">
                 irm https://layerflow.dev/install.ps1 | iex
               </code>
-              {" · "}
-              <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">lf auth login layerflow</code>
+              {" · then run "}
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">lf</code>
+              {", type "}
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">/connect</code>
+              {", pick LayerFlow and paste the key."}
             </p>
           </div>
         ) : null}

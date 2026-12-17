@@ -32,7 +32,8 @@ export const modelCatalogEntrySchema = z.object({
   /** The operator's default model (used when a request names none). */
   isDefault: z.boolean().optional(),
   /** How the workspace reaches it: its own key, or LayerFlow's managed key. */
-  via: z.enum(["byok", "platform"]).optional(),
+  /** "free" = a free hosted model, limited by the daily free-token allowance. */
+  via: z.enum(["byok", "platform", "free"]).optional(),
 });
 
 export type ModelCatalogEntry = z.infer<typeof modelCatalogEntrySchema>;

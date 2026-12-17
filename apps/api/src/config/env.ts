@@ -56,6 +56,30 @@ export const envSchema = z.object({
   /** xAI (Grok). */
   /** NVIDIA NIM (build.nvidia.com): OpenAI-compatible at integrate.api.nvidia.com. */
   NVIDIA_API_KEY: z.string().optional(),
+  /**
+   * Self-hosted Ollama (OpenAI-compatible /v1). Its models are LayerFlow's free
+   * models: no dollar charge, limited by the daily free-token allowance.
+   * Example: http://ollama:11434/v1 on the compose network, or
+   * http://host.docker.internal:11434/v1 for Ollama on the VPS host.
+   */
+  OLLAMA_BASE_URL: z.url().optional(),
+  /** Only when the Ollama endpoint sits behind a proxy that wants a bearer token. */
+  OLLAMA_API_KEY: z.string().optional(),
+  /**
+   * Load guards for the free (Ollama) models, so one user or a flood of
+   * requests cannot take the box down. Generations running at once across
+   * everyone; a request waits up to FREE_QUEUE_WAIT_SECONDS for a slot, then
+   * gets 503 free_models_busy with Retry-After.
+   */
+  FREE_MAX_CONCURRENT: z.coerce.number().int().min(1).max(256).default(4),
+  /** Free generations one workspace may run at once (429 beyond it). */
+  FREE_MAX_CONCURRENT_PER_ACCOUNT: z.coerce.number().int().min(1).max(64).default(2),
+  /** Free requests one workspace may start per minute (429 beyond it). */
+  FREE_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(20),
+  /** Longest free reply, in tokens; a larger max_tokens is lowered to this. */
+  FREE_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(64).max(65_536).default(4096),
+  /** How long a free request waits for a free slot before 503. */
+  FREE_QUEUE_WAIT_SECONDS: z.coerce.number().int().min(0).max(120).default(15),
   XAI_API_KEY: z.string().optional(),
   XAI_MODEL: z.string().optional(),
   /** OpenRouter — OpenAI-compatible router for many vendors. */

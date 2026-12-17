@@ -24,6 +24,7 @@ export const DEFAULT_PLATFORM_SETTINGS: Omit<PlatformSettings, "requireEmailVeri
   trialCreditMicro: 500_000,
   aiPaused: false,
   agentsPaused: false,
+  freeTokensPerDay: 250_000,
 };
 
 /** Read straight from process.env: the variable belongs to the auth stream's schema. */
@@ -52,6 +53,7 @@ function fromRow(row: Row | undefined): PlatformSettings {
     trialCreditMicro: row.trialCreditMicro,
     aiPaused: row.aiPaused,
     agentsPaused: row.agentsPaused,
+    freeTokensPerDay: row.freeTokensPerDay,
     requireEmailVerification: requireEmailVerification(),
   };
 }
@@ -100,6 +102,7 @@ export async function updatePlatformSettings(
     trialCreditMicro: next.trialCreditMicro,
     aiPaused: next.aiPaused,
     agentsPaused: next.agentsPaused,
+    freeTokensPerDay: next.freeTokensPerDay,
     updatedAt: new Date(),
     updatedBy,
   };

@@ -65,7 +65,7 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
   const [editing, setEditing] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(p.baseUrl ?? "");
-  const [busy, setBusy] = useState<"save" | "toggle" | "test" | "delete" | null>(null);
+  const [busy, setBusy] = useState<"save" | "toggle" | "test" | "delete" | "import" | null>(null);
   const [status, setStatus] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [test, setTest] = useState<TestPlatformProviderResponse | null>(null);
   const [confirm, setConfirm] = useState<"enable" | "delete" | null>(null);
@@ -87,12 +87,13 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
       setStatus({ tone: "error", text: "That key looks too short." });
       return;
     }
-    if (!key && p.source === "none") {
-      setStatus({ tone: "error", text: "Paste the provider's API key." });
+    const ollama = p.provider === "ollama";
+    if (!key && p.source === "none" && !(ollama && url)) {
+      setStatus({ tone: "error", text: ollama ? "Set the Ollama base URL, e.g. http://host.docker.internal:11434/v1" : "Paste the provider's API key." });
       return;
     }
-    if (url && !/^https:\/\/[^\s/]+/i.test(url)) {
-      setStatus({ tone: "error", text: "The base URL must start with https://" });
+    if (url && !(ollama ? /^https?:\/\/[^\s/]+/i : /^https:\/\/[^\s/]+/i).test(url)) {
+      setStatus({ tone: "error", text: ollama ? "The base URL must start with http:// or https://" : "The base URL must start with https://" });
       return;
     }
     setBusy("save");
@@ -125,6 +126,25 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
       onChanged();
     } catch (err) {
       setStatus({ tone: "error", text: adminErrorMessage(err, "Could not change the provider.") });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function importModels() {
+    setBusy("import");
+    setStatus(null);
+    try {
+      const res = await adminService.importOllamaModels();
+      setStatus({
+        tone: "success",
+        text:
+          res.added.length > 0
+            ? `Added ${res.added.length} free model${res.added.length === 1 ? "" : "s"}: ${res.added.join(", ")}. Edit them in Models.`
+            : `No new models (${res.total} already listed).`,
+      });
+    } catch (err) {
+      setStatus({ tone: "error", text: adminErrorMessage(err, "Could not import the models.") });
     } finally {
       setBusy(null);
     }
@@ -215,8 +235,14 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
           {editing ? (
             <form onSubmit={save} className="space-y-3 rounded-xl border border-dashed border-border p-3" aria-label={`${p.label} key`}>
               <Field
-                label={p.source === "none" ? "API key" : "New API key"}
-                hint={p.source === "none" ? "Stored encrypted. Never shown again." : "Leave blank to keep the current key."}
+                label={p.provider === "ollama" ? "API key (optional)" : p.source === "none" ? "API key" : "New API key"}
+                hint={
+                  p.provider === "ollama"
+                    ? "Ollama needs none. Only for a proxy in front of it that wants a bearer token."
+                    : p.source === "none"
+                      ? "Stored encrypted. Never shown again."
+                      : "Leave blank to keep the current key."
+                }
               >
                 <Input
                   type="password"
@@ -228,14 +254,21 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
                   autoFocus
                 />
               </Field>
-              <Field label="Base URL (optional)" hint="OpenAI-compatible endpoint, https only. Blank uses the provider default.">
+              <Field
+                label={p.provider === "ollama" ? "Base URL" : "Base URL (optional)"}
+                hint={
+                  p.provider === "ollama"
+                    ? "Ollama's OpenAI-compatible endpoint, ending in /v1. http is fine on the VPS or a private network."
+                    : "OpenAI-compatible endpoint, https only. Blank uses the provider default."
+                }
+              >
                 <Input
                   type="url"
                   inputMode="url"
                   spellCheck={false}
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://"
+                  placeholder={p.provider === "ollama" ? "http://host.docker.internal:11434/v1" : "https://"}
                 />
               </Field>
               <div className="flex justify-end gap-2">
@@ -280,7 +313,13 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {!editing ? (
               <Button size="sm" variant={p.source === "none" ? "primary" : "outline"} icon={<KeyRound className="h-3.5 w-3.5" />} onClick={openEditor}>
-                {p.source === "none" ? "Add key" : p.source === "env" ? "Override key" : "Replace key"}
+                {p.provider === "ollama"
+                  ? "Set up"
+                  : p.source === "none"
+                    ? "Add key"
+                    : p.source === "env"
+                      ? "Override key"
+                      : "Replace key"}
               </Button>
             ) : null}
             <Button
@@ -292,6 +331,18 @@ function ProviderCard({ provider: p, onChanged }: { provider: PlatformProvider; 
             >
               Test
             </Button>
+            {p.provider === "ollama" ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void importModels()}
+                disabled={busy !== null || p.source === "none"}
+                icon={busy === "import" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : undefined}
+                title="Add every model this Ollama server has as a free model"
+              >
+                Import models
+              </Button>
+            ) : null}
             {p.source === "db" ? (
               <Button
                 size="sm"

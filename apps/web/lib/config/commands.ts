@@ -25,7 +25,7 @@ export const COMMANDS: CommandItem[] = [
     href: "/terminal",
   },
   { id: "agents", label: "Agents", hint: "Scheduled developer agents", keywords: ["runs", "monitor", "automation"], href: "/agents" },
-  { id: "activity", label: "Activity", hint: "Jobs, sessions and history", keywords: ["jobs", "timeline", "history", "ledger", "prompts"], href: "/history" },
+  { id: "activity", label: "History", hint: "Chat, terminal and agent history", keywords: ["jobs", "timeline", "history", "ledger", "prompts"], href: "/history" },
   { id: "usage", label: "Usage", hint: "Spend, budgets and limits", keywords: ["costs", "spend", "budget"], href: "/costs" },
   { id: "billing", label: "Plan & billing", hint: "Plan and invoices", keywords: ["plan", "invoice", "pay", "subscription"], href: "/billing" },
   { id: "settings", label: "Settings", hint: "Profile and preferences", keywords: ["profile", "preferences", "account"], href: "/settings" },

@@ -20,6 +20,7 @@ export const DEFAULT_TEMPERATURE: Record<Provider, number> = {
   kimi: 0.7,
   openrouter: 0.7,
   nvidia: 0.7,
+  ollama: 0.7,
 };
 
 export function defaultTemperature(provider: Provider): number {
@@ -64,6 +65,9 @@ const SYSTEM_PROMPTS: Record<Provider, string> = {
   nvidia:
     "You are the AI assistant the user selected through NVIDIA NIM for LayerFlow. Match the best practices " +
     "of the model you are: clear, structured Markdown, direct answers, and no claim of a different identity.",
+  ollama:
+    "You are an open-weight model hosted by LayerFlow. Give clear, structured Markdown and direct answers, " +
+    "and make no claim of a different identity.",
 };
 
 /**

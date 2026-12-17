@@ -99,14 +99,13 @@ async function createSession(c: Context<AppEnv>) {
   return c.json(response, 201);
 }
 
-/** Project chats land on the project's Activity feed. */
+/** Every chat lands on the workspace Activity feed (and its project's, when it has one). */
 async function recordChatActivity(
   workspaceId: string,
   userId: string,
   session: { id: string; title: string; projectId: string | null },
   kind: "new" | "rescue",
 ): Promise<void> {
-  if (!session.projectId) return;
   await recordActivity({
     workspaceId,
     userId: userId || undefined,

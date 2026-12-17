@@ -7,6 +7,7 @@ import { groqAdapter } from "./groq";
 import { kimiAdapter } from "./kimi";
 import { openaiAdapter } from "./openai";
 import { nvidiaAdapter } from "./nvidia";
+import { ollamaAdapter } from "./ollama";
 import { openrouterAdapter } from "./openrouter";
 import { xaiAdapter } from "./xai";
 import type { ProviderAdapter } from "./types";
@@ -39,6 +40,7 @@ const ADAPTERS: Record<Provider, ProviderAdapter> = {
   kimi: kimiAdapter,
   openrouter: openrouterAdapter,
   nvidia: nvidiaAdapter,
+  ollama: ollamaAdapter,
 };
 
 /** Resolve the adapter for a known provider name. */
@@ -86,6 +88,7 @@ export function resetAdapterForTests(provider: Provider): void {
     kimi: kimiAdapter,
     openrouter: openrouterAdapter,
   nvidia: nvidiaAdapter,
+    ollama: ollamaAdapter,
   };
   ADAPTERS[provider] = originals[provider];
 }

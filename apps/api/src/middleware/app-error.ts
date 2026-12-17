@@ -11,6 +11,8 @@ export class AppError extends Error {
     public status: ContentfulStatusCode,
     public code: string,
     message: string,
+    /** Seconds the client should wait before retrying (sent as Retry-After). */
+    public retryAfterSec?: number,
   ) {
     super(message);
   }
@@ -26,6 +28,7 @@ export function handleError(err: Error, c: Context) {
   const requestId = c.get("requestId") as string | undefined;
 
   if (err instanceof AppError) {
+    if (err.retryAfterSec) c.header("Retry-After", String(Math.max(1, Math.ceil(err.retryAfterSec))));
     return c.json(errorBody(err.code, err.message), err.status);
   }
   if (err instanceof ZodError) {

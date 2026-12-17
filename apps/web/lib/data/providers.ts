@@ -96,6 +96,7 @@ const REGISTRY_PROVIDER_LABELS: Record<RegistryProvider, string> = {
   kimi: "Moonshot",
   openrouter: "OpenRouter",
   nvidia: "NVIDIA",
+  ollama: "LayerFlow (free)",
 };
 
 /** Relative-speed heuristic per host (Groq is the speed king). */
@@ -109,6 +110,7 @@ const PROVIDER_SPEED: Record<RegistryProvider, number> = {
   anthropic: 4,
   openrouter: 5,
   nvidia: 7,
+  ollama: 4,
 };
 
 const BEST_FOR: Record<string, string> = {

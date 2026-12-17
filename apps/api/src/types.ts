@@ -11,5 +11,7 @@ export type AppEnv = {
     apiKeyId?: string;
     /** Optional project binding from the API key. */
     apiKeyProjectId?: string | null;
+    /** Requests per UTC day this API key may make (null = no per-key cap). */
+    apiKeyDailyCap?: number | null;
   };
 };

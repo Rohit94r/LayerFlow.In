@@ -56,11 +56,11 @@ export const chatService = {
     ),
 
   /** Server-component variant — forwards the session cookie (same-origin API). */
-  listServer: async (opts: { limit?: number } = {}): Promise<ListChatSessionsResponse> => {
+  listServer: async (opts: { limit?: number; origin?: "web" | "cli" } = {}): Promise<ListChatSessionsResponse> => {
     const headers = await getServerCookieHeader();
     return apiFetch<ListChatSessionsResponse>(
       "/api/chat",
-      { query: { limit: opts.limit }, ...(headers.Cookie ? { headers } : {}) },
+      { query: { limit: opts.limit, origin: opts.origin }, ...(headers.Cookie ? { headers } : {}) },
       listChatSessionsResponseSchema,
     );
   },

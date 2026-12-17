@@ -4,7 +4,10 @@ import type { AppEnv } from "../types";
 import { mcpRouter } from "../mcp/server";
 import { mcpClientRouter } from "./mcp/servers";
 import { agentResultsRouter } from "./agents/results";
+import { rateLimit } from "../middleware/rate-limit";
+import { clientIp } from "../middleware/client-ip";
 import { budgetsRouter } from "./budgets/budgets";
+import { historyRouter } from "./history/history";
 import { savingsRouter, usageRouter } from "./budgets/usage";
 import { promptCloneRouter } from "./prompts/clone";
 import { reportsRouter } from "./report/report";
@@ -67,6 +70,21 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   // V1 GW: suspended accounts get 403 on every route below (Better Auth's
   // /api/auth/* is answered earlier, so sign-in/out still work).
   app.use("/api/*", refuseSuspended);
+  // Flood guard in front of key checks: one client IP cannot hammer the
+  // gateway (or guess keys) faster than this, whatever keys it holds. Skipped
+  // when the proxy did not say who the client is, so users are never lumped
+  // into one shared bucket.
+  app.use(
+    "/v1/*",
+    rateLimit({
+      requestsPerMinute: 300,
+      scope: "gateway-ip",
+      keyFn: (c) => {
+        const ip = clientIp(c);
+        return ip === "unknown" ? "" : ip;
+      },
+    }),
+  );
   app.use("/v1/*", refuseSuspended);
   // Deferred features (PRODUCT-V1 §2): 404 unless FEATURE_TEAM /
   // FEATURE_PROMPT_LIBRARY is on. Data stays; a pending invitation can still
@@ -118,6 +136,7 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   app.route("/api/integrations/github", githubIntegrationRouter);
   app.route("/api/folders", foldersRouter);
   app.route("/api/activity", activityRouter);
+  app.route("/api/history", historyRouter);
   app.route("/api/prompts", promptsRouter);
   app.route("/api/prompts", promptCloneRouter);
   app.route("/api/sessions", sessionsRouter);

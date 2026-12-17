@@ -330,6 +330,13 @@
       "when": 1792459213000,
       "tag": "0046_telemetry",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1792459214000,
+      "tag": "0047_free_tier",
+      "breakpoints": true
     }
   ]
 }

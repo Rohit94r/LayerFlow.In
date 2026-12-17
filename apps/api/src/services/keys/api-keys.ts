@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { ApiKey, CreateApiKeyRequest } from "@layerflow/contracts";
 import { db } from "../../db/client";
 import { apiKeys } from "../../db/schema/gateway";
@@ -20,12 +20,29 @@ function toApiKeyDto(row: typeof apiKeys.$inferSelect): ApiKey {
   };
 }
 
+/** Live (unrevoked) API keys one workspace may hold, device sign-ins included. */
+export const MAX_ACTIVE_KEYS = 25;
+
 export async function createWorkspaceApiKey(
   workspaceId: string,
   body: CreateApiKeyRequest,
   /** The user minting the key; devices polling with it are theirs (D3). */
   createdByUserId: string | null = null,
 ): Promise<{ key: ApiKey; secret: string }> {
+  // A bound on live keys per workspace: every key is another 60/min budget at
+  // the per-key limiter, and a leaked list of hundreds is unmanageable.
+  const [{ n } = { n: 0 }] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.workspaceId, workspaceId), isNull(apiKeys.revokedAt)));
+  if (Number(n) >= MAX_ACTIVE_KEYS) {
+    throw new AppError(
+      409,
+      "too_many_keys",
+      `This workspace already has ${MAX_ACTIVE_KEYS} active API keys. Revoke one you no longer use first.`,
+    );
+  }
+
   const { secret, prefix } = generateApiKey();
   const [row] = await db
     .insert(apiKeys)

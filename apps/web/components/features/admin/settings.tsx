@@ -50,6 +50,7 @@ export function AdminSettings() {
 
 function SettingsForm({ settings, onSaved }: { settings: PlatformSettings; onSaved: () => void }) {
   const [form, setForm] = useState(() => toForm(settings));
+  const [freeTokens, setFreeTokens] = useState(() => String(settings.freeTokensPerDay));
   const [busy, setBusy] = useState<"caps" | "switch" | null>(null);
   const [status, setStatus] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [pending, setPending] = useState<{ key: "aiPaused" | "agentsPaused"; value: boolean } | null>(null);
@@ -67,6 +68,11 @@ function SettingsForm({ settings, onSaved }: { settings: PlatformSettings; onSav
       return;
     }
     const v = parsed as Record<MoneyKey, number>;
+    const freeTokensPerDay = Number(freeTokens.replace(/[,_\s]/g, ""));
+    if (!Number.isInteger(freeTokensPerDay) || freeTokensPerDay < 0) {
+      setStatus({ tone: "error", text: "Free tokens per day must be a whole number of 0 or more." });
+      return;
+    }
     if (v.daily > v.monthly) {
       setStatus({ tone: "error", text: "The daily cap cannot be higher than the monthly cap." });
       return;
@@ -76,6 +82,7 @@ function SettingsForm({ settings, onSaved }: { settings: PlatformSettings; onSav
       globalMonthlyCapMicro: v.monthly,
       planMonthlyCapMicro: { free: v.free, pro: v.pro, max: v.max, team: v.team },
       trialCreditMicro: v.trial,
+      freeTokensPerDay,
     };
     setBusy("caps");
     setStatus(null);
@@ -189,6 +196,15 @@ function SettingsForm({ settings, onSaved }: { settings: PlatformSettings; onSav
               <legend className="mb-2 text-xs font-semibold uppercase tracking-widest text-faint">New accounts</legend>
               <Field label="Trial credit ($)" hint="One-time managed credit for a new verified account on the free plan.">
                 <Input inputMode="decimal" value={form.trial} onChange={set("trial")} />
+              </Field>
+            </fieldset>
+            <fieldset className="grid gap-3 sm:grid-cols-2">
+              <legend className="mb-2 text-xs font-semibold uppercase tracking-widest text-faint">Free models (Ollama)</legend>
+              <Field
+                label="Free tokens per account, per day"
+                hint="Input + output tokens on free (self-hosted Ollama) models. No dollar charge, any plan. 0 turns free models off."
+              >
+                <Input inputMode="numeric" value={freeTokens} onChange={(e) => setFreeTokens(e.target.value)} />
               </Field>
             </fieldset>
             <div className="flex items-center gap-3">

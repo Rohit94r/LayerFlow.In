@@ -20,6 +20,7 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   kimi: "Moonshot",
   openrouter: "OpenRouter",
   nvidia: "NVIDIA",
+  ollama: "LayerFlow (free)",
 };
 
 export const PROVIDER_BADGE_COLOR: Record<Provider, string> = {
@@ -32,6 +33,7 @@ export const PROVIDER_BADGE_COLOR: Record<Provider, string> = {
   kimi: "bg-amber-500",
   openrouter: "bg-purple-500",
   nvidia: "bg-lime-600",
+  ollama: "bg-orange-500",
 };
 
 export interface PriceRow {

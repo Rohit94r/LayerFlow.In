@@ -12,6 +12,7 @@ const settings = {
   trialCreditMicro: 250_000,
   aiPaused: false,
   agentsPaused: false,
+  freeTokensPerDay: 250_000,
   requireEmailVerification: true,
 };
 
@@ -69,6 +70,12 @@ describe("adminService", () => {
       adminService.upsertProvider("openai", { baseUrl: "http://internal.local/v1" }),
     ).rejects.toThrow();
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("lets only self-hosted Ollama use a plain http base URL", async () => {
+    const fn = mockFetch(new Response(null, { status: 200 }));
+    await adminService.upsertProvider("ollama", { baseUrl: "http://host.docker.internal:11434/v1" });
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("URL-encodes model ids that contain slashes", async () => {

@@ -5,7 +5,7 @@ import { providerKeys } from "../../../db/schema/gateway";
 import { AppError } from "../../../middleware/app-error";
 import { decryptSecret } from "../../../services/crypto";
 import { enforceDemoLimit, type DemoLimitInfo } from "../../demo/demo-limits";
-import { assertManagedAccess } from "../../platform/access";
+import { assertPlatformAccess } from "../../platform/access";
 import { resolvePlatformKey } from "../../platform/providers";
 import { workspaces } from "../../../db/schema/tenancy";
 
@@ -18,8 +18,10 @@ import { workspaces } from "../../../db/schema/tenancy";
  *   - byok     → the workspace's own key, encrypted at rest in the vault.
  *   - platform → LayerFlow's managed key (admin panel, env fallback): plan-
  *                gated, demo-capped and hard-capped per plan and globally.
+ *   - free     → a free hosted model (self-hosted Ollama): no dollar charge,
+ *                limited by the account's daily free-token allowance.
  */
-export type KeySource = "direct" | "byok" | "platform";
+export type KeySource = "direct" | "byok" | "platform" | "free";
 
 export interface ResolvedProviderKey {
   apiKey: string;
@@ -83,11 +85,19 @@ export async function resolveProviderApiKey(
 
   const platform = await resolvePlatformKey(provider);
   if (platform) {
-    await assertManagedAccess({
+    const kind = await assertPlatformAccess({
       workspaceId,
       provider,
       ...(opts?.model !== undefined ? { model: opts.model } : {}),
     });
+    if (kind === "free") {
+      // Free models are limited by tokens per day, not the demo message cap.
+      return {
+        apiKey: platform.apiKey,
+        source: "free",
+        ...(platform.baseUrl ? { baseUrl: platform.baseUrl } : {}),
+      };
+    }
     // Free managed usage is also capped per-day by message count (demo mode).
     const demo = await enforceDemoLimit(workspaceId, await ownerUserId(workspaceId));
     return {

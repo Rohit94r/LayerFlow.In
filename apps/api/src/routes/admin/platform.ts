@@ -79,6 +79,37 @@ adminPlatformRouter.post("/providers/:provider/test", async (c) => {
   return c.json(await testPlatformProvider(provider));
 });
 
+// Ollama: add every model the server reports as a free model, so the operator
+// does not type each tag by hand. Existing rows are left as they are.
+adminPlatformRouter.post("/providers/ollama/import", async (c) => {
+  const test = await testPlatformProvider("ollama");
+  if (!test.ok) throw new AppError(502, "ollama_unreachable", test.error ?? "Could not reach Ollama");
+  const existing = new Set((await listPlatformModels()).map((m) => m.id));
+  const added: string[] = [];
+  for (const id of test.models ?? []) {
+    if (existing.has(id)) continue;
+    await createPlatformModel(
+      {
+        id,
+        provider: "ollama",
+        displayName: id,
+        inputPricePerMTokMicro: 0,
+        outputPricePerMTokMicro: 0,
+        contextWindow: 32_768,
+        // Most current Ollama coding/chat models support tools; switch it off
+        // in Models for one that does not, and the gateway refuses tools for it.
+        toolCalling: true,
+        enabled: true,
+        minPlan: "free",
+      },
+      c.get("userId"),
+    );
+    added.push(id);
+  }
+  await audit(c.get("userId"), "admin.platform.ollama_imported", { added });
+  return c.json({ added, total: test.models?.length ?? 0 });
+});
+
 // ── models ───────────────────────────────────────────────────────────────────
 
 adminPlatformRouter.get("/models", async (c) => {

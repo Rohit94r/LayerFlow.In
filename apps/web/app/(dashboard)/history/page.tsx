@@ -3,6 +3,8 @@ import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { EmptyState } from "@/components/ui/empty-state";
 import { History, Layers } from "@/components/ui/icons";
 import { Timeline } from "@/components/features/history/timeline";
+import { UnifiedHistory } from "@/components/features/history/unified-history";
+import { historyService } from "@/lib/services/history";
 import { SavedPromptsPanel } from "@/components/features/history/saved-prompts";
 import { JobsTable } from "@/components/features/jobs/jobs-table";
 import { workspaceService } from "@/lib/services/workspace";
@@ -10,7 +12,7 @@ import { promptService } from "@/lib/services/prompts";
 import { jobsService } from "@/lib/services/jobs";
 import { promptLibraryEnabled } from "@/lib/config/server-flags";
 
-export const metadata = { title: "Activity" };
+export const metadata = { title: "History" };
 
 /**
  * Activity: what happened, in one place. Jobs (every unit of work from chat,
@@ -21,7 +23,8 @@ export const metadata = { title: "Activity" };
 export default async function ActivityPage() {
   // The standalone prompt library is deferred (FEATURE_PROMPT_LIBRARY, off by default).
   const showPrompts = promptLibraryEnabled();
-  const [jobs, events, learnings, prompts] = await Promise.all([
+  const [history, jobs, events, learnings, prompts] = await Promise.all([
+    historyService.list({ limit: 30 }).catch(() => null),
     jobsService
       .list({ limit: 50 })
       .then((r) => r.jobs)
@@ -34,13 +37,23 @@ export default async function ActivityPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Activity"
+        title="History"
         description={
           showPrompts
             ? "Every job, session, learning and saved prompt — one time-ordered record of your AI work."
             : "Every job, session and learning — one time-ordered record of your AI work."
         }
       />
+
+      <Panel>
+        <PanelHeader
+          title="History"
+          description="Every chat, terminal session (lf) and agent run, newest first, from one place"
+        />
+        <PanelBody>
+          <UnifiedHistory initial={history} />
+        </PanelBody>
+      </Panel>
 
       <Panel>
         <PanelHeader title="Jobs" description="Each chat, terminal task and agent run, with its budget" />

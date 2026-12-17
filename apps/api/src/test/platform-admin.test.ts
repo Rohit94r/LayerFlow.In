@@ -37,6 +37,8 @@ for (const key of [
   "OPENROUTER_API_KEY",
   "OPENCODE_API_KEY",
   "NVIDIA_API_KEY",
+  "OLLAMA_API_KEY",
+  "OLLAMA_BASE_URL",
 ]) {
   process.env[key] = "";
 }
@@ -124,12 +126,12 @@ describe("admin platform API", () => {
   });
 
   describe("providers", () => {
-    it("lists the 9 slots with their key source; OpenCode Zen is not one of them", async () => {
+    it("lists the 10 slots with their key source; OpenCode Zen is not one of them", async () => {
       const res = await call(admin, "/api/admin/platform/providers");
       expect(res.status).toBe(200);
       const { providers } = (await res.json()) as ListPlatformProvidersResponse;
       expect(providers.map((p) => p.provider).sort()).toEqual(
-        ["anthropic", "deepseek", "google", "groq", "kimi", "nvidia", "openai", "openrouter", "xai"],
+        ["anthropic", "deepseek", "google", "groq", "kimi", "nvidia", "ollama", "openai", "openrouter", "xai"],
       );
       const deepseek = providers.find((p) => p.provider === "deepseek")!;
       expect(deepseek).toMatchObject({ source: "env", enabled: true, keyHint: "9876" });
@@ -425,6 +427,7 @@ describe("admin platform API", () => {
         trialCreditMicro: 500_000,
         aiPaused: false,
         agentsPaused: false,
+        freeTokensPerDay: 250_000,
         requireEmailVerification: true,
       });
 
@@ -606,7 +609,7 @@ describe("admin platform API", () => {
       expect(body.spend.todayMicro).toBeGreaterThanOrEqual(0);
       expect(Object.keys(body.queue).sort()).toEqual(["active", "delayed", "failed", "waiting"]);
       expect(body.agents).toMatchObject({ runningNow: 0 });
-      expect(body.providers).toHaveLength(9);
+      expect(body.providers).toHaveLength(10);
       expect(body.providers.find((p) => p.provider === "deepseek")).toEqual({
         provider: "deepseek",
         configured: true,

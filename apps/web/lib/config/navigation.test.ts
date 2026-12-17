@@ -36,7 +36,7 @@ describe("sidebar navigation", () => {
       "Chat",
       "Terminal",
       "Agents",
-      "Activity",
+      "History",
       "Usage",
       "Settings",
     ]);
@@ -66,7 +66,7 @@ describe("sidebar navigation", () => {
   it("highlights a section on its sub-pages, and only on real segments", () => {
     const item = (label: string) => NAV_ITEMS.find((i) => i.label === label)!;
     expect(isNavItemActive(item("Usage"), "/billing")).toBe(true);
-    expect(isNavItemActive(item("Activity"), "/jobs/abc")).toBe(true);
+    expect(isNavItemActive(item("History"), "/jobs/abc")).toBe(true);
     expect(isNavItemActive(item("Settings"), "/settings/keys")).toBe(true);
     expect(isNavItemActive(item("Chat"), "/chat/123")).toBe(true);
     expect(isNavItemActive(item("Overview"), "/home")).toBe(true);
