@@ -310,7 +310,7 @@ export const categoryMeta: Record<string, CategoryMeta> = {
     title: "AI Productivity Guides & Workflows",
     h1: "AI productivity and workspace guides",
     description:
-      "AI workspaces, prompt libraries, and freelancer or team workflows that cut overhead — practical productivity guides for working with LLMs.",
+      "AI workspaces, prompt libraries, and freelancer or team workflows that cut overhead — practical productivity guides for working with LLMs every day.",
   },
   "Getting started": {
     slug: "getting-started",
@@ -324,7 +324,7 @@ export const categoryMeta: Record<string, CategoryMeta> = {
     title: "AI Use Cases & Workflow Guides",
     h1: "AI use cases by audience",
     description:
-      "AI for students, freelancers, agencies, and marketing teams — practical use cases and workflows for getting real work done with LLMs.",
+      "AI for students, freelancers, agencies, and marketing teams — practical use cases and workflows for getting real work done with LLMs and AI tools.",
   },
 };
 

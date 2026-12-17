@@ -2,22 +2,29 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import {
   PLAN_COMPARISON,
+  PLAN_CURRENCY,
+  PLAN_DESCRIPTIONS,
   PLAN_LABELS,
   PLAN_PRICES,
   PUBLIC_PLAN_IDS,
   formatPlanPrice,
 } from "@layerflow/contracts";
+import { FAQ } from "@/components/FaqSection";
 import { Container, PageHeader, Section, SectionHeader, cardClass } from "@/components/marketing/Section";
 import { PlanCards } from "@/components/marketing/PlanCards";
 import { Check, Minus } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import { appConfig } from "@/lib/config/site";
 
+// Built from the plan constants. With today's prices this is 154 characters;
+// keep it within 140–158 if plans or prices change.
+const PRICING_DESCRIPTION = `LayerFlow pricing: ${PUBLIC_PLAN_IDS.map((id) =>
+  PLAN_PRICES[id] > 0 ? `${PLAN_LABELS[id]} ${formatPlanPrice(id)}/month` : `${PLAN_LABELS[id]} trial`,
+).join(", ")}. Every plan has a managed AI allowance with a hard stop, so there are no surprise charges.`;
+
 export const metadata: Metadata = {
-  title: "Pricing",
-  description: `LayerFlow pricing — ${PUBLIC_PLAN_IDS.map((id) =>
-    PLAN_PRICES[id] > 0 ? `${PLAN_LABELS[id]} ${formatPlanPrice(id)}/month` : `${PLAN_LABELS[id]} trial`,
-  ).join(", ")}. Clear usage limits on every plan, no surprise charges.`,
+  title: "Pricing: Free, Pro and Max Plans",
+  description: PRICING_DESCRIPTION,
   alternates: { canonical: "/pricing" },
   openGraph: { url: "/pricing" },
 };
@@ -34,6 +41,49 @@ const NOTES = [
   {
     title: "Cancel any time",
     body: "Cancellation takes effect at the end of the billing period. You keep access until then.",
+  },
+];
+
+/** Questions from the home page FAQ that matter when choosing a plan. */
+const PRICING_FAQ_QUESTIONS = [
+  "What is LayerFlow?",
+  "Who is it for?",
+  "Do I need my own model API keys?",
+  "Is AI usage unlimited?",
+];
+const PRICING_FAQ = FAQ.filter((item) => PRICING_FAQ_QUESTIONS.includes(item.q));
+
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": "https://layerflow.dev/#org",
+    name: "LayerFlow",
+    url: "https://layerflow.dev",
+    logo: "https://layerflow.dev/logo.png",
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "@id": "https://layerflow.dev/pricing",
+    url: "https://layerflow.dev/pricing",
+    name: "LayerFlow Pricing",
+    description: PRICING_DESCRIPTION,
+    publisher: { "@id": "https://layerflow.dev/#org" },
+    mainEntity: {
+      "@type": "SoftwareApplication",
+      "@id": "https://layerflow.dev/#app",
+      name: "LayerFlow",
+      applicationCategory: "DeveloperApplication",
+      offers: PUBLIC_PLAN_IDS.map((id) => ({
+        "@type": "Offer",
+        name: PLAN_LABELS[id],
+        description: PLAN_DESCRIPTIONS[id],
+        price: PLAN_PRICES[id],
+        priceCurrency: PLAN_CURRENCY,
+        url: "https://layerflow.dev/pricing",
+      })),
+    },
   },
 ];
 
@@ -60,6 +110,10 @@ function Cell({ value }: { value: string | boolean }) {
 export default function PricingPage() {
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <PageHeader
         eyebrow="Pricing"
         title="Simple plans for building with AI"
@@ -121,6 +175,18 @@ export default function PricingPage() {
             <div key={n.title} className={cn(cardClass, "p-6")}>
               <h3 className="text-lg font-semibold text-ink">{n.title}</h3>
               <p className="mt-2 text-[15px] leading-relaxed text-muted">{n.body}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section aria-labelledby="pricing-faq-title">
+        <SectionHeader id="pricing-faq-title" title="Before you choose a plan" />
+        <div className="mt-10 grid gap-6 md:grid-cols-2">
+          {PRICING_FAQ.map((item) => (
+            <div key={item.q} className={cn(cardClass, "p-6")}>
+              <h3 className="text-lg font-semibold text-ink">{item.q}</h3>
+              <p className="mt-2 text-[15px] leading-relaxed text-muted">{item.a}</p>
             </div>
           ))}
         </div>

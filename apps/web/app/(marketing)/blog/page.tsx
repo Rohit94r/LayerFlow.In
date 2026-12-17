@@ -16,7 +16,7 @@ export const revalidate = 3600;
 export const metadata: Metadata = {
   title: "Blog — AI Prompts, LLM Cost & Model Comparison",
   description:
-    "Guides on AI prompt management, LLM cost control, multi-model comparison, BYOK, and OpenAI-compatible gateways from LayerFlow.",
+    "Guides on AI prompt management, LLM cost control, multi-model comparison, BYOK, and OpenAI-compatible gateways, with practical workflows from LayerFlow.",
   alternates: { canonical: "/blog" },
   openGraph: {
     url: "/blog",

@@ -6,10 +6,13 @@ import { PageHeader, Section, SectionHeader, cardClass } from "@/components/mark
 import { appConfig } from "@/lib/config/site";
 import { cn } from "@/lib/utils";
 
+const DOCS_TITLE = "Docs: Install and Use the lf CLI";
+const DOCS_DESCRIPTION =
+  "Install the lf CLI on macOS, Linux or Windows, link a folder to a LayerFlow project, and work across chat, terminal and agents with shared project context.";
+
 export const metadata: Metadata = {
-  title: "Docs",
-  description:
-    "Install the lf CLI, link a folder to a LayerFlow project, and work across chat, terminal and agents with shared project context.",
+  title: DOCS_TITLE,
+  description: DOCS_DESCRIPTION,
   alternates: { canonical: "/docs" },
   openGraph: { url: "/docs" },
 };
@@ -56,9 +59,37 @@ const REFERENCE = [
   { command: "LAYERFLOW_API_KEY", what: "Environment variable alternative to /connect, for CI." },
 ];
 
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": "https://layerflow.dev/#org",
+    name: "LayerFlow",
+    url: "https://layerflow.dev",
+    logo: "https://layerflow.dev/logo.png",
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    headline: DOCS_TITLE,
+    description: DOCS_DESCRIPTION,
+    url: "https://layerflow.dev/docs",
+    mainEntityOfPage: "https://layerflow.dev/docs",
+    image: "https://layerflow.dev/og.png",
+    inLanguage: "en",
+    author: { "@id": "https://layerflow.dev/#org" },
+    publisher: { "@id": "https://layerflow.dev/#org" },
+    // TODO: add datePublished and dateModified (ISO 8601) once the real dates for this page are known.
+  },
+];
+
 export default function DocsPage() {
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <PageHeader
         eyebrow="Docs"
         title="Get started with LayerFlow"

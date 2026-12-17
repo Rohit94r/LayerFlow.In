@@ -8,7 +8,7 @@ import CtaSection from "@/components/CtaSection";
 
 const TITLE = "LayerFlow — Think. Build. Automate.";
 const DESCRIPTION =
-  "A persistent AI development workspace. Plan in chat, build with the lf terminal CLI, and automate with agents — all on one shared project context. Start anywhere. Continue anywhere.";
+  "A persistent AI development workspace. Plan in chat, build with the lf terminal CLI, and automate with agents, all on one shared project context.";
 
 export const metadata: Metadata = {
   title: { absolute: TITLE },
